@@ -187,8 +187,7 @@ class MlirDeclEmitter:
           in_idx += 1
         block_args.append((val, TypeNode(body=t_str)))
 
-    body_block = self.host._emit_block(node.body, label="^entry")
-    body_block.arguments = block_args
+    body_block = self.host._emit_block(node.body, label="^entry").model_copy(update={"arguments": block_args})
     op = OperationNode(
       name="sw.func",
       attributes=[AttributeNode(name="sym_name", value=f'"{func_name}"')],

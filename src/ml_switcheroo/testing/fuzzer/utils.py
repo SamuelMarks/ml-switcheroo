@@ -14,6 +14,9 @@ from ml_switcheroo.enums import (
   FuzzValue as FuzzValue,
 )
 from ml_switcheroo.enums import (
+  LiveRuntimeValue as LiveRuntimeValue,
+)
+from ml_switcheroo.enums import (
   RuntimeTensorOrValue as RuntimeTensorOrValue,
 )
 

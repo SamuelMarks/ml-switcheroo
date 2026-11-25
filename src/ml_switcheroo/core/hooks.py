@@ -10,8 +10,18 @@ import typing
 
 import libcst as cst
 from pydantic import BaseModel, JsonValue
+from typing_extensions import assert_never
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable as SymbolTableType
+from ml_switcheroo.analysis.symbol_types import (
+  FunctionSymbolType,
+  ModuleSymbolType,
+  TensorSymbolType,
+  UnionSymbolType,
+  UnknownSymbolType,
+  contains_tensor_symbol,
+  render_symbol_type,
+)
 from ml_switcheroo.config import RuntimeConfig as RuntimeConfigType
 from ml_switcheroo.core.dsl import FrameworkVariant, ParameterDef
 from ml_switcheroo.core.hooks_registry import (
@@ -115,14 +125,26 @@ class HookContext:
       return None
 
     sym = self._symbol_table.get_type(node)
-    if not sym:
+    if sym is None:
       return None
 
-    if "Tensor" in sym.name:
-      return "Tensor"
-    if "Module" in sym.name:
-      return "Module"
-    return str(sym.name)
+    match sym:
+      case TensorSymbolType():
+        return "Tensor"
+      case ModuleSymbolType():
+        return "Module"
+      case FunctionSymbolType():
+        return "Function"
+      case UnionSymbolType():
+        return "Tensor" if contains_tensor_symbol(sym) else render_symbol_type(sym)
+      case UnknownSymbolType(name=label):
+        if "Tensor" in label:
+          return "Tensor"
+        if "Module" in label:
+          return "Module"
+        return label
+      case _ as unreachable:  # pragma: no cover
+        assert_never(unreachable)
 
   @property
   def plugin_traits(self) -> PluginTraits:

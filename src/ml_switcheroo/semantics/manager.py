@@ -13,17 +13,20 @@ Core Responsibilities:
 import copy
 import json
 import logging
+import types
 import typing
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
 import yaml
+from ml_switcheroo_ir import Err, Ok, Result
 from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import OdlSpecValue
+from ml_switcheroo.exceptions import SnapshotGroundingError, SnapshotLoadError
 
 # Use base directly to avoid cycle
 from ml_switcheroo.frameworks.base import FrameworkAdapter, get_adapter
@@ -33,8 +36,27 @@ from ml_switcheroo.semantics.file_loader import KnowledgeBaseLoader
 from ml_switcheroo.semantics.paths import resolve_semantics_dir
 from ml_switcheroo.semantics.registry_loader import RegistryLoader
 from ml_switcheroo.semantics.schema import FrameworkTraits
+from ml_switcheroo.types import AbstractOpId, FrameworkKey, PartialProtocol, make_abstract_op_id, make_framework_key
+
+if typing.TYPE_CHECKING:
+  from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult
+  from ml_ecosystem_snapshots.grounding.models import GroundingReport
 
 logger = logging.getLogger(__name__)
+
+
+@typing.runtime_checkable
+class _ValidationStatusBearing(typing.Protocol):
+  """Protocol for manager instances exposing ``_validation_status``."""
+
+  @property
+  def _validation_status(self) -> typing.Mapping[str, bool]:
+    """Return operation verification map.
+
+    Returns:
+        Operation verification map.
+    """
+    ...
 
 
 @dataclass
@@ -106,6 +128,28 @@ class _InheritsFromProtocol(typing.Protocol):
   inherits_from: str | None
 
 
+@typing.runtime_checkable
+class _OperationsStoreBearing(typing.Protocol):
+  """Protocol for managers exposing ``operations``.
+
+  Attributes:
+      operations: Canonical ``OperationDef`` dictionary.
+  """
+
+  operations: dict[str, OperationDef]
+
+
+@typing.runtime_checkable
+class _FrameworkTraitsStoreBearing(typing.Protocol):
+  """Protocol for managers exposing ``framework_traits``.
+
+  Attributes:
+      framework_traits: Canonical ``FrameworkTraits`` dictionary.
+  """
+
+  framework_traits: dict[str, FrameworkTraits]
+
+
 class SemanticsManager:
   """Central database for semantic mappings and configuration.
 
@@ -138,6 +182,8 @@ class SemanticsManager:
     self._typed_variant_cache: dict[tuple[str, str], FrameworkVariant | None] = {}
     self._key_origins: dict[str, str] = {}
     self._validation_status: dict[str, bool] = {}
+    self._synced_data_ids: dict[str, int] = {}
+    self._synced_rev_ids: dict[str, int] = {}
 
     # Import Abstraction
     # Map[Framework, Map[Tier, NamespaceConfig]]
@@ -217,6 +263,8 @@ class SemanticsManager:
     self._validation_status = copy.copy(cached.validation_status)
     self._providers = copy.copy(cached.providers)
     self._source_registry = copy.copy(cached.source_registry)
+    self._synced_data_ids = {k: id(v) for k, v in self.data.items()}
+    self._synced_rev_ids = {k: id(v[1]) for k, v in self._reverse_index.items()}
 
   def _build_index(self) -> None:
     """Construct the reverse index mapping from concrete API endpoints back to their abstract definitions."""
@@ -255,6 +303,41 @@ class SemanticsManager:
 
     return result
 
+  @property
+  def operations_catalog(self) -> typing.Mapping[AbstractOpId, OperationDef]:
+    """Return a read-only ``Mapping[AbstractOpId, OperationDef]`` view of canonical operations.
+
+    Returns:
+        Read-only mapping from ``AbstractOpId`` to validated ``OperationDef``.
+    """
+    typed_ops: dict[AbstractOpId, OperationDef] = {make_abstract_op_id(k): v for k, v in self.operations.items()}
+    return types.MappingProxyType(typed_ops)
+
+  @property
+  def traits_catalog(self) -> typing.Mapping[FrameworkKey, FrameworkTraits]:
+    """Return a read-only ``Mapping[FrameworkKey, FrameworkTraits]`` view of canonical framework traits.
+
+    Returns:
+        Read-only mapping from ``FrameworkKey`` to validated ``FrameworkTraits``.
+    """
+    typed_traits: dict[FrameworkKey, FrameworkTraits] = {
+      make_framework_key(k): v for k, v in self.framework_traits.items()
+    }
+    return types.MappingProxyType(typed_traits)
+
+  @property
+  def data_projection(self) -> typing.Mapping[str, dict[str, JsonValue]]:
+    """Return a read-only dictionary projection over all canonical and raw operation definitions.
+
+    Returns:
+        Read-only ``MappingProxyType`` projecting ``operations`` and ``data``.
+    """
+    merged: dict[str, dict[str, JsonValue]] = dict(self.data)
+    for op_id, op_def in self.operations.items():
+      if op_id not in merged:
+        merged[op_id] = op_def.model_dump(by_alias=True, exclude_none=True)
+    return types.MappingProxyType(merged)
+
   def _resolve_inheritance(self, fw: str) -> str | None:
     """Find parent framework key if exists.
 
@@ -267,6 +350,12 @@ class SemanticsManager:
     conf = self.framework_configs.get(fw, {})
     if "extends" in conf:
       return str(conf["extends"])
+
+    self_cand: SemanticsManager | PartialProtocol = self
+    if isinstance(self_cand, _FrameworkTraitsStoreBearing):
+      traits = self_cand.framework_traits.get(fw)
+      if traits is not None and traits.extends:
+        return traits.extends
 
     adapter_obj: FrameworkAdapter | _InheritsFromProtocol | None = get_adapter(fw)
     if isinstance(adapter_obj, _InheritsFromProtocol):
@@ -286,14 +375,10 @@ class SemanticsManager:
     current: str | None = fw
 
     while current:
-      # Add the alias module root if defined
-      conf = self.get_framework_config(current)
-      raw_alias = conf.get("alias")
-      alias_module = raw_alias.get("module", "") if isinstance(raw_alias, dict) else ""
-      if isinstance(alias_module, str) and alias_module:
-        ecosystem.add(alias_module.split(".")[0])
+      traits = self.get_framework_traits(current)
+      if traits.alias is not None and traits.alias.module:
+        ecosystem.add(traits.alias.module.split(".")[0])
 
-      # Traverse up the inheritance tree
       current = self._resolve_inheritance(current)
       if current:
         ecosystem.add(current)
@@ -376,14 +461,12 @@ class SemanticsManager:
     Returns:
         True if the operation is verified or untracked, False otherwise.
     """
-    try:
-      status_map = self._validation_status
-    except AttributeError:
-      status_map = {}
+    self_cand: SemanticsManager | PartialProtocol = self
+    status_map = self_cand._validation_status if isinstance(self_cand, _ValidationStatusBearing) else {}
     return bool(status_map.get(abstract_id, True))
 
   def get_definition_by_id(self, abstract_id: str) -> dict[str, JsonValue] | None:
-    """Direct dictionary access.
+    """Direct dictionary access, projecting from canonical ``operations`` when ``data`` is unpopulated.
 
     Args:
         abstract_id: The unique identifier of the abstract operation.
@@ -392,7 +475,15 @@ class SemanticsManager:
         The dictionary containing the definition of the abstract operation, or
         None if not found.
     """
-    return self.data.get(abstract_id)
+    if abstract_id in self.data:
+      return self.data[abstract_id]
+    self_cand: SemanticsManager | PartialProtocol = self
+    op_def = self_cand.operations.get(abstract_id) if isinstance(self_cand, _OperationsStoreBearing) else None
+    if op_def is not None:
+      projected: dict[str, JsonValue] = op_def.model_dump(by_alias=True, exclude_none=True)
+      self.data[abstract_id] = projected
+      return projected
+    return None
 
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Reverse lookup from concrete API string or Abstract ID fallback.
@@ -413,6 +504,11 @@ class SemanticsManager:
     Returns:
         A dictionary mapping abstract IDs to their full operation definitions.
     """
+    self_cand: SemanticsManager | PartialProtocol = self
+    if isinstance(self_cand, _OperationsStoreBearing):
+      for op_id, op_def in self_cand.operations.items():
+        if op_id not in self.data and op_id not in self._synced_data_ids:
+          self.data[op_id] = op_def.model_dump(by_alias=True, exclude_none=True)
     return self.data
 
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
@@ -424,7 +520,15 @@ class SemanticsManager:
     Returns:
         A dictionary representing the framework configuration and traits.
     """
-    return self.framework_configs.get(framework, {})
+    if framework in self.framework_configs:
+      return self.framework_configs[framework]
+    self_cand: SemanticsManager | PartialProtocol = self
+    traits = self_cand.framework_traits.get(framework) if isinstance(self_cand, _FrameworkTraitsStoreBearing) else None
+    if traits is not None:
+      projected: dict[str, JsonValue] = traits.model_dump(exclude_none=True)
+      self.framework_configs[framework] = projected
+      return projected
+    return {}
 
   def get_test_template(self, framework: str) -> dict[str, str] | None:
     """Return testing codegen templates.
@@ -446,6 +550,11 @@ class SemanticsManager:
         importable module path and its designated import alias.
     """
     result: dict[str, tuple[str, str]] = {}
+    self_cand: SemanticsManager | PartialProtocol = self
+    if isinstance(self_cand, _FrameworkTraitsStoreBearing):
+      for fw, traits in self_cand.framework_traits.items():
+        if fw not in self.framework_configs and traits.alias is not None and traits.alias.module and traits.alias.name:
+          result[fw] = (traits.alias.module, traits.alias.name)
     for fw, config in self.framework_configs.items():
       alias_conf = config.get("alias")
       if alias_conf and isinstance(alias_conf, dict):
@@ -489,7 +598,7 @@ class SemanticsManager:
     except (OSError, json.JSONDecodeError, yaml.YAMLError, KeyError, ValueError, TypeError) as e:
       print(f"❌ Error loading validation report: {e}")
 
-  def update_definition(self, abstract_id: str, new_data: typing.Mapping[str, RuntimeTensorOrValue]) -> None:
+  def update_definition(self, abstract_id: str, new_data: typing.Mapping[str, OdlSpecValue]) -> None:
     """Update an operation definition in memory and persists to disk.
 
     Args:
@@ -522,6 +631,39 @@ class SemanticsManager:
     except (OSError, yaml.YAMLError, KeyError, ValueError, TypeError) as e:
       print(f"❌ Failed to write update for {abstract_id} to {filename}: {e}")
 
+  def try_lookup_snapshot_symbol(
+    self,
+    framework: str,
+    symbol: str,
+  ) -> Result[SnapshotLoadError, dict[str, JsonValue]]:
+    """Look up a grounded symbol from indexed snapshots, returning `Result` instead of `None`.
+
+    Args:
+        framework: Target framework identifier (e.g. `'torch'`, `'jax'`).
+        symbol: Fully qualified or base symbol name.
+
+    Returns:
+        `Ok(symbol_dict)` if found, or `Err(SnapshotLoadError)` when missing or unindexed.
+    """
+    try:
+      from ml_ecosystem_snapshots.index import lookup_symbol
+
+      res = lookup_symbol(framework, symbol)
+      if res is not None:
+        return Ok(dict(res.data))
+      return Err(SnapshotLoadError(f"Symbol '{symbol}' not found in '{framework}' snapshot index."))
+    except (
+      ImportError,
+      OSError,
+      json.JSONDecodeError,
+      KeyError,
+      ValueError,
+      RuntimeError,
+      TypeError,
+    ) as exc:
+      logger.debug("Snapshot symbol lookup failed for %s.%s: %s", framework, symbol, exc)
+      return Err(SnapshotLoadError(f"Snapshot symbol lookup failed for {framework}.{symbol}: {exc}"))
+
   def lookup_snapshot_symbol(self, framework: str, symbol: str) -> dict[str, JsonValue] | None:
     """Look up a grounded symbol from indexed framework snapshots.
 
@@ -532,12 +674,32 @@ class SemanticsManager:
     Returns:
         The snapshot dictionary for the symbol if found, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.index import lookup_symbol
+    res = self.try_lookup_snapshot_symbol(framework, symbol)
+    return res.value if isinstance(res, Ok) else None
 
-      res = lookup_symbol(framework, symbol)
-      if res is not None:
-        return dict(res.data)
+  def try_search_snapshot_symbols(
+    self,
+    query: str,
+    framework: str | None = None,
+    limit: int = 10,
+  ) -> Result[SnapshotLoadError, tuple[dict[str, JsonValue], ...]]:
+    """Search indexed snapshots, returning `Result` instead of erasing errors to `[]`.
+
+    Args:
+        query: Search query or symbol prefix.
+        framework: Optional framework target to restrict the search.
+        limit: Maximum number of search results to return.
+
+    Returns:
+        `Ok(tuple_of_symbol_dicts)` on success, or `Err(SnapshotLoadError)`.
+    """
+    try:
+      from ml_ecosystem_snapshots.index import search_index
+
+      res = search_index(query, framework=framework, limit=limit)
+      if isinstance(res, (list, tuple)):
+        return Ok(tuple(dict(item.data) for item in res))
+      return Ok(())
     except (
       ImportError,
       OSError,
@@ -546,10 +708,9 @@ class SemanticsManager:
       ValueError,
       RuntimeError,
       TypeError,
-      AttributeError,
     ) as exc:
-      logger.debug("Snapshot symbol lookup failed for %s.%s: %s", framework, symbol, exc)
-    return None
+      logger.debug("Snapshot symbol search failed for query '%s': %s", query, exc)
+      return Err(SnapshotLoadError(f"Snapshot symbol search failed for query '{query}': {exc}"))
 
   def search_snapshot_symbols(
     self,
@@ -567,53 +728,37 @@ class SemanticsManager:
     Returns:
         A list of matching symbol dictionaries from the snapshot index.
     """
-    try:
-      from ml_ecosystem_snapshots.index import search_index
+    res = self.try_search_snapshot_symbols(query, framework=framework, limit=limit)
+    return list(res.value) if isinstance(res, Ok) else []
 
-      res = search_index(query, framework=framework, limit=limit)
-      if isinstance(res, list):
-        return [dict(item.data) for item in res]
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-      AttributeError,
-    ) as exc:
-      logger.debug("Snapshot symbol search failed for query '%s': %s", query, exc)
-    return []
-
-  def validate_python_call(
+  def try_validate_python_call(
     self,
     framework: str,
     api_path: str,
-    args: typing.Sequence[RuntimeTensorOrValue] | None = None,
-    kwargs: typing.Mapping[str, RuntimeTensorOrValue] | None = None,
-  ) -> RuntimeTensorOrValue:
-    """Validate a Python call against grounded framework snapshot specifications.
+    args: typing.Sequence[JsonValue] | None = None,
+    kwargs: typing.Mapping[str, JsonValue] | None = None,
+  ) -> Result[SnapshotGroundingError, "GroundingReport"]:
+    """Validate a Python call against grounded snapshots, returning `Result`.
 
     Args:
-        framework: Target framework identifier (e.g. 'torch', 'jax').
-        api_path: Full or base API path (e.g. 'torch.add').
-        args: Optional list of positional argument representations.
-        kwargs: Optional dictionary of keyword argument representations.
+        framework: Target framework identifier (e.g. `'torch'`, `'jax'`).
+        api_path: Full or base API path (e.g. `'torch.add'`).
+        args: Optional sequence of positional argument representations.
+        kwargs: Optional mapping of keyword argument representations.
 
     Returns:
-        A GroundingReport if ml_ecosystem_snapshots is available, or None.
+        `Ok(GroundingReport)` on successful check, or `Err(SnapshotGroundingError)`.
     """
     try:
       from ml_ecosystem_snapshots.grounding.python_fw import validate_python_call
 
-      res: RuntimeTensorOrValue = validate_python_call(
+      report: "GroundingReport" = validate_python_call(
         framework=framework,
         api_path=api_path,
         args=list(args) if args else [],
         kwargs=dict(kwargs) if kwargs else {},
       )
-      return res
+      return Ok(report)
     except (
       ImportError,
       OSError,
@@ -622,26 +767,50 @@ class SemanticsManager:
       ValueError,
       RuntimeError,
       TypeError,
-      AttributeError,
     ) as exc:
       logger.debug("Snapshot Python call validation failed for %s.%s: %s", framework, api_path, exc)
-      return None
+      return Err(SnapshotGroundingError(f"Snapshot Python call validation failed for {framework}.{api_path}: {exc}"))
 
-  def diff_snapshot_versions(self, snap1: RuntimeTensorOrValue, snap2: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
-    """Diff two snapshots to track API modifications, deprecations, and additions.
+  def validate_python_call(
+    self,
+    framework: str,
+    api_path: str,
+    args: typing.Sequence[JsonValue] | None = None,
+    kwargs: typing.Mapping[str, JsonValue] | None = None,
+  ) -> "GroundingReport | None":
+    """Validate a Python call against grounded framework snapshot specifications.
 
     Args:
-        snap1: The older snapshot data structure or path.
-        snap2: The newer snapshot data structure or path.
+        framework: Target framework identifier (e.g. 'torch', 'jax').
+        api_path: Full or base API path (e.g. 'torch.add').
+        args: Optional sequence of positional argument representations.
+        kwargs: Optional mapping of keyword argument representations.
 
     Returns:
-        A DiffResult object from ml_ecosystem_snapshots if available, or None.
+        A GroundingReport if ml_ecosystem_snapshots is available, or None.
+    """
+    res = self.try_validate_python_call(framework, api_path, args=args, kwargs=kwargs)
+    return res.value if isinstance(res, Ok) else None
+
+  def try_diff_snapshot_versions(
+    self,
+    snap1: "DiffableSnapshotInput",
+    snap2: "DiffableSnapshotInput",
+  ) -> Result[SnapshotLoadError, "DiffResult"]:
+    """Diff two snapshots, returning `Result[SnapshotLoadError, DiffResult]`.
+
+    Args:
+        snap1: Older snapshot data structure, envelope, or `ProvenSnapshot`.
+        snap2: Newer snapshot data structure, envelope, or `ProvenSnapshot`.
+
+    Returns:
+        `Ok(DiffResult)` on success, or `Err(SnapshotLoadError)`.
     """
     try:
       from ml_ecosystem_snapshots.diff import diff_snapshots
 
-      res: RuntimeTensorOrValue = diff_snapshots(snap1, snap2)
-      return res
+      diff_res: "DiffResult" = diff_snapshots(snap1, snap2)
+      return Ok(diff_res)
     except (
       ImportError,
       OSError,
@@ -650,24 +819,40 @@ class SemanticsManager:
       ValueError,
       RuntimeError,
       TypeError,
-      AttributeError,
     ) as exc:
       logger.debug("Snapshot diff failed: %s", exc)
-      return None
+      return Err(SnapshotLoadError(f"Snapshot diff failed: {exc}"))
 
-  def generate_snapshot_changelog(self, diff: RuntimeTensorOrValue) -> str:
-    """Generate a Markdown changelog describing differences between snapshot versions.
+  def diff_snapshot_versions(
+    self,
+    snap1: "DiffableSnapshotInput",
+    snap2: "DiffableSnapshotInput",
+  ) -> "DiffResult | None":
+    """Diff two snapshots to track API modifications, deprecations, and additions.
 
     Args:
-        diff: A DiffResult object or structured difference report.
+        snap1: The older snapshot data structure, envelope, or ProvenSnapshot.
+        snap2: The newer snapshot data structure, envelope, or ProvenSnapshot.
 
     Returns:
-        A formatted markdown string detailing API changes, or empty string on failure.
+        A DiffResult object from ml_ecosystem_snapshots if available, or None.
+    """
+    res = self.try_diff_snapshot_versions(snap1, snap2)
+    return res.value if isinstance(res, Ok) else None
+
+  def try_generate_snapshot_changelog(self, diff: "DiffResult") -> Result[SnapshotLoadError, str]:
+    """Generate a Markdown changelog from `diff`, returning `Result[SnapshotLoadError, str]`.
+
+    Args:
+        diff: A `DiffResult` object describing snapshot differences.
+
+    Returns:
+        `Ok(markdown_str)` on success, or `Err(SnapshotLoadError)`.
     """
     try:
       from ml_ecosystem_snapshots.diff import generate_changelog
 
-      return str(generate_changelog(diff))
+      return Ok(str(generate_changelog(diff)))
     except (
       ImportError,
       OSError,
@@ -676,10 +861,74 @@ class SemanticsManager:
       ValueError,
       RuntimeError,
       TypeError,
-      AttributeError,
     ) as exc:
       logger.debug("Snapshot changelog generation failed: %s", exc)
-      return ""
+      return Err(SnapshotLoadError(f"Snapshot changelog generation failed: {exc}"))
+
+  def generate_snapshot_changelog(self, diff: "DiffResult") -> str:
+    """Generate a Markdown changelog describing differences between snapshot versions.
+
+    Args:
+        diff: A DiffResult object describing snapshot differences.
+
+    Returns:
+        A formatted markdown string detailing API changes, or empty string on failure.
+    """
+    res = self.try_generate_snapshot_changelog(diff)
+    return res.value if isinstance(res, Ok) else ""
+
+  def try_extract_framework_isolated(
+    self,
+    framework: str,
+    include_nonpublic: bool = False,
+    timeout: int = 300,
+  ) -> Result[SnapshotLoadError, dict[str, JsonValue]]:
+    """Extract a framework snapshot in an isolated subprocess, returning `Result`.
+
+    Args:
+        framework: Name of the framework target (e.g. `'torch'`, `'jax'`, `'mlx'`).
+        include_nonpublic: Whether to include non-public APIs in extraction.
+        timeout: Maximum duration in seconds to wait for child process.
+
+    Returns:
+        `Ok(snapshot_dict)` on success, or `Err(SnapshotLoadError)`.
+    """
+    from ml_switcheroo.ingestion.snapshot_parser import WireSerializableSnapshotProtocol
+
+    try:
+      from ml_ecosystem_snapshots.api import extract_snapshot_isolated
+
+      res: Result[JsonValue, WireSerializableSnapshotProtocol] | WireSerializableSnapshotProtocol | JsonValue = (
+        extract_snapshot_isolated(
+          framework=framework,
+          include_nonpublic=include_nonpublic,
+          timeout=timeout,
+        )
+      )
+    except (
+      ImportError,
+      OSError,
+      json.JSONDecodeError,
+      KeyError,
+      ValueError,
+      RuntimeError,
+      TypeError,
+    ) as exc:
+      logger.debug("Isolated snapshot extraction failed for %s: %s", framework, exc)
+      return Err(SnapshotLoadError(f"Isolated snapshot extraction failed for {framework}: {exc}"))
+
+    if isinstance(res, Ok):
+      inner = res.value
+      if isinstance(inner, WireSerializableSnapshotProtocol):
+        return Ok(inner.to_wire_dict())
+    if isinstance(res, Err):
+      logger.debug("Isolated snapshot extraction returned Err for %s: %s", framework, res.error)
+      return Err(SnapshotLoadError(f"Isolated snapshot extraction returned Err for {framework}: {res.error}"))
+    if isinstance(res, WireSerializableSnapshotProtocol):
+      return Ok(res.to_wire_dict())
+    if isinstance(res, dict):
+      return Ok(res)
+    return Err(SnapshotLoadError(f"Unsupported snapshot payload returned for {framework}."))
 
   def extract_framework_isolated(
     self,
@@ -700,25 +949,9 @@ class SemanticsManager:
     Returns:
         Dictionary containing extracted snapshot metadata and items, or empty dict on failure.
     """
-    try:
-      from ml_ecosystem_snapshots.api import extract_snapshot_isolated
-
-      res = extract_snapshot_isolated(
-        framework=framework,
-        include_nonpublic=include_nonpublic,
-        timeout=timeout,
-      )
-      if isinstance(res, dict):
-        return res
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-      AttributeError,
-    ) as exc:
-      logger.debug("Isolated snapshot extraction failed for %s: %s", framework, exc)
-    return {}
+    res = self.try_extract_framework_isolated(
+      framework=framework,
+      include_nonpublic=include_nonpublic,
+      timeout=timeout,
+    )
+    return res.value if isinstance(res, Ok) else {}

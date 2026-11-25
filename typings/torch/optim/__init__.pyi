@@ -1,8 +1,9 @@
 """Type stubs for ``torch.optim``."""
 
 from typing import Iterable
-from torch.nn import Parameter
+
 from torch import Tensor
+from torch.nn import Parameter
 
 class Optimizer:
   """Typed stub for ``torch.optim.Optimizer``."""

@@ -38,6 +38,20 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "    super().__setattr__('a', 1)",
       "  async def compute(self) -> int:",
       "    return 1",
+      "import contextlib",
+      "from contextlib import suppress as sup",
+      "with contextlib.suppress(KeyError):",
+      "  pass",
+      "with contextlib.suppress(KeyError, AttributeError):",
+      "  pass",
+      "with sup(KeyError):",
+      "  pass",
+      "try:",
+      "  pass",
+      "except (ImportError, AttributeError):",
+      "  pass",
+      "except:",
+      "  pass",
     ]
   )
   clean_file.write_text(f"{clean_code}{nl}", encoding="utf-8")
@@ -51,7 +65,9 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
     [
       '"""Bad module."""',
       "from typing import Any, cast as c_alias, Hashable",
-      "from builtins import delattr, getattr as ga_alias",
+      "from builtins import delattr, getattr as ga_alias, AttributeError as AE",
+      "from contextlib import suppress as sup_err, nullcontext",
+      "import contextlib as clib",
       "from operator import itemgetter, attrgetter as ag_alias",
       "from collections import abc as cabc",
       "import collections.abc",
@@ -82,6 +98,20 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "    return 0",
       "  async def __getattribute__(self, name: str) -> int:",
       "    return 0",
+      "try:",
+      "  pass",
+      "except AttributeError:",
+      "  pass",
+      "except (AE,):",
+      "  pass",
+      "except b.AttributeError:",
+      "  pass",
+      "except KeyError:",
+      "  pass",
+      "with sup_err(AttributeError):",
+      "  pass",
+      "with clib.suppress(b.AttributeError):",
+      "  pass",
       "w = hasattr(x, 'real')  # type: ignore",
     ]
   )
@@ -94,6 +124,8 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
   assert any("Forbidden builtin reference 'builtins.getattr'" in v for v in violations)
   assert any("Forbidden operator reflection reference 'operator.attrgetter'" in v for v in violations)
   assert any("c_alias()" in v for v in violations)
+  assert sum("except AttributeError:" in v for v in violations) == 3
+  assert sum("suppress(AttributeError)" in v for v in violations) == 2
   assert main([str(bad_file)]) == 1
   captured = capsys.readouterr()
   assert "Forbidden" in captured.err

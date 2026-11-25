@@ -23,7 +23,7 @@ from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaSGPR,
   RdnaVGPR,
 )
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 from ml_switcheroo.core.compiler.isa.allocator import GenericRegisterAllocator
 from ml_switcheroo.core.compiler.isa.cst import IsaInstruction, IsaNode
 from ml_switcheroo.core.compiler.isa.synthesizer import IsaSynthesizer
@@ -189,16 +189,16 @@ class RdnaBackend(CompilerBackend):
     """
     self.synthesizer.emit_trivia_comments = emit_trivia_comments
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile LogicalGraph to RDNA Assembly string.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile ``ProvenGraph[AcyclicSortedPhase]`` to RDNA Assembly string.
 
     Args:
-        graph: The intermediate representation.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
         str: The RDNA code.
     """
-    rdna_nodes = self.synthesizer.from_graph(graph)
+    rdna_nodes = self.synthesizer.from_proven_graph(proven)
     body = self.emitter.emit(rdna_nodes)
     header = f"; RDNA Code Generation Initialized (Arch: {self.target_arch})\n"
     return header + body

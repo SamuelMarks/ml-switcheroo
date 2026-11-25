@@ -1,12 +1,15 @@
 """Tests for the Semantic Knowledge Base schema validator."""
 
 import pytest
+from pydantic import ValidationError
 
+from ml_switcheroo.core.dsl import DirectCallRewrite, InfixOpRewrite, UnsupportedRewrite
 from ml_switcheroo.semantics.schema import (
   FrameworkTraits,
   PluginTraits,
   SemanticsFile,
   StructuralTraits,
+  VariantMappingModel,
   validate_yaml_schema,
 )
 
@@ -83,3 +86,58 @@ def test_framework_traits_default() -> None:
   assert traits.extends is None
   assert isinstance(traits.traits, StructuralTraits)
   assert isinstance(traits.plugin_traits, PluginTraits)
+
+
+def test_variant_mapping_model_rewrite_and_mixed_mode_rejection() -> None:
+  """Test ``VariantMappingModel.rewrite`` and ``SemanticsFile`` load-time mixed-mode rejection."""
+  vm_direct = VariantMappingModel(
+    api="jnp.sum",
+    args={"x": "a"},
+    arg_values={"axis": {"0": "0"}},
+    kwargs_map={"keepdim": "keepdims"},
+    inject_args={"dtype": "float32"},
+    pack_as="List",
+    layout_map={"x": "NCHW->NHWC"},
+    imports=["import jax.numpy as jnp", {"module": "jax", "alias": "jx"}],
+    rule=[{"if_arg": "axis", "is_val": 0, "use_api": "jnp.sum"}],
+  )
+  assert isinstance(vm_direct.rewrite, DirectCallRewrite)
+
+  vm_infix = VariantMappingModel(transformation_type="infix", operator="+")
+  assert isinstance(vm_infix.rewrite, InfixOpRewrite)
+
+  vm_unsup = VariantMappingModel()
+  assert isinstance(vm_unsup.rewrite, UnsupportedRewrite)
+
+  with pytest.raises(ValidationError, match="'operator' must be set"):
+    VariantMappingModel(transformation_type="infix")
+
+  sf_ok = SemanticsFile.model_validate(
+    {
+      "__frameworks__": {},
+      "NonDictExtra": "meta",
+      "NoVariantsOp": {"description": "pending"},
+      "NonDictVariantsOp": {"variants": ["unexpected"]},
+      "ValidOp": {
+        "variants": {
+          "torch": {"api": "torch.abs"},
+          "jax": None,
+        }
+      },
+    }
+  )
+  assert isinstance(sf_ok, SemanticsFile)
+
+  with pytest.raises(ValidationError, match="macro_template"):
+    SemanticsFile.model_validate(
+      {
+        "BrokenOp": {
+          "variants": {
+            "jax": {
+              "macro_template": "{x}",
+              "replace_with_graph": [{"id": "n0"}],
+            }
+          }
+        }
+      }
+    )

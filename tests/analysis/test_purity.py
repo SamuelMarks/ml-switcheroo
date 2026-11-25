@@ -169,9 +169,9 @@ def test_purity_safe() -> None:
 
 
 def test_purity_tensor_receiver_not_flagged_as_list_mutation() -> None:
-  """Verify that tensor methods like `tensor.sort()` are not flagged as Python list mutations."""
+  """Verify that tensor and tensor-union receivers on `.sort()` are not flagged as Python list mutations."""
   from ml_switcheroo.analysis.symbol_table import SymbolTable
-  from ml_switcheroo.analysis.symbol_types import TensorType
+  from ml_switcheroo.analysis.symbol_types import ModuleSymbolType, TensorSymbolType, union_symbol_types
 
   code: str = "y = x.sort()"
   tree: cst.Module = cst.parse_module(code)
@@ -184,11 +184,18 @@ def test_purity_tensor_receiver_not_flagged_as_list_mutation() -> None:
   assert isinstance(call_node.func, cst.Attribute)
 
   sym_table = SymbolTable()
-  sym_table.record_type(call_node.func.value, TensorType(framework="torch"))
-
+  sym_table.record_type(call_node.func.value, TensorSymbolType(framework="torch"))
   scanner = PurityScanner(symbol_table=sym_table)
-  visited = tree.visit(scanner)
-  assert get_hatch_message(visited) == ""
+  assert get_hatch_message(tree.visit(scanner)) == ""
+
+  sym_table.record_type(
+    call_node.func.value,
+    union_symbol_types((ModuleSymbolType(path="sys"), TensorSymbolType(framework="torch"))),
+  )
+  assert get_hatch_message(tree.visit(PurityScanner(symbol_table=sym_table))) == ""
+
+  sym_table.record_type(call_node.func.value, ModuleSymbolType(path="builtins.list"))
+  assert "In-place Mutation (. sort)" in get_hatch_message(tree.visit(PurityScanner(symbol_table=sym_table)))
 
 
 def test_purity_missing_branches() -> None:
@@ -200,32 +207,9 @@ def test_purity_missing_branches() -> None:
   - Unrecognized function call types (like lambda immediately invoked, or safe builtins) are parsed.
   """
 
-  # 73->77: semantics raises AttributeError on rng/framework lookups
-  class FakeSemantics1(SemanticsManager):
-    """SemanticsManager double raising AttributeError on dynamic lookup methods."""
-
-    def __init__(self) -> None:
-      """Initialize empty semantics manager double."""
-      super().__init__(load_defaults=False)
-
-    def get_all_rng_methods(self) -> set[str]:
-      """Raise AttributeError to exercise fallback branch.
-
-      Returns:
-          Never returns; raises AttributeError.
-      """
-      raise AttributeError("get_all_rng_methods unavailable")
-
-    def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
-      """Raise AttributeError to exercise config fallback branch.
-
-      Args:
-          framework: Framework identifier string.
-
-      Returns:
-          Never returns; raises AttributeError.
-      """
-      raise AttributeError("get_framework_config unavailable")
+  # Minimal capability stub lacking get_all_rng_methods and get_framework_config
+  class FakeSemantics1:
+    """Minimal capability stub lacking `get_all_rng_methods` and `get_framework_config`."""
 
   _scanner = PurityScanner(
     semantics=FakeSemantics1(),

@@ -9,6 +9,7 @@ from pydantic import JsonValue
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.manager import SemanticsManager
+from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
 from scripts.snapshots.loader import GroundingEngine, GroundingEngineProtocol
 
 RDNA_KNOWN_INSTRUCTIONS: set[str] = {
@@ -400,6 +401,34 @@ def _resolve_api_against_snapshots(
   return False, snapshot
 
 
+@typing.runtime_checkable
+class _DiscoverTargetFilesProtocol(typing.Protocol):
+  """Protocol for grounding engines exposing ``_discover_target_files``."""
+
+  def _discover_target_files(self, target: str) -> typing.Sequence[Path]:
+    """Return discovered snapshot files for ``target``.
+
+    Args:
+        target: Target framework identifier.
+
+    Returns:
+        Sequence of snapshot file paths.
+    """
+    ...
+
+
+def _has_discover_target_files(obj: PartialProtocol) -> typing.TypeGuard[_DiscoverTargetFilesProtocol]:
+  """Return whether ``obj`` exposes ``_discover_target_files``.
+
+  Args:
+      obj: Candidate grounding engine.
+
+  Returns:
+      ``True`` if ``_discover_target_files`` is available.
+  """
+  return isinstance(obj, _DiscoverTargetFilesProtocol) or is_mock_with_attr(obj, "_discover_target_files")
+
+
 def _grounding_has_target_files(grounding_engine: GroundingEngineProtocol, ge_target: str) -> bool:
   """Check whether ``grounding_engine`` discovers target files for ``ge_target``.
 
@@ -410,10 +439,10 @@ def _grounding_has_target_files(grounding_engine: GroundingEngineProtocol, ge_ta
   Returns:
       True if target snapshot files exist or ``_discover_target_files`` is unimplemented.
   """
-  try:
-    return bool(grounding_engine._discover_target_files(ge_target))
-  except AttributeError:
-    return True
+  cand: GroundingEngineProtocol | PartialProtocol = grounding_engine
+  if _has_discover_target_files(cand):
+    return bool(cand._discover_target_files(ge_target))
+  return True
 
 
 def _check_grounding_symbol(

@@ -147,10 +147,9 @@ class DocContextBuilder:
         continue
 
       adapter = get_adapter(fw_key)
-      try:
-        display_name = adapter.display_name if adapter is not None else fw_key
-      except AttributeError:
-        display_name = fw_key
+      from ml_switcheroo.frameworks.typeclasses import DisplayNameBearing
+
+      display_name = adapter.display_name if isinstance(adapter, DisplayNameBearing) else fw_key
 
       raw_api = variant_def.get("api", "—")
       api_path = str(raw_api) if raw_api is not None else "—"

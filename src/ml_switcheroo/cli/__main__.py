@@ -10,6 +10,8 @@ import sys
 import typing
 from pathlib import Path
 
+from typing_extensions import assert_never
+
 from ml_switcheroo import __version__
 from ml_switcheroo.cli import commands
 from ml_switcheroo.cli.handlers.completion import handle_completion
@@ -246,14 +248,37 @@ def _dispatch_verified_pipeline(args: argparse.Namespace) -> int:
       args: Parsed CLI argument namespace.
 
   Returns:
-      ``0`` when pipeline status is ``'success'``, otherwise ``1``.
+      ``0`` when pipeline outcome is ``Ok``, otherwise ``1``.
   """
+  from ml_switcheroo_ir import Err, Ok
+
   from ml_switcheroo.ingestion.verified_pipeline import run_verified_pipeline
 
   with open(args.path, "r", encoding="utf-8") as f:
     result = run_verified_pipeline(f.read())
-  print(json.dumps(result, indent=2))
-  return 0 if result.get("status") == "success" else 1
+
+  match result:
+    case Ok(summary):
+      payload: dict[str, str | int | bool | None] = {
+        "status": "success",
+        "ast_nodes": summary.ast_nodes,
+        "griffe_analysis": summary.griffe_analysis,
+        "structural_normalized": summary.structural_normalized,
+      }
+      if summary.griffe_note is not None:
+        payload["griffe_note"] = summary.griffe_note
+      print(json.dumps(payload, indent=2))
+      return 0
+    case Err(err):
+      err_payload: dict[str, str] = {
+        "status": "error",
+        "kind": err.kind,
+        "error": err.message,
+      }
+      print(json.dumps(err_payload, indent=2))
+      return 1
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
 
 
 def main(argv: list[str] | None = None) -> int:

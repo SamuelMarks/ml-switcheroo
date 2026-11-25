@@ -39,8 +39,7 @@ class _RawRdnaOperand(RdnaOperand):
     Args:
         raw: Raw operand text.
     """
-    super().__init__()
-    self.raw = raw
+    super().__init__(raw=raw)
 
   def __str__(self) -> str:
     """Return `self.raw`.

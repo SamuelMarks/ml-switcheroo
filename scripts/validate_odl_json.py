@@ -6,6 +6,8 @@ import sys
 import typing
 from pathlib import Path
 
+from ml_switcheroo_ir import Invalid, Semigroup, Valid, Validation
+from ml_switcheroo_ir.typeclasses import traverse_validation
 from pydantic import ValidationError
 
 sys.path.insert(0, str((Path(__file__).parent.parent / "src").resolve()))
@@ -13,6 +15,38 @@ sys.path.insert(0, str((Path(__file__).parent.parent / "src").resolve()))
 from ml_switcheroo.semantics.schema import SemanticsFile
 
 src_path = Path(__file__).parent.parent / "src"
+
+_ODL_ERRORS_SEMIGROUP: Semigroup[tuple[str, ...]] = Semigroup(combine=lambda lhs, rhs: lhs + rhs)
+
+
+def validate_file_applicative(filepath: Path) -> Validation[tuple[str, ...], Path]:
+  """Validate `filepath` against `SemanticsFile`, returning `Valid(filepath)` or `Invalid` error tuple.
+
+  Args:
+      filepath: Path to the JSON file to validate.
+
+  Returns:
+      `Valid(filepath)` on valid schema, or `Invalid((error_message,))`.
+  """
+  try:
+    with open(filepath, "r", encoding="utf-8") as f:
+      content = json.load(f)
+    SemanticsFile.model_validate(content)
+    return Valid(filepath)
+  except (OSError, json.JSONDecodeError, ValidationError, ValueError, TypeError) as e:
+    return Invalid((f"Validation failed for {filepath}: {e}",))
+
+
+def validate_files_applicative(filepaths: typing.Sequence[Path]) -> Validation[tuple[str, ...], tuple[Path, ...]]:
+  """Accumulate validation results across all `filepaths` via applicative `Validation`.
+
+  Args:
+      filepaths: Sequence of JSON file paths to validate.
+
+  Returns:
+      `Valid(tuple_of_paths)` if all files pass, or `Invalid(all_error_messages)`.
+  """
+  return traverse_validation(_ODL_ERRORS_SEMIGROUP, filepaths, validate_file_applicative)
 
 
 def validate_file(filepath: Path) -> bool:
@@ -24,14 +58,12 @@ def validate_file(filepath: Path) -> bool:
   Returns:
       True if the file is valid, False otherwise.
   """
-  try:
-    with open(filepath, "r", encoding="utf-8") as f:
-      content = json.load(f)
-    SemanticsFile.model_validate(content)
+  outcome = validate_file_applicative(filepath)
+  if isinstance(outcome, Valid):
     return True
-  except (OSError, json.JSONDecodeError, ValidationError, ValueError, TypeError) as e:
-    print(f"Validation failed for {filepath}: {e}")
-    return False
+  for msg in outcome.errors:
+    print(msg)
+  return False
 
 
 def main(argv: typing.Sequence[str] | None = None) -> int:
@@ -60,12 +92,12 @@ def main(argv: typing.Sequence[str] | None = None) -> int:
       if jf.name not in ("priority_scores.json", "nvidia_sass_isa.json", "rdna_isa.json")
     ]
 
-  failed = False
-  for filepath in files_to_check:
-    if not validate_file(filepath):
-      failed = True
-
-  return 1 if failed else 0
+  outcome = validate_files_applicative(files_to_check)
+  if isinstance(outcome, Valid):
+    return 0
+  for err_msg in outcome.errors:
+    print(err_msg)
+  return 1
 
 
 if __name__ == "__main__":

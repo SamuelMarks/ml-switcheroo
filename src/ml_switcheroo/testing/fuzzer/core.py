@@ -8,8 +8,9 @@ import typing
 
 import hypothesis.strategies as st
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks import get_adapter
+from ml_switcheroo.frameworks.typeclasses import LiveTensorConvertible, RegisteredAdapterObject
 from ml_switcheroo.testing.fuzzer.heuristics import guess_dtype_by_name
 from ml_switcheroo.testing.fuzzer.strategies import strategies_from_spec
 
@@ -21,8 +22,8 @@ class InputFuzzer:
     self,
     params: list[str],
     hints: typing.Mapping[str, str] | None = None,
-    constraints: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
-  ) -> dict[str, st.SearchStrategy[RuntimeTensorOrValue]]:
+    constraints: typing.Mapping[str, typing.Mapping[str, LiveRuntimeValue]] | None = None,
+  ) -> dict[str, st.SearchStrategy[LiveRuntimeValue]]:
     """Construct a dictionary of Hypothesis strategies for the given parameters.
 
     Automatically handles shared symbolic dimensions (e.g. Array['N']).
@@ -38,14 +39,14 @@ class InputFuzzer:
     """
     hints = hints or {}
     constraints = constraints or {}
-    strategies: dict[str, st.SearchStrategy[RuntimeTensorOrValue]] = {}
+    strategies: dict[str, st.SearchStrategy[LiveRuntimeValue]] = {}
 
     # Shared Context for dimension symbols
     shared_dims: dict[str, st.SearchStrategy[int]] = {}
 
     for p in params:
       hint = hints.get(p)
-      cons: dict[str, RuntimeTensorOrValue] = dict(constraints.get(p, {}))
+      cons: dict[str, LiveRuntimeValue] = dict(constraints.get(p, {}))
 
       # If hint maps to "Any" or is missing, try to infer from heuristic name
       if not hint or hint == "Any":
@@ -84,9 +85,9 @@ class InputFuzzer:
 
   @staticmethod
   def _convert_value(
-    convert_fn: typing.Callable[[RuntimeTensorOrValue], RuntimeTensorOrValue],
-    val: RuntimeTensorOrValue,
-  ) -> RuntimeTensorOrValue:
+    convert_fn: typing.Callable[[LiveRuntimeValue], LiveRuntimeValue],
+    val: LiveRuntimeValue,
+  ) -> LiveRuntimeValue:
     """Convert a single input value via ``convert_fn``, falling back to ``val`` on failure.
 
     Args:
@@ -102,8 +103,8 @@ class InputFuzzer:
       return val
 
   def adapt_to_framework(
-    self, kwargs: typing.Mapping[str, RuntimeTensorOrValue], framework: str
-  ) -> dict[str, RuntimeTensorOrValue]:
+    self, kwargs: typing.Mapping[str, LiveRuntimeValue], framework: str
+  ) -> dict[str, LiveRuntimeValue]:
     """Delegate to Framework Adapter to convert NumPy/Native inputs to Tensors.
 
     Args:
@@ -114,8 +115,8 @@ class InputFuzzer:
         Dict with converted values.
 
     """
-    adapter = get_adapter(framework)
-    if not adapter:
+    adapter: RegisteredAdapterObject | LiveTensorConvertible | None = get_adapter(framework)
+    if not isinstance(adapter, LiveTensorConvertible):
       return dict(kwargs)
 
     return {k: self._convert_value(adapter.convert, v) for k, v in kwargs.items()}

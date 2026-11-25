@@ -423,12 +423,14 @@ def test_import_from_non_alias() -> None:
 
 
 def test_leave_assign_no_source_traits() -> None:
-  """Verify `get_transformer` handles leave assign no source traits as expected."""
+  """Verify `get_transformer` handles leave assign with default `StructuralTraits`."""
+  from ml_switcheroo.semantics.schema import StructuralTraits
+
   (t, _, _) = get_transformer()
   with patch(
     "ml_switcheroo.core.rewriter.passes.api.ApiTransformer.source_traits", new_callable=PropertyMock
   ) as mock_traits:
-    mock_traits.side_effect = AttributeError("No source traits")
+    mock_traits.return_value = StructuralTraits()
     call = cst.Call(func=cst.Name("some_func"))
     assign = cst.Assign(targets=[cst.AssignTarget(target=cst.Name("x"))], value=call)
     res = t.leave_Assign(assign, assign)

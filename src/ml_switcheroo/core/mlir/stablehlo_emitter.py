@@ -17,7 +17,51 @@ from ml_switcheroo.core.mlir.types import FloatType, FunctionType, TensorType
 from ml_switcheroo.core.runtime_models import RuntimeTraceReport
 
 if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
   from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+class LegacyDefinitionSemanticsProtocol(typing.Protocol):
+  """Protocol for minimal semantics stubs exposing ``get_definition``."""
+
+  def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
+    """Resolve ``name`` to ``(abstract_id, details_dict)``.
+
+    Args:
+        name: Source API string.
+
+    Returns:
+        ``(abstract_id, details_dict)`` tuple or ``None``.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _TypedOperationSemanticsProtocol(typing.Protocol):
+  """Protocol for semantics managers supporting typed ``resolve_operation`` and ``get_variant``."""
+
+  def resolve_operation(self, api_name: str) -> tuple[str, "OperationDef"] | None:
+    """Resolve ``api_name`` into ``(abstract_id, OperationDef)``.
+
+    Args:
+        api_name: Source API string.
+
+    Returns:
+        ``(abstract_id, OperationDef)`` tuple or ``None``.
+    """
+    ...
+
+  def get_variant(self, abstract_id: str, framework: str) -> "FrameworkVariant | None":
+    """Look up typed ``FrameworkVariant`` for ``(abstract_id, framework)``.
+
+    Args:
+        abstract_id: Abstract operation identifier.
+        framework: Target framework key.
+
+    Returns:
+        Typed ``FrameworkVariant`` or ``None``.
+    """
+    ...
 
 
 class StableHloEmitter(PythonToMlirEmitter):
@@ -25,7 +69,7 @@ class StableHloEmitter(PythonToMlirEmitter):
 
   def __init__(
     self,
-    semantics: "SemanticsManager",
+    semantics: "SemanticsManager | LegacyDefinitionSemanticsProtocol",
     runtime_trace: RuntimeTraceReport | None = None,
   ) -> None:
     """Initialize the emitter with access to the Semantic Knowledge Base and optional runtime trace.
@@ -112,8 +156,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     infer_pass = TypeInferencePass(initial_env=initial_env)
     node.body.visit(infer_pass)
 
-    body_block = self._emit_block(node.body, label="^entry")
-    body_block.arguments = block_args
+    body_block = self._emit_block(node.body, label="^entry").model_copy(update={"arguments": block_args})
 
     # Determine result types
     result_types = []
@@ -295,13 +338,14 @@ class StableHloEmitter(PythonToMlirEmitter):
     val, ops = super()._emit_expression(expr)
 
     # Post-process the generated operations to resolve 'sw.op' to 'stablehlo.*'
-    resolved_ops = []
+    resolved_ops: list[OperationNode] = []
     for op in ops:
       if op.name == "sw.op":
-        self._resolve_sw_op(op)
+        resolved_ops.append(self._resolve_sw_op(op))
       elif op.name == "sw.constant":
-        self._resolve_sw_constant(op)
-      resolved_ops.append(op)
+        resolved_ops.append(self._resolve_sw_constant(op))
+      else:
+        resolved_ops.append(op)
 
     return val, resolved_ops
 
@@ -314,8 +358,6 @@ class StableHloEmitter(PythonToMlirEmitter):
     Returns:
         A dummy OperationNode that will be filtered out.
     """
-    # StableHLO backend doesn't support 'sw.import', ignore it in generated MLIR
-    # Return a dummy OperationNode that will be filtered out, or just pass
     return OperationNode(name="stablehlo.dummy_import", operands=[], attributes=[])
 
   def _emit_statement(self, stmt: cst.CSTNode) -> list[OperationNode]:
@@ -330,53 +372,62 @@ class StableHloEmitter(PythonToMlirEmitter):
     ops = super()._emit_statement(stmt)
     return [op for op in ops if op.name != "stablehlo.dummy_import" and op.name != "sw.import"]
 
-  def _resolve_sw_constant(self, op: OperationNode) -> None:
-    """Mutate a 'sw.constant' node into a 'stablehlo.constant' node.
+  def _resolve_sw_constant(self, op: OperationNode) -> OperationNode:
+    """Transform a ``'sw.constant'`` node into an immutable ``'stablehlo.constant'`` node.
 
     Args:
-        op: The operation node to mutate in-place.
+        op: The operation node to transform.
+
+    Returns:
+        Updated immutable ``OperationNode``.
     """
-    op.name = "stablehlo.constant"
     val_attr = next((a for a in op.attributes if a.name == "value"), None)
-    if val_attr:
-      raw_val = val_attr.value
-      # If string is quoted, unquote it
-      if isinstance(raw_val, str) and raw_val.startswith('"') and raw_val.endswith('"'):
-        raw_val = raw_val[1:-1]
+    if val_attr is None:
+      return op.model_copy(update={"name": "stablehlo.constant"})
 
-      # Determine if it's a float or int
-      is_float = "." in str(raw_val)
-      mlir_type = "tensor<f32>" if is_float else "tensor<i32>"
+    raw_val = val_attr.value
+    if isinstance(raw_val, str) and raw_val.startswith('"') and raw_val.endswith('"'):
+      raw_val = raw_val[1:-1]
 
-      val_attr.value = f"dense<{raw_val}>"
+    is_float = "." in str(raw_val)
+    mlir_type = "tensor<f32>" if is_float else "tensor<i32>"
+    new_attrs = [a.model_copy(update={"value": f"dense<{raw_val}>"}) if a is val_attr else a for a in op.attributes]
+    new_res_types = list(op.result_types) if op.result_types else [TypeNode(body=mlir_type)]
+    return op.model_copy(
+      update={
+        "name": "stablehlo.constant",
+        "attributes": new_attrs,
+        "result_types": new_res_types,
+      }
+    )
 
-      if not op.result_types:
-        op.result_types = [TypeNode(body=mlir_type)]
-
-  def _resolve_sw_op(self, op: OperationNode) -> None:
-    """Mutate a 'sw.op' node into a 'stablehlo' node if a mapping exists.
-
-    Removes the 'type' attribute upon successful resolution.
+  def _resolve_sw_op(self, op: OperationNode) -> OperationNode:
+    """Transform a ``'sw.op'`` node into an immutable ``'stablehlo.*'`` node if mapped.
 
     Args:
-        op: The operation node to mutate in-place.
+        op: The operation node to transform.
 
+    Returns:
+        Updated immutable ``OperationNode`` (or unchanged ``op`` when unmapped).
     """
-    # Find type attribute
     type_attr = next((a for a in op.attributes if a.name == "type"), None)
     if not type_attr:
-      return
+      return op
 
     api_name = str(type_attr.value).strip('"').strip("'")
     mapped_name = self._lookup_stablehlo_op(api_name)
+    if not mapped_name:
+      return op
 
-    if mapped_name:
-      op.name = mapped_name
-      # Remove the 'type' attribute as it is now encoded in the op name
-      op.attributes = [a for a in op.attributes if a.name != "type"]
-      # Inject default tensor result type if missing
-      if not op.result_types:
-        op.result_types = [TypeNode(body="tensor<*xf32>")]
+    new_attrs = [a for a in op.attributes if a.name != "type"]
+    new_res_types = list(op.result_types) if op.result_types else [TypeNode(body="tensor<*xf32>")]
+    return op.model_copy(
+      update={
+        "name": mapped_name,
+        "attributes": new_attrs,
+        "result_types": new_res_types,
+      }
+    )
 
   def _lookup_stablehlo_op(self, api_name: str) -> str | None:
     """Query the SemanticsManager for the StableHLO variant of the given API.
@@ -388,10 +439,9 @@ class StableHloEmitter(PythonToMlirEmitter):
         StableHLO operation name (e.g. 'stablehlo.abs') or None.
 
     """
-    try:
-      resolved = self.semantics.resolve_operation(api_name)
-    except AttributeError:
-      defn = self.semantics.get_definition(api_name)
+    sem_obj = self.semantics
+    if not isinstance(sem_obj, _TypedOperationSemanticsProtocol):
+      defn = sem_obj.get_definition(api_name)
       if not defn:
         return None
       _abstract_id, details = defn
@@ -402,10 +452,11 @@ class StableHloEmitter(PythonToMlirEmitter):
         return str(api) if api is not None else None
       return None
 
+    resolved = sem_obj.resolve_operation(api_name)
     if resolved is None:
       return None
     abstract_id, op_def = resolved
-    shlo_typed = self.semantics.get_variant(abstract_id, "stablehlo") or op_def.variants.get("stablehlo")
+    shlo_typed = sem_obj.get_variant(abstract_id, "stablehlo") or op_def.variants.get("stablehlo")
     return shlo_typed.api if shlo_typed is not None else None
 
   def _map_py_type_to_mlir(self, type_str: str) -> str:
@@ -440,10 +491,11 @@ class StableHloEmitter(PythonToMlirEmitter):
       resolved_ops = []
       for op in ops:
         if op.name == "sw.op":
-          self._resolve_sw_op(op)
+          resolved_ops.append(self._resolve_sw_op(op))
         elif op.name == "sw.constant":
-          self._resolve_sw_constant(op)
-        resolved_ops.append(op)
+          resolved_ops.append(self._resolve_sw_constant(op))
+        else:
+          resolved_ops.append(op)
       return val, resolved_ops
 
     # Process as StableHLO operation
@@ -463,9 +515,6 @@ class StableHloEmitter(PythonToMlirEmitter):
 
         if isinstance(arg.value, cst.Lambda):
           self.ctx.enter_scope()
-          # Emit Lambda body into a region
-          lambda_block = BlockNode(label="^bb0")
-          # Basic assumption of lambda args matching reduction signature
           l_args = []
           for p in arg.value.params.params:
             pname = p.name.value
@@ -473,12 +522,13 @@ class StableHloEmitter(PythonToMlirEmitter):
             self.ctx.declare(pname, pval)
             l_args.append((pval, TypeNode(body="tensor<*xf32>")))
 
-          lambda_block.arguments = l_args
-
           # Emit the expression inside the lambda
           res_val, expr_ops = self._emit_expression(arg.value.body)
-          lambda_block.operations.extend(expr_ops)
-          lambda_block.operations.append(OperationNode(name="stablehlo.return", operands=[res_val]))
+          lambda_block = BlockNode(
+            label="^bb0",
+            arguments=l_args,
+            operations=[*expr_ops, OperationNode(name="stablehlo.return", operands=[res_val])],
+          )
           regions.append(RegionNode(blocks=[lambda_block]))
           self.ctx.exit_scope()
         else:

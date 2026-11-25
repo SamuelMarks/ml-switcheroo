@@ -17,8 +17,9 @@ from types import ModuleType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   GhostRef,
   ImportConfig,
@@ -79,6 +80,23 @@ class TorchAdapter(TorchIOMixin):
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for PyTorch.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   @property
   def import_alias(self) -> tuple[str, str]:
@@ -350,7 +368,7 @@ class TorchAdapter(TorchIOMixin):
 
     return get_torch_tiered_examples()
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input data (NumPy, lists) into PyTorch Tensors for verification runners.
 
     Args:
@@ -368,15 +386,15 @@ class TorchAdapter(TorchIOMixin):
       return data
     if isinstance(data, (np.ndarray, np.generic)):
       try:
-        res_np: RuntimeTensorOrValue = torch.from_numpy(data)
+        res_np: LiveRuntimeValue = torch.from_numpy(data)
         return res_np
       except (TypeError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("torch.from_numpy fallback to torch.tensor: %s", exc)
-        res_fb: RuntimeTensorOrValue = torch.tensor(data)
+        res_fb: LiveRuntimeValue = torch.tensor(data)
         return res_fb
     if isinstance(data, (list, tuple)):
       try:
-        res_seq: RuntimeTensorOrValue = torch.tensor(data)
+        res_seq: LiveRuntimeValue = torch.tensor(data)
         return res_seq
       except (TypeError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("torch.tensor conversion failed: %s", exc)

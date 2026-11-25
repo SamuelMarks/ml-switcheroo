@@ -14,14 +14,20 @@ from pydantic import JsonValue
 
 from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
 from ml_switcheroo.core.compiler.ir import (
+  Err,
   LogicalEdge,
   LogicalGraph,
   LogicalMesh,
   LogicalNode,
+  Ok,
   PartitionSpec,
+  ProvenGraph,
+  Result,
+  SchemaValidPhase,
   topological_sort,
 )
-from ml_switcheroo.exceptions import SyntaxParseError
+from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
+from ml_switcheroo.exceptions import FrontendError, MLSwitcherooError, SyntaxParseError
 
 
 class IrParseError(SyntaxParseError):
@@ -570,3 +576,22 @@ class IrFrontend:
 
     lifter = IrLifter()
     return lifter.lift(graph)
+
+  def lift_to_proven_graph(self, code: str | None = None) -> Result[FrontendError, ProvenGraph[SchemaValidPhase]]:
+    """Parse IR JSON or Python code and mint a ``ProvenGraph[SchemaValidPhase]``.
+
+    Args:
+        code: Optional override for the source payload.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid IR schema, or ``Err(FrontendError)``.
+    """
+    try:
+      graph = self.parse_to_graph(code)
+    except (IrParseError, SyntaxParseError, ValueError, TypeError, KeyError, MLSwitcherooError) as exc:
+      return Err(FrontendError(f"IrFrontend failed to parse payload: {exc}"))
+
+    schema_res = lift_schema_valid(graph)
+    if isinstance(schema_res, Ok):
+      return Ok(schema_res.value)
+    return Err(FrontendError(f"IrFrontend produced invalid graph schema: {schema_res.error.message}"))

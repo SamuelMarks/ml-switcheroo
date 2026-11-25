@@ -1,25 +1,18 @@
 """NVIDIA SASS (Streaming Assembler) Framework Adapter.
 
-Provides metadata and configuration for the NVIDIA_SASS compiler stack.
-This adapter acts as a metadata container for the Compiler Registry,
-identifying NVIDIA_SASS as a target language and providing static definitions.
-
-Migration Note:
-    Legacy shim classes (`PythonToNvidiaSassEmitter`) have been removed.
-    Compilation logic is now handled by `ml_switcheroo.core.compiler.backends.nvidia_sass.NvidiaSassBackend`.
+Provides `DialectIdentity`, `SemanticSpecProvider`, and `parse_nvidia_sass_to_graph`
+ISA lifting for the NVIDIA SASS compiler stack without fake Python runtime, RNG,
+or checkpoint stubs.
 """
-
-import typing
 
 from ml_switcheroo_ir import LogicalGraph, LogicalNode
 from ml_switcheroo_ir.schema.ghost import SemanticTier
-from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.frameworks.base import (
+  CapabilityBearingDialect,
+  DialectCapabilities,
   FrameworkAdapter,
   FrameworkSnapshot,
-  ImportConfig,
   InitMode,
   OperationDef,
   SnapshotBackedAdapter,
@@ -30,18 +23,16 @@ from ml_switcheroo.frameworks.base import (
 from ml_switcheroo.frameworks.loader import load_definitions
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
 
-if typing.TYPE_CHECKING:
-  pass
-
 
 @register_framework("nvidia_sass")
-class NvidiaSassAdapter(FrameworkAdapter):
-  """Adapter for NVIDIA SASS Assembly Generation.
+class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
+  """Adapter for NVIDIA SASS ISA metadata and CFG-based graph lifting.
 
   Attributes:
-      display_name: The display name (`str`).
-      inherits_from: The inherits from (`str | None`).
-      ui_priority: The ui priority (`int`).
+      display_name: User-facing dialect label (`str`).
+      inherits_from: Parent dialect key (`str | None`).
+      ui_priority: Sorting priority in UI dropdowns (`int`).
+      target_arch: Target NVIDIA SM architecture identifier (`str`).
   """
 
   display_name: str = "NVIDIA SASS"
@@ -50,13 +41,12 @@ class NvidiaSassAdapter(FrameworkAdapter):
   _mode: InitMode = InitMode.GHOST
 
   def __init__(self, target_arch: str = "sm_80") -> None:
-    """Initialize the adapter.
+    """Initialize the NVIDIA SASS adapter.
 
     Args:
-        target_arch: Target GPU architecture (e.g. sm_80).
-                     Note: This property is primarily informational in the new architecture.
+        target_arch: Target GPU architecture (e.g., `'sm_80'`).
     """
-    self.target_arch = target_arch
+    self.target_arch: str = target_arch
     self._snapshot = SnapshotBackedAdapter(
       "nvidia_sass",
       is_live_available=False,
@@ -66,256 +56,81 @@ class NvidiaSassAdapter(FrameworkAdapter):
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
-  def import_alias(self) -> tuple[str, str]:
-    """Get the preferred import name and alias for NVIDIA_SASS in generated files.
+  def capabilities(self) -> DialectCapabilities:
+    """Return empty runtime `DialectCapabilities` witness bundle for NVIDIA SASS ISA.
 
     Returns:
-        A tuple of (import_name, alias) indicating how NVIDIA_SASS is referenced.
+        Frozen `DialectCapabilities` with no Python/checkpoint/harness witnesses.
     """
-    return "nvidia_sass", "asm"
-
-  @property
-  def import_namespaces(self) -> dict[str, dict[str, str] | ImportConfig]:
-    """Get the namespace structure and import configurations for NVIDIA_SASS.
-
-    Returns:
-        A dictionary mapping namespace paths to their import configuration schemas.
-    """
-    return {}
-
-  @property
-  def test_config(self) -> dict[str, str]:
-    """Get the configuration dictionary required for NVIDIA_SASS code generation tests.
-
-    Returns:
-        A dictionary with NVIDIA_SASS code templates such as "import", "convert_input",
-        and "to_numpy" expressions.
-    """
-    return {"import": "// NVIDIA_SASS Header", "convert_input": "// Input {np_var}", "to_numpy": "// Output {res_var}"}
-
-  @property
-  def harness_imports(self) -> list[str]:
-    """Get the list of imports needed by the testing/harness environment.
-
-    Returns:
-        A list of python import statement strings required for NVIDIA_SASS harnesses.
-    """
-    return []
-
-  def get_harness_init_code(self) -> str:
-    """Get the initialization code block required for the test harness.
-
-    Returns:
-        A string of setup/initialization code for execution environments.
-    """
-    return ""
-
-  def get_to_numpy_code(self) -> str:
-    """Get python code to convert a NVIDIA_SASS-related object to a NumPy array.
-
-    Returns:
-        A string containing Python code that converts the output object into standard representation.
-    """
-    return "return str(obj)"
+    return DialectCapabilities()
 
   @property
   def supported_tiers(self) -> list[SemanticTier]:
-    """Get the semantic tiers supported by the NVIDIA_SASS framework adapter.
+    """Get semantic tiers supported by the NVIDIA SASS dialect.
 
     Returns:
-        A list of supported SemanticTier enum values.
+        List containing `SemanticTier.ARRAY_API`.
     """
     return [SemanticTier.ARRAY_API]
 
   @property
-  def declared_magic_args(self) -> list[str]:
-    """Get magic arguments declared/registered specifically for NVIDIA_SASS generation.
-
-    Returns:
-        A list of supported magic argument name strings.
-    """
-    return []
-
-  @property
   def structural_traits(self) -> StructuralTraits:
-    """Get structural traits defining capability limitations or capabilities of NVIDIA_SASS.
+    """Get structural traits for NVIDIA SASS.
 
     Returns:
-        A StructuralTraits object containing structural metadata.
+        Default `StructuralTraits`.
     """
     return StructuralTraits()
 
   @property
   def plugin_traits(self) -> PluginTraits:
-    """Get plugins/hooks capabilities supported by this adapter.
+    """Get plugin traits for NVIDIA SASS.
 
     Returns:
-        A PluginTraits object detailing plugin configurations.
+        Default `PluginTraits`.
     """
     return PluginTraits()
 
   @property
   def definitions(self) -> dict[str, StandardMap]:
-    """Load and return standard mapping definitions associated with NVIDIA_SASS.
+    """Load and return standard mapping definitions associated with NVIDIA SASS.
 
     Returns:
-        A dictionary mapping operation identifiers to StandardMap definitions.
+        Dictionary mapping operation identifiers to `StandardMap` definitions.
     """
     return load_definitions("nvidia_sass")
 
   @property
   def specifications(self) -> dict[str, OperationDef]:
-    """Get specific operation schemas or specifications for NVIDIA_SASS.
+    """Get inline `OperationDef` specifications for NVIDIA SASS.
 
     Returns:
-        A dictionary of operation IDs mapped to their OperationDef objects.
+        Empty dictionary.
     """
     return {}
 
-  @property
-  def rng_seed_methods(self) -> list[str]:
-    """Get methods supported by NVIDIA_SASS for setting random number generator seeds.
-
-    Returns:
-        A list of string names for RNG seeding methods.
-    """
-    return []
-
-  def get_device_syntax(self, device_type: str, device_index: str | None = None) -> str:
-    """Get the NVIDIA_SASS syntax representing device context setup or selection.
-
-    Args:
-        device_type: The target device category (e.g., 'cuda', 'cpu').
-        device_index: Optional device index/identifier.
-
-    Returns:
-        A string containing device syntax or device comment representation.
-    """
-    return f"// Target Device: {device_type}"
-
-  def get_device_check_syntax(self) -> str:
-    """Get python expression string to verify if targeted device environment is available.
-
-    Returns:
-        A python expression string returning a boolean value.
-    """
-    return "True"
-
-  def get_rng_split_syntax(self, rng_var: str, key_var: str) -> str:
-    """Get split logic syntax for random number generation keys in NVIDIA_SASS.
-
-    Args:
-        rng_var: Variable name of the source RNG state.
-        key_var: Variable name to assign the resulting key state.
-
-    Returns:
-        A string representation of the key-splitting code block.
-    """
-    return ""
-
-  def get_serialization_imports(self) -> list[str]:
-    """Get serialization package imports required for serialization operations.
-
-    Returns:
-        A list of import statement strings.
-    """
-    return []
-
-  def get_serialization_syntax(self, op: str, file_arg: str, object_arg: str | None = None) -> str:
-    """Get syntax representing serialization or deserialization of models.
-
-    Args:
-        op: The serialization operation type (e.g., 'load', 'save').
-        file_arg: Target file path argument.
-        object_arg: Optional model or state object to serialize.
-
-    Returns:
-        A string containing serialization command code.
-    """
-    return ""
-
-  def get_weight_conversion_imports(self) -> list[str]:
-    """Get module imports required for weight/parameter conversions.
-
-    Returns:
-        A list of import statements.
-    """
-    return []
-
-  def get_weight_load_code(self, path_var: str) -> str:
-    """Get code representation for loading model weights from a specified path.
-
-    Args:
-        path_var: Python variable name containing the model checkpoint path.
-
-    Returns:
-        A string code block performing weights loading.
-    """
-    return "// Weights loading not supported in NVIDIA_SASS adapter"
-
-  def get_tensor_to_numpy_expr(self, tensor_var: str) -> str:
-    """Get python expression string converting a NVIDIA_SASS tensor structure into NumPy.
-
-    Args:
-        tensor_var: Variable name representing the tensor to convert.
-
-    Returns:
-        A string representing the conversion expression.
-    """
-    return tensor_var
-
-  def get_weight_save_code(self, state_var: str, path_var: str) -> str:
-    """Get code representation for saving model weights/state to a specified path.
-
-    Args:
-        state_var: Variable name containing the state to save.
-        path_var: Variable name containing the destination file path.
-
-    Returns:
-        A string code block performing the state save operation.
-    """
-    return "// Weights saving not supported in NVIDIA_SASS adapter"
-
-  def apply_wiring(self, snapshot: dict[str, dict[str, JsonValue]]) -> None:
-    """Apply framework-specific wiring or context snapshot logic.
-
-    Args:
-        snapshot: A dictionary representing the framework state or snapshot.
-    """
-
   def get_doc_url(self, api_name: str) -> str | None:
-    """Get official documentation URL for a given API method or instruction.
+    """Get official documentation URL for a given SASS instruction.
 
     Args:
         api_name: Name of the instruction or API endpoint.
 
     Returns:
-        The URL string if found, otherwise None.
+        `None` when unavailable.
     """
     return None
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
-    """Convert input data into a format suitable for the NVIDIA_SASS adapter.
-
-    Args:
-        data: Input data object of any type.
-
-    Returns:
-        The converted representation (typically a string).
-    """
-    return str(data)
-
   def parse_nvidia_sass_to_graph(self, sass_code: str) -> LogicalGraph:
-    """Parse `cuobjdump` NVIDIA_SASS output strings into a valid `LogicalGraph`.
+    """Parse `cuobjdump` NVIDIA SASS output strings into a valid `LogicalGraph`.
 
-    This uses proper CFG reconstruction and dominator analysis rather than
-    naive string heuristics.
+    Uses CFG reconstruction and dominator back-edge analysis to recover loop
+    structures and FFMA kernels.
 
     Args:
-        sass_code: Raw NVIDIA_SASS assembly text from cuobjdump.
+        sass_code: Raw NVIDIA SASS assembly text.
 
     Returns:
-        A reconstructed LogicalGraph representing high-level semantics.
+        Reconstructed `LogicalGraph` representing high-level semantics.
     """
     from ml_switcheroo.analysis.cfg import BasicBlock, ControlFlowGraph
     from ml_switcheroo.analysis.dominators import build_dominator_sets, find_back_edges
@@ -323,7 +138,6 @@ class NvidiaSassAdapter(FrameworkAdapter):
     cfg = ControlFlowGraph()
     current_block: BasicBlock | None = None
 
-    # Simple linear parser to build blocks
     lines = sass_code.splitlines()
     for line in lines:
       line = line.strip()
@@ -331,11 +145,9 @@ class NvidiaSassAdapter(FrameworkAdapter):
         continue
 
       if line.startswith(("L_", "BB")):
-        # Label means new block
         label_name = line.strip(":")
         new_block = cfg.get_or_create_block(label_name)
         if current_block:
-          # Fallthrough
           current_block.add_successor(new_block)
         current_block = new_block
       else:
@@ -344,48 +156,44 @@ class NvidiaSassAdapter(FrameworkAdapter):
 
         current_block.add_instruction(line)
 
-        # Handle explicit branches
         if "BRA " in line:
-          # Extract target label
           parts = line.split("BRA ")
           if len(parts) > 1:
             target = parts[1].strip().strip(";")
             target_block = cfg.get_or_create_block(target)
             current_block.add_successor(target_block)
 
-    # If no blocks were created (empty), return empty graph
     if not cfg.blocks:
       return LogicalGraph()
 
-    # Analyze for loops using dominators
     doms = build_dominator_sets(cfg)
     back_edges = find_back_edges(cfg, doms)
 
-    # Determine nodes in loops
     loop_nodes = set()
     for src, dst in back_edges:
       loop_nodes.add(src)
       loop_nodes.add(dst)
 
-    # Map CFG back to LogicalGraph for return
     graph = LogicalGraph()
     for block_id, block in cfg.blocks.items():
-      # Heuristic pattern matching on the block level
       is_in_loop = block_id in loop_nodes
       has_ffma = any("FFMA" in str(inst) for inst in block.instructions)
 
       if is_in_loop and has_ffma:
         node = LogicalNode(
-          id=f"node_{len(graph.nodes)}", op_type="Conv2d", attributes={"inferred_from": "FFMA inside loop"}
+          id=f"node_{len(graph.nodes)}",
+          op_type="Conv2d",
+          attributes={"inferred_from": "FFMA inside loop"},
         )
         graph.nodes[node.id] = node
       elif has_ffma:
         node = LogicalNode(
-          id=f"node_{len(graph.nodes)}", op_type="Linear", attributes={"inferred_from": "FFMA outside loop"}
+          id=f"node_{len(graph.nodes)}",
+          op_type="Linear",
+          attributes={"inferred_from": "FFMA outside loop"},
         )
         graph.nodes[node.id] = node
 
-      # Just tracking loops as control flow points if no ops match
       if is_in_loop and not has_ffma:
         node = LogicalNode(id=f"node_{len(graph.nodes)}", op_type="LoopControl", attributes={"block": block_id})
         graph.nodes[node.id] = node
@@ -393,10 +201,10 @@ class NvidiaSassAdapter(FrameworkAdapter):
     return graph
 
   def get_tiered_examples(self) -> dict[str, str]:
-    """Provide representative NVIDIA_SASS assembly code for different tiers of operations.
+    """Provide representative NVIDIA SASS assembly code across semantic tiers.
 
     Returns:
-        A dictionary mapping tier names to code snippets.
+        Dictionary mapping tier names to SASS snippets.
     """
     return {
       "tier1_math": """// Tier 1: Core Tensor Operations

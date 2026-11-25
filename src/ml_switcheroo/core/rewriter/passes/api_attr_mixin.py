@@ -5,17 +5,22 @@ tracking, functional-to-OOP tuple assignment unwrapping, and constant/attribute
 remapping over ``RewriterHost``.
 """
 
+import types
 import typing
 
 import libcst as cst
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
+from ml_switcheroo.core.dsl import MacroTemplateRewrite, OpType, PluginHookRewrite
 from ml_switcheroo.core.rewriter.calls import transformers as _call_transformers
 from ml_switcheroo.core.rewriter.calls.utils import is_functional_apply
+from ml_switcheroo.core.rewriter.interface import TypedImportMutationHost, TypedMappingLookupHost
 from ml_switcheroo.core.tracer import get_tracer
 from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.semantics.resolution import query_resolve_operation
 from ml_switcheroo.semantics.schema import StructuralTraits
+from ml_switcheroo.types import PartialProtocol
 from ml_switcheroo.utils.node_diff import capture_node_source
 
 if typing.TYPE_CHECKING:
@@ -47,15 +52,6 @@ class AttributeRewriteHost(typing.Protocol):
 
     Returns:
         Target framework name.
-    """
-    ...
-
-  @property
-  def source_traits(self) -> StructuralTraits:
-    """Return ``StructuralTraits`` for the source framework.
-
-    Returns:
-        Source ``StructuralTraits``.
     """
     ...
 
@@ -110,6 +106,34 @@ class AttributeRewriteHost(typing.Protocol):
     ...
 
 
+@typing.runtime_checkable
+class _KeyOriginsSemanticsProtocol(typing.Protocol):
+  """Protocol for semantics objects exposing ``_key_origins``."""
+
+  @property
+  def _key_origins(self) -> typing.Mapping[str, str]:
+    """Return operation-to-tier origin map.
+
+    Returns:
+        Tier origin mapping.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _SourceTraitsHostProtocol(typing.Protocol):
+  """Protocol for hosts exposing ``source_traits``."""
+
+  @property
+  def source_traits(self) -> StructuralTraits:
+    """Return source ``StructuralTraits``.
+
+    Returns:
+        Source ``StructuralTraits`` instance.
+    """
+    ...
+
+
 class AttributeRewriteHandler:
   """Single-responsibility handler rewriting ``cst.Assign`` and ``cst.Attribute`` nodes.
 
@@ -135,14 +159,16 @@ class AttributeRewriteHandler:
     func_name = self.host._get_qualified_name(call_node.func)
     if not func_name:
       return
-    definition = self.host.semantics.get_definition(func_name)
-    if not definition:
-      return
-    abstract_id, _ = definition
-    try:
-      origins = self.host.semantics._key_origins
-    except AttributeError:
-      origins = {}
+    resolved = query_resolve_operation(self.host.semantics, func_name)
+    if resolved is not None:
+      abstract_id, _ = resolved
+    else:
+      definition = self.host.semantics.get_definition(func_name)
+      if not definition:
+        return
+      abstract_id, _ = definition
+    sem_cand: SemanticsManager | PartialProtocol = self.host.semantics
+    origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsSemanticsProtocol) else {}
     if origins.get(abstract_id) != SemanticTier.NEURAL.value:
       return
     for target in targets:
@@ -168,10 +194,8 @@ class AttributeRewriteHandler:
 
     self._track_neural_stateful_targets(original_node.value, original_node.targets)
 
-    try:
-      traits = self.host.source_traits
-    except AttributeError:
-      traits = StructuralTraits()
+    host_cand: AttributeRewriteHost | PartialProtocol = self.host
+    traits = host_cand.source_traits if isinstance(host_cand, _SourceTraitsHostProtocol) else StructuralTraits()
 
     if is_functional_apply(original_node.value, traits.functional_execution_method) and len(updated_node.targets) == 1:
       assign_target = updated_node.targets[0].target
@@ -188,6 +212,34 @@ class AttributeRewriteHandler:
 
     return updated_node
 
+  def _should_skip_attribute_rewrite(self, name: str) -> bool:
+    """Return ``True`` when ``name`` is a plugin-claimed attribute or multi-arg function reference.
+
+    Args:
+        name: Qualified attribute path string.
+
+    Returns:
+        ``True`` if attribute-level rewriting must be skipped.
+    """
+    typed_op = query_resolve_operation(self.host.semantics, name)
+    if typed_op is not None:
+      _, op_def = typed_op
+      target_var = op_def.variants.get(self.host.target_framework)
+      if target_var is not None and isinstance(target_var.rewrite, PluginHookRewrite):
+        return True
+      return bool(op_def.op_type == OpType.FUNCTION and op_def.std_args)
+
+    lookup = self.host.semantics.get_definition(name)
+    if not lookup:
+      return False
+    _, details = lookup
+    raw_variants = details.get("variants")
+    raw_target_var = raw_variants.get(self.host.target_framework) if isinstance(raw_variants, dict) else None
+    if isinstance(raw_target_var, dict) and "requires_plugin" in raw_target_var:
+      return True
+    op_type = details.get("op_type", "function")
+    return bool(op_type == "function" and "std_args" in details and details["std_args"])
+
   def rewrite_attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Rewrite constant, dtype, enum, and macro-templated ``cst.Attribute`` expressions.
 
@@ -199,21 +251,26 @@ class AttributeRewriteHandler:
         Rewritten ``cst.BaseExpression`` or unchanged ``updated_node``.
     """
     name = self.host._get_qualified_name(original_node)
-    if not name:
+    if not name or self._should_skip_attribute_rewrite(name):
       return updated_node
 
-    lookup = self.host.semantics.get_definition(name)
-    if lookup:
-      _, details = lookup
-      raw_variants = details.get("variants")
-      target_var = raw_variants.get(self.host.target_framework) if isinstance(raw_variants, dict) else None
-
-      if isinstance(target_var, dict) and "requires_plugin" in target_var:
-        return updated_node
-
-      op_type = details.get("op_type", "function")
-      if op_type == "function" and "std_args" in details and details["std_args"]:
-        return updated_node
+    if isinstance(self.host, TypedMappingLookupHost) and isinstance(self.host._get_mapping, types.MethodType):
+      typed_hit = self.host._resolve_typed_mapping(name, silent=True)
+      if typed_hit is not None:
+        _, _, variant = typed_hit
+        if variant.api:
+          if isinstance(self.host, TypedImportMutationHost):
+            self.host._inject_typed_variant_imports(variant)
+          else:
+            self.host._handle_variant_imports(variant.model_dump(by_alias=True, exclude_none=True))
+          typed_dotted: cst.BaseExpression = self.host._create_dotted_name(variant.api)
+          return typed_dotted
+        if isinstance(variant.rewrite, MacroTemplateRewrite):
+          try:
+            return _call_transformers.rewrite_as_macro(variant.rewrite.macro_template, [], [])
+          except (ValueError, TypeError, KeyError, cst.ParserSyntaxError):
+            pass
+      return updated_node
 
     target_impl = self.host._get_mapping(name, silent=True)
 

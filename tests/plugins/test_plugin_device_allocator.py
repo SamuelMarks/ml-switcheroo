@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext
+from ml_switcheroo.frameworks.typeclasses import DevicePlaceable
 from ml_switcheroo.plugins.device_allocator import _parse_device_args, transform_device_allocator
 
 
@@ -56,7 +57,7 @@ def test_transform_device_allocator(mock_get_adapter: MagicMock) -> None:
   node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
   ctx = MagicMock(spec=HookContext)
   ctx.target_framework = "jax"
-  adapter = MagicMock()
+  adapter = MagicMock(spec=DevicePlaceable)
   adapter.get_device_syntax.return_value = "jax.devices('gpu')[0]"
   mock_get_adapter.return_value = adapter
 
@@ -92,7 +93,7 @@ def test_transform_device_allocator_exception(mock_get_adapter: MagicMock) -> No
   node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
   ctx = MagicMock(spec=HookContext)
   ctx.target_framework = "jax"
-  adapter = MagicMock()
+  adapter = MagicMock(spec=DevicePlaceable)
   adapter.get_device_syntax.side_effect = RuntimeError("Test")
   mock_get_adapter.return_value = adapter
 
@@ -110,7 +111,7 @@ def test_transform_device_allocator_parse_error(mock_get_adapter: MagicMock) -> 
   node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
   ctx = MagicMock(spec=HookContext)
   ctx.target_framework = "jax"
-  adapter = MagicMock()
+  adapter = MagicMock(spec=DevicePlaceable)
   adapter.get_device_syntax.return_value = "invalid syntax("
   mock_get_adapter.return_value = adapter
 

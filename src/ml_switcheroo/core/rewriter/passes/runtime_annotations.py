@@ -7,6 +7,8 @@ metadata discovered during on-device forward and backward execution.
 
 from __future__ import annotations
 
+import dataclasses
+
 import libcst as cst
 
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -131,14 +133,22 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     self.context = context
     self.target_traits = target_traits
     self.assertions_injected: bool = False
-    self._in_forward: bool = False
     self._telemetry_cursor: int = 0
     self._branch_cursor: int = 0
     self._loop_cursor: int = 0
     self._if_depth: int = 0
 
+  @property
+  def _in_forward(self) -> bool:
+    """Return whether the active lexical frame is inside a forward/inference method.
+
+    Returns:
+        Boolean `in_forward_method` flag from `self.context.lexical_env`.
+    """
+    return self.context.lexical_env.in_forward_method
+
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
-    """Track entry into forward inference functions/methods.
+    """Push forward-method lexical tracking state when entering a function definition.
 
     Args:
         node: FunctionDef node being visited.
@@ -146,8 +156,8 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     Returns:
         True to traverse the function body.
     """
-    if node.name.value not in ("__init__", "setup"):
-      self._in_forward = True
+    is_fwd = node.name.value not in ("__init__", "setup")
+    self.context.push_lexical_env(lambda env: dataclasses.replace(env, in_forward_method=is_fwd))
     return True
 
   def leave_FunctionDef(
@@ -155,7 +165,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     original_node: cst.FunctionDef,
     updated_node: cst.FunctionDef,
   ) -> cst.FunctionDef:
-    """Reset forward tracking state when leaving a function definition.
+    """Pop forward-method lexical tracking state symmetrically when leaving a function definition.
 
     Args:
         original_node: Original FunctionDef node.
@@ -164,8 +174,8 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     Returns:
         Updated FunctionDef node.
     """
-    if original_node.name.value not in ("__init__", "setup"):
-      self._in_forward = False
+    _ = original_node
+    self.context.pop_lexical_env()
     return updated_node
 
   def _try_concretize_ctor_line(

@@ -16,6 +16,7 @@ forcing a hard dependency on `jax` in the generated code.
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
+from ml_switcheroo.frameworks.base import get_capabilities
 
 # The runtime utility source code to be injected by the transpiler.
 # Updated to use pure NumPy, removing the hard JAX dependency.
@@ -124,6 +125,10 @@ def transform_checkpoint_keys(node: cst.Call, ctx: HookContext) -> cst.CSTNode:
   Returns:
       cst.CSTNode: The transformed node calling KeyMapper.from_torch.
   """
+  caps = get_capabilities(ctx.target_framework)
+  if caps is not None and caps.checkpoint is None:
+    return node
+
   # 1. Identify 'state_dict' argument (usually arg 0)
   args = list(node.args)
   if not args:

@@ -154,7 +154,9 @@ def build_forward(
       stmts.append(apply_node_trivia_to_stmt(func_stmt, node, include_runtime_comment=True))
 
     resolved_traits = _resolve_traits(framework, traits)
-    sharding_val = node.sharding
+    from ml_switcheroo.core.compiler.ir import extract_partition_spec
+
+    sharding_val = extract_partition_spec(node.sharding)
     sharding_style = resolved_traits.sharding_style
     sharding_emitter = _SHARDING_STYLE_EMITTERS.get(sharding_style or "")
     if sharding_val is not None and sharding_emitter is not None:

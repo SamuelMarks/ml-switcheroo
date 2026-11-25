@@ -363,6 +363,8 @@ class FakeSemantics:
     """
     if api == "concrete.api":
       return ("ResolvedApi", {})
+    if api == "unmapped.api":
+      return ("UnmappedAbstract", {})
     return None
 
 
@@ -476,6 +478,10 @@ def test_python_backend_build_forward_resolve(monkeypatch: pytest.MonkeyPatch) -
   fwd = build_forward([node], backend.framework, backend.semantics, backend.traits, backend)
   c = cst.Module(body=[fwd]).code
   assert "resolved.api" in c
+
+  node_unmapped = LogicalNode(id="n2", op_type="unmapped.api")
+  fwd_unmapped = build_forward([node_unmapped], backend.framework, backend.semantics, backend.traits, backend)
+  assert "unmapped.api" in cst.Module(body=[fwd_unmapped]).code
 
 
 def test_python_backend_layer_init_paxml() -> None:

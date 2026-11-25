@@ -7,7 +7,7 @@ type hints are missing, generally based on argument naming conventions.
 import random
 import typing
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.testing.fuzzer.generators import generate_array, generate_scalar_float, generate_scalar_int
 
 
@@ -32,8 +32,8 @@ def guess_dtype_by_name(name: str) -> str:
 def generate_by_heuristic(
   name: str,
   base_shape: tuple[int, ...],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None = None,
-) -> RuntimeTensorOrValue:
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None = None,
+) -> LiveRuntimeValue:
   """Generate a value based on the argument name when no type hint is provided.
 
   Respects provided constraints if any.
@@ -51,7 +51,7 @@ def generate_by_heuristic(
 
   raw_opts = constrs.get("options")
   if isinstance(raw_opts, (list, tuple)) and raw_opts:
-    choice_val: RuntimeTensorOrValue = random.choice(raw_opts)
+    choice_val: LiveRuntimeValue = random.choice(raw_opts)
     return choice_val
 
   name_lower = name.lower()

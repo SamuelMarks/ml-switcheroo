@@ -564,11 +564,15 @@ def test_diff_snapshot_and_changelog() -> None:
   """Test diff_snapshot_versions and generate_snapshot_changelog on SemanticsManager."""
   from unittest.mock import patch
 
+  from pydantic import JsonValue
+
   from ml_switcheroo.semantics.manager import SemanticsManager
 
   sm = SemanticsManager()
-  snap1 = {"categories": {"math": [{"name": "foo", "api_path": "test.foo"}]}}
-  snap2 = {"categories": {"math": [{"name": "foo", "api_path": "test.foo"}, {"name": "bar", "api_path": "test.bar"}]}}
+  snap1: dict[str, JsonValue] = {"categories": {"math": [{"name": "foo", "api_path": "test.foo"}]}}
+  snap2: dict[str, JsonValue] = {
+    "categories": {"math": [{"name": "foo", "api_path": "test.foo"}, {"name": "bar", "api_path": "test.bar"}]}
+  }
 
   diff = sm.diff_snapshot_versions(snap1, snap2)
   assert diff is not None
@@ -585,14 +589,44 @@ def test_diff_snapshot_and_changelog() -> None:
 
 
 def test_extract_framework_isolated() -> None:
-  """Test extract_framework_isolated on SemanticsManager."""
+  """Test extract_framework_isolated across v0.0.8 Ok/Err/ProvenSnapshot and fallback branches."""
   from unittest.mock import patch
+
+  from ml_switcheroo_ir import Err, Ok
+  from pydantic import JsonValue
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
+  class _WireStub:
+    """Stub verified snapshot wrapper exposing `to_wire_dict`."""
+
+    def to_wire_dict(self) -> dict[str, JsonValue]:
+      """Return wire dictionary.
+
+      Returns:
+          Mock wire dictionary.
+      """
+      return {"target": "torch", "status": "proven"}
+
   sm = SemanticsManager()
 
-  # Success branch with mock
+  # v0.0.8 Ok(ProvenSnapshot) branch
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Ok(_WireStub())):
+    assert sm.extract_framework_isolated("torch") == {"target": "torch", "status": "proven"}
+
+  # Ok with non-wire payload falls through cleanly
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Ok("non_wire")):
+    assert sm.extract_framework_isolated("torch") == {}
+
+  # v0.0.8 Err(SnapshotError) branch
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Err("failed")):
+    assert sm.extract_framework_isolated("torch") == {}
+
+  # Direct WireSerializableSnapshotProtocol branch
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=_WireStub()):
+    assert sm.extract_framework_isolated("torch") == {"target": "torch", "status": "proven"}
+
+  # Raw dict branch
   with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value={"status": "ok"}):
     res = sm.extract_framework_isolated("torch")
     assert res == {"status": "ok"}

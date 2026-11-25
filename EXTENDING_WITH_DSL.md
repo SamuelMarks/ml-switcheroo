@@ -390,3 +390,12 @@ The `ci` and `gen-tests` commands use the metadata in your ODL to create and run
   ```yaml
   output_shape_calc: "lambda input, dim: input.shape[:-1]"
   ```
+
+---
+
+## 🔒 Closed `VariantRewrite` Validation & Dialect Capabilities
+
+Every variant block in ODL YAML/JSON is parsed into a mutually exclusive `VariantRewrite` sum type (`DirectCallRewrite`, `InfixOpRewrite`, `InlineLambdaRewrite`, `MacroTemplateRewrite`, `PluginHookRewrite`, `SubgraphMacroRewrite`, or `UnsupportedRewrite`):
+
+* **Parse, Don't Validate:** Ambiguous mixed-mode variant definitions (for example, setting `transformation_type: "infix"` without `operator`, or combining `macro_template` with `replace_with_graph`) are rejected immediately during `OperationDef` validation (`scripts/validate_odl_json.py`).
+* **Capability-Driven Verification:** ODL definitions apply uniformly across all dialects implementing `DialectIdentity` and `SemanticSpecProvider`. Automated runtime fuzzing (`ci` / `verify`) additionally checks that the target dialect provides a `HarnessExecutable` witness, while checkpoint migration (`convert-weights`) requires `Checkpointable` witnesses on both source and target dialects.

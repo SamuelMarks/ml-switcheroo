@@ -1,210 +1,246 @@
-"""Type Annotation AST Parser.
+"""Type Annotation AST Parser with Sealed Frozen ADTs and Catamorphisms.
 
-This module provides a robust AST-based parser for Python type annotations
-used in the fuzzing engine. It replaces brittle regex-based string matching
-and standard `ast.parse` with `libcst` to enable safe, format-preserving
-automated refactoring of type hints.
+Provides an AST-based parser for Python and ODL type annotations used in the
+fuzzing engine, backed by `libcst` and closed frozen algebraic data types
+(`ParsedTypeExpr`) with exhaustive structural pattern matching and `fold_parsed_type`.
 """
 
 import dataclasses
 import typing
 
 import libcst as cst
+from typing_extensions import assert_never
+
+_FoldOutT = typing.TypeVar("_FoldOutT")
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class ParsedType:
-  """Base class for parsed type annotations.
+  """Frozen base class for parsed type annotation AST nodes.
 
   Attributes:
       cst_node: Optional originating LibCST node (`cst.CSTNode | None`), excluded from equality.
   """
 
-  cst_node: cst.CSTNode | None = dataclasses.field(default=None, compare=False)
+  cst_node: cst.CSTNode | None = dataclasses.field(default=None, compare=False, kw_only=True)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class AnyType(ParsedType):
-  """Represent 'Any' or unknown types."""
+  """Represent ``Any`` or unconstrained opaque types."""
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class NoneType(ParsedType):
-  """Represent 'None'."""
+  """Represent ``None`` / ``NoneType``."""
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class PrimitiveType(ParsedType):
-  """Represent a primitive type like int, float, str, bool.
+  """Represent a scalar, string, dtype, or named primitive type.
 
   Attributes:
-      name: The string name of the primitive type.
+      name: Canonical or raw identifier of the primitive type.
   """
 
   name: str = ""
 
-  def __init__(self, name: str, cst_node: cst.CSTNode | None = None) -> None:
-    """Initialize PrimitiveType.
 
-    Args:
-        name: The string name of the primitive type.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.name = name
-
-
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class UnionType(ParsedType):
-  """Represent a Union type (e.g., A | B or Union[A, B]).
+  """Represent a union of parsed type expressions (``A | B`` or ``Union[A, B]``).
 
   Attributes:
-      types: A list of ParsedType elements that comprise the union.
+      types: Immutable tuple of member ``ParsedTypeExpr`` branches.
   """
 
-  types: list[ParsedType] = dataclasses.field(default_factory=list)
-
-  def __init__(self, types: typing.Sequence[ParsedType], cst_node: cst.CSTNode | None = None) -> None:
-    """Initialize UnionType.
-
-    Args:
-        types: A list of ParsedType elements that comprise the union.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.types = list(types)
+  types: tuple["ParsedTypeExpr", ...] = ()
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class OptionalType(ParsedType):
-  """Represent an Optional type (e.g., Optional[T]).
+  """Represent an optional type (``Optional[T]``).
 
   Attributes:
-      inner: The ParsedType that is wrapped as optional.
+      inner: Wrapped ``ParsedTypeExpr`` value.
   """
 
-  inner: ParsedType = dataclasses.field(default_factory=AnyType)
-
-  def __init__(self, inner: ParsedType, cst_node: cst.CSTNode | None = None) -> None:
-    """Initialize OptionalType.
-
-    Args:
-        inner: The ParsedType that is wrapped as optional.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.inner = inner
+  inner: "ParsedTypeExpr" = dataclasses.field(default_factory=AnyType)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class TupleType(ParsedType):
-  """Represent a Tuple type.
+  """Represent a fixed-length or variadic ``Tuple`` type.
 
   Attributes:
-      elements: A list of ParsedType elements within the tuple.
-      variadic: A boolean flag indicating if the tuple is variadic.
+      elements: Immutable tuple of element ``ParsedTypeExpr`` specifications.
+      variadic: Whether the tuple was parameterized with ``...`` (homogeneous variadic).
   """
 
-  elements: list[ParsedType] = dataclasses.field(default_factory=list)
+  elements: tuple["ParsedTypeExpr", ...] = ()
   variadic: bool = False
 
-  def __init__(
-    self,
-    elements: typing.Sequence[ParsedType],
-    variadic: bool,
-    cst_node: cst.CSTNode | None = None,
-  ) -> None:
-    """Initialize TupleType.
 
-    Args:
-        elements: A list of ParsedType elements within the tuple.
-        variadic: A boolean flag indicating if the tuple is variadic.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.elements = list(elements)
-    self.variadic = variadic
-
-
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class ListType(ParsedType):
-  """Represent a List or Sequence type.
+  """Represent a ``List`` or ``Sequence`` container type.
 
   Attributes:
-      inner: The ParsedType representing the list element type.
+      inner: Element ``ParsedTypeExpr`` specification.
   """
 
-  inner: ParsedType = dataclasses.field(default_factory=AnyType)
-
-  def __init__(self, inner: ParsedType, cst_node: cst.CSTNode | None = None) -> None:
-    """Initialize ListType.
-
-    Args:
-        inner: The ParsedType representing the list element type.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.inner = inner
+  inner: "ParsedTypeExpr" = dataclasses.field(default_factory=AnyType)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class DictType(ParsedType):
-  """Represent a Dict or Mapping type.
+  """Represent a ``Dict`` or ``Mapping`` container type.
 
   Attributes:
-      key_type: The ParsedType representing the dictionary keys.
-      value_type: The ParsedType representing the dictionary values.
+      key_type: Dictionary key ``ParsedTypeExpr`` specification.
+      value_type: Dictionary value ``ParsedTypeExpr`` specification.
   """
 
-  key_type: ParsedType = dataclasses.field(default_factory=AnyType)
-  value_type: ParsedType = dataclasses.field(default_factory=AnyType)
-
-  def __init__(
-    self,
-    key_type: ParsedType,
-    value_type: ParsedType,
-    cst_node: cst.CSTNode | None = None,
-  ) -> None:
-    """Initialize DictType.
-
-    Args:
-        key_type: The ParsedType representing the dictionary keys.
-        value_type: The ParsedType representing the dictionary values.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.key_type = key_type
-    self.value_type = value_type
+  key_type: "ParsedTypeExpr" = dataclasses.field(default_factory=AnyType)
+  value_type: "ParsedTypeExpr" = dataclasses.field(default_factory=AnyType)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class TensorType(ParsedType):
-  """Represent an Array or Tensor type, optionally with symbolic dimensions.
+  """Represent an ``Array`` or ``Tensor`` type with optional symbolic dimension labels.
 
   Attributes:
-      dims: A list of strings representing the dimensions, or None.
+      dims: Immutable tuple of symbolic dimension strings, or ``None`` if unranked.
   """
 
-  dims: list[str] | None = None
-
-  def __init__(
-    self,
-    dims: typing.Sequence[str] | None = None,
-    cst_node: cst.CSTNode | None = None,
-  ) -> None:
-    """Initialize TensorType.
-
-    Args:
-        dims: A list of strings representing the dimensions, or None.
-        cst_node: Optional CSTNode origin.
-    """
-    super().__init__(cst_node=cst_node)
-    self.dims = list(dims) if dims is not None else None
+  dims: tuple[str, ...] | None = None
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(frozen=True, slots=True)
 class CallableType(ParsedType):
-  """Represent a Callable type."""
+  """Represent a ``Callable`` type."""
+
+
+ParsedTypeExpr: typing.TypeAlias = (
+  AnyType
+  | NoneType
+  | PrimitiveType
+  | UnionType
+  | OptionalType
+  | TupleType
+  | ListType
+  | DictType
+  | TensorType
+  | CallableType
+)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParsedTypeAlgebra(typing.Generic[_FoldOutT]):
+  """F-algebra dictionary defining branch eliminators for :func:`fold_parsed_type`.
+
+  Attributes:
+      on_any: Leaf handler for :class:`AnyType`.
+      on_none: Leaf handler for :class:`NoneType`.
+      on_primitive: Leaf handler for :class:`PrimitiveType`.
+      on_tensor: Leaf handler for :class:`TensorType`.
+      on_callable: Leaf handler for :class:`CallableType`.
+      on_optional: Recursive algebra for :class:`OptionalType`.
+      on_list: Recursive algebra for :class:`ListType`.
+      on_dict: Recursive algebra for :class:`DictType` receiving ``(key, value)``.
+      on_tuple: Recursive algebra for :class:`TupleType` receiving ``(elements, variadic)``.
+      on_union: Recursive algebra for :class:`UnionType` receiving folded ``types``.
+  """
+
+  on_any: typing.Callable[[AnyType], _FoldOutT]
+  on_none: typing.Callable[[NoneType], _FoldOutT]
+  on_primitive: typing.Callable[[PrimitiveType], _FoldOutT]
+  on_tensor: typing.Callable[[TensorType], _FoldOutT]
+  on_callable: typing.Callable[[CallableType], _FoldOutT]
+  on_optional: typing.Callable[[_FoldOutT], _FoldOutT]
+  on_list: typing.Callable[[_FoldOutT], _FoldOutT]
+  on_dict: typing.Callable[[_FoldOutT, _FoldOutT], _FoldOutT]
+  on_tuple: typing.Callable[[tuple[_FoldOutT, ...], bool], _FoldOutT]
+  on_union: typing.Callable[[tuple[_FoldOutT, ...]], _FoldOutT]
+
+
+def fold_parsed_type(
+  expr: ParsedTypeExpr,
+  algebra: ParsedTypeAlgebra[_FoldOutT],
+) -> _FoldOutT:
+  """Catamorphism recursively folding a closed ``ParsedTypeExpr`` tree into ``_FoldOutT``.
+
+  Args:
+      expr: Closed ``ParsedTypeExpr`` node to fold.
+      algebra: Frozen :class:`ParsedTypeAlgebra` providing branch handlers.
+
+  Returns:
+      Folded value of type ``_FoldOutT``.
+  """
+  match expr:
+    case AnyType():
+      return algebra.on_any(expr)
+    case NoneType():
+      return algebra.on_none(expr)
+    case PrimitiveType():
+      return algebra.on_primitive(expr)
+    case TensorType():
+      return algebra.on_tensor(expr)
+    case CallableType():
+      return algebra.on_callable(expr)
+    case OptionalType(inner=inner):
+      return algebra.on_optional(fold_parsed_type(inner, algebra))
+    case ListType(inner=inner):
+      return algebra.on_list(fold_parsed_type(inner, algebra))
+    case DictType(key_type=key_t, value_type=val_t):
+      return algebra.on_dict(fold_parsed_type(key_t, algebra), fold_parsed_type(val_t, algebra))
+    case TupleType(elements=elts, variadic=variadic):
+      return algebra.on_tuple(tuple(fold_parsed_type(e, algebra) for e in elts), variadic)
+    case UnionType(types=members):
+      return algebra.on_union(tuple(fold_parsed_type(m, algebra) for m in members))
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
+
+
+def _render_tuple_type(elts: tuple[str, ...], variadic: bool) -> str:
+  """Render folded ``TupleType`` elements into canonical Python annotation syntax.
+
+  Args:
+      elts: Rendered element strings.
+      variadic: Whether the tuple is variadic (``...``).
+
+  Returns:
+      Canonical ``Tuple[...]`` annotation string.
+  """
+  if variadic:
+    if not elts:
+      return "Tuple[...]"
+    return f"Tuple[{', '.join(elts)}, ...]"
+  return f"Tuple[{', '.join(elts)}]"
+
+
+def render_parsed_type(expr: ParsedTypeExpr) -> str:
+  """Render ``expr`` back to a canonical type annotation string via :func:`fold_parsed_type`.
+
+  Args:
+      expr: Closed ``ParsedTypeExpr`` to format.
+
+  Returns:
+      Canonical ODL/Python type annotation string.
+  """
+  algebra: ParsedTypeAlgebra[str] = ParsedTypeAlgebra(
+    on_any=lambda _a: "Any",
+    on_none=lambda _n: "None",
+    on_primitive=lambda p: p.name if p.name else "Unknown",
+    on_tensor=lambda t: f"Array[{', '.join(repr(d) for d in t.dims)}]" if t.dims else "Array",
+    on_callable=lambda _c: "Callable",
+    on_optional=lambda inner: f"Optional[{inner}]",
+    on_list=lambda inner: f"List[{inner}]",
+    on_dict=lambda k, v: f"Dict[{k}, {v}]",
+    on_tuple=_render_tuple_type,
+    on_union=lambda members: f"Union[{', '.join(members)}]",
+  )
+  return fold_parsed_type(expr, algebra)
 
 
 @typing.runtime_checkable
@@ -219,16 +255,16 @@ class _ValueNodeProtocol(typing.Protocol):
 
 
 class TypeAnnotationParser:
-  """Parse type annotation strings into ParsedType AST nodes using libcst."""
+  """Parse type annotation strings into frozen ``ParsedTypeExpr`` AST nodes using ``libcst``."""
 
-  def parse(self, type_str: str) -> ParsedType:
+  def parse(self, type_str: str) -> ParsedTypeExpr:
     """Parse a type annotation string.
 
     Args:
         type_str: The type annotation string (e.g., 'List[int]', 'Optional[Dict[str, Any]]').
 
     Returns:
-        A ParsedType representing the structured type.
+        A closed ``ParsedTypeExpr`` representing the structured type.
     """
     if not type_str or type_str.strip() == "":
       return AnyType()
@@ -239,17 +275,16 @@ class TypeAnnotationParser:
       tree = cst.parse_expression(type_str)
       return self.visit(tree)
     except cst.ParserSyntaxError:
-      # Handle invalid syntax or specific string fallbacks
       return PrimitiveType(name=type_str)
 
-  def visit(self, node: cst.CSTNode) -> ParsedType:
-    """Visit a CST node and converts it to a ParsedType.
+  def visit(self, node: cst.CSTNode) -> ParsedTypeExpr:
+    """Visit a CST node and convert it to a frozen ``ParsedTypeExpr``.
 
     Args:
         node: The CSTNode representing a component of the type annotation.
 
     Returns:
-        A ParsedType representation of the visited node.
+        A ``ParsedTypeExpr`` representation of the visited node.
     """
     if isinstance(node, cst.Name):
       return self.visit_Name(node)
@@ -262,82 +297,70 @@ class TypeAnnotationParser:
     if isinstance(node, cst.BinaryOperation):
       return self.visit_BinOp(node)
     if isinstance(node, cst.Ellipsis):
-      res = PrimitiveType(name="Ellipsis")
-      res.cst_node = node
-      return res
+      return PrimitiveType(name="Ellipsis", cst_node=node)
 
-    res = PrimitiveType(name="Unknown")
-    res.cst_node = node
-    return res
+    return PrimitiveType(name="Unknown", cst_node=node)
 
-  def visit_Name(self, node: cst.Name) -> ParsedType:
+  def visit_Name(self, node: cst.Name) -> ParsedTypeExpr:
     """Visit a simple name node.
 
     Args:
         node: The CST Name node representing a simple type identifier.
 
     Returns:
-        A ParsedType representing the parsed name identifier.
+        A ``ParsedTypeExpr`` representing the parsed name identifier.
     """
     name = node.value
-    res: ParsedType
     if name in ("Any",):
-      res = AnyType()
-    elif name in ("None", "NoneType"):
-      res = NoneType()
-    elif name in ("int", "integer", "float", "double", "number", "bool", "boolean", "str", "string"):
-      res = PrimitiveType(name=name)
-    elif name in ("Array", "Tensor", "ndarray"):
-      res = TensorType(dims=None)
-    elif name in ("Callable", "func", "function"):
-      res = CallableType()
-    elif name in ("List", "Sequence"):
-      res = ListType(inner=AnyType())
-    elif name in ("Dict", "Mapping"):
-      res = DictType(key_type=AnyType(), value_type=AnyType())
-    elif name in ("Tuple",):
-      res = TupleType(elements=[AnyType()], variadic=True)
-    elif name in ("Optional",):
-      res = OptionalType(inner=AnyType())
-    else:
-      res = PrimitiveType(name=name)
+      return AnyType(cst_node=node)
+    if name in ("None", "NoneType"):
+      return NoneType(cst_node=node)
+    if name in ("int", "integer", "float", "double", "number", "bool", "boolean", "str", "string"):
+      return PrimitiveType(name=name, cst_node=node)
+    if name in ("Array", "Tensor", "ndarray"):
+      return TensorType(dims=None, cst_node=node)
+    if name in ("Callable", "func", "function"):
+      return CallableType(cst_node=node)
+    if name in ("List", "Sequence"):
+      return ListType(inner=AnyType(), cst_node=node)
+    if name in ("Dict", "Mapping"):
+      return DictType(key_type=AnyType(), value_type=AnyType(), cst_node=node)
+    if name in ("Tuple",):
+      return TupleType(elements=(AnyType(),), variadic=True, cst_node=node)
+    if name in ("Optional",):
+      return OptionalType(inner=AnyType(), cst_node=node)
+    return PrimitiveType(name=name, cst_node=node)
 
-    res.cst_node = node
-    return res
-
-  def visit_Constant(self, node: cst.CSTNode) -> ParsedType:
+  def visit_Constant(self, node: cst.CSTNode) -> ParsedTypeExpr:
     """Visit a constant node.
 
     Args:
         node: The CSTNode representing a constant literal expression.
 
     Returns:
-        A PrimitiveType capturing the constant value.
+        A ``PrimitiveType`` capturing the constant value.
     """
     val = ""
     if isinstance(node, cst.SimpleString):
-      val = node.value.strip("'\"")
+      val = node.value.strip("'").strip('"')
     elif isinstance(node, _ValueNodeProtocol):
       val = str(node.value)
 
-    res = PrimitiveType(name=val)
-    res.cst_node = node
-    return res
+    return PrimitiveType(name=val, cst_node=node)
 
-  def visit_Attribute(self, node: cst.Attribute) -> ParsedType:
-    """Visit an attribute node (e.g., np.ndarray).
+  def visit_Attribute(self, node: cst.Attribute) -> ParsedTypeExpr:
+    """Visit an attribute node (e.g., ``np.ndarray``).
 
     Args:
         node: The CST Attribute node representing a dotted attribute access.
 
     Returns:
-        A ParsedType representing the attribute path.
+        A ``ParsedTypeExpr`` representing the attribute path.
     """
     full_name = self._get_full_name(node)
-    res: ParsedType
-    res = TensorType(dims=None) if full_name == "np.ndarray" else PrimitiveType(name=full_name)
-    res.cst_node = node
-    return res
+    if full_name == "np.ndarray":
+      return TensorType(dims=None, cst_node=node)
+    return PrimitiveType(name=full_name, cst_node=node)
 
   def _get_full_name(self, node: cst.CSTNode) -> str:
     """Get the full dotted name string recursively from a Name or Attribute node.
@@ -354,85 +377,90 @@ class TypeAnnotationParser:
       return f"{self._get_full_name(node.value)}.{node.attr.value}"
     return ""
 
-  def visit_Subscript(self, node: cst.Subscript) -> ParsedType:
-    """Visit a subscripted node (e.g., List[int]).
+  def _extract_subscript_slice_args(
+    self,
+    node: cst.Subscript,
+  ) -> tuple[list[ParsedTypeExpr], bool, list[str]]:
+    """Extract parsed argument types, variadic flag, and dimension labels from ``node.slice``.
 
     Args:
-        node: The CST Subscript node representing a generic or parameterized type.
+        node: Subscript CST node under analysis.
 
     Returns:
-        A ParsedType containing the base type and its parameterized arguments.
+        Tuple of ``(args, is_variadic, raw_dims)``.
     """
-    base = self.visit(node.value)
-
-    args: list[ParsedType] = []
+    args: list[ParsedTypeExpr] = []
     is_variadic = False
     raw_dims: list[str] = []
 
-    def _process_slice_elt(elt: cst.CSTNode) -> None:
-      """Proces a subscript slice element inside a Subscript node.
-
-      Args:
-          elt: The CSTNode representing the subscript slice element to process.
-      """
-      nonlocal is_variadic
+    for sub_el in node.slice:
+      elt = sub_el.slice
       val: cst.BaseExpression
       if isinstance(elt, cst.Index):
         val = elt.value
       elif isinstance(elt, cst.BaseExpression):
         val = elt
       else:
-        return
+        continue
 
       if isinstance(val, cst.Ellipsis):
         is_variadic = True
       elif isinstance(val, cst.SimpleString):
-        raw_dims.append(val.value.strip("'\""))
+        raw_dims.append(val.value.strip("'").strip('"'))
       elif isinstance(val, cst.Name) and val.value != "Ellipsis":
         raw_dims.append(val.value)
 
       args.append(self.visit(val))
 
-    for elt in node.slice:
-      _process_slice_elt(elt.slice)
+    return args, is_variadic, raw_dims
 
-    res: ParsedType
-    if isinstance(base, OptionalType):
-      res = OptionalType(inner=args[0] if args else AnyType())
-    elif isinstance(base, ListType):
-      res = ListType(inner=args[0] if args else AnyType())
-    elif isinstance(base, TupleType):
-      elements = [a for a in args if not (isinstance(a, PrimitiveType) and a.name == "Ellipsis")]
-      res = TupleType(elements=elements, variadic=is_variadic)
-    elif isinstance(base, DictType):
-      if len(args) == 2:
-        res = DictType(key_type=args[0], value_type=args[1])
-      else:
-        res = DictType(key_type=AnyType(), value_type=AnyType())
-    elif isinstance(base, TensorType):
-      res = TensorType(dims=raw_dims if raw_dims else None)
-    elif isinstance(base, PrimitiveType) and base.name == "Union":
-      res = UnionType(types=args)
-    else:
-      res = base
+  def visit_Subscript(self, node: cst.Subscript) -> ParsedTypeExpr:
+    """Visit a subscripted node (e.g., ``List[int]``).
 
-    res.cst_node = node
-    return res
+    Args:
+        node: The CST Subscript node representing a generic or parameterized type.
 
-  def visit_BinOp(self, node: cst.BinaryOperation) -> ParsedType:
-    """Visit a binary operation (e.g., A | B for Unions).
+    Returns:
+        A ``ParsedTypeExpr`` containing the base type and its parameterized arguments.
+    """
+    base = self.visit(node.value)
+    args, is_variadic, raw_dims = self._extract_subscript_slice_args(node)
+
+    match base:
+      case OptionalType():
+        return OptionalType(inner=args[0] if args else AnyType(), cst_node=node)
+      case ListType():
+        return ListType(inner=args[0] if args else AnyType(), cst_node=node)
+      case TupleType():
+        elements = tuple(a for a in args if not (isinstance(a, PrimitiveType) and a.name == "Ellipsis"))
+        return TupleType(elements=elements, variadic=is_variadic, cst_node=node)
+      case DictType():
+        if len(args) == 2:
+          return DictType(key_type=args[0], value_type=args[1], cst_node=node)
+        return DictType(key_type=AnyType(), value_type=AnyType(), cst_node=node)
+      case TensorType():
+        return TensorType(dims=tuple(raw_dims) if raw_dims else None, cst_node=node)
+      case PrimitiveType(name="Union"):
+        return UnionType(types=tuple(args), cst_node=node)
+      case AnyType() | NoneType() | CallableType() | UnionType() | PrimitiveType():
+        return dataclasses.replace(base, cst_node=node)
+      case _ as unreachable:  # pragma: no cover
+        assert_never(unreachable)
+
+  def visit_BinOp(self, node: cst.BinaryOperation) -> ParsedTypeExpr:
+    """Visit a binary operation (e.g., ``A | B`` for Unions).
 
     Args:
         node: The CST BinaryOperation node representing the operation.
 
     Returns:
-        A ParsedType containing UnionType if BitOr, else PrimitiveType("Unknown").
+        A ``UnionType`` if ``BitOr``, else ``PrimitiveType("Unknown")``.
     """
     if isinstance(node.operator, cst.BitOr):
       left = self.visit(node.left)
       right = self.visit(node.right)
 
-      types = []
+      types: list[ParsedTypeExpr] = []
       if isinstance(left, UnionType):
         types.extend(left.types)
       else:
@@ -443,23 +471,19 @@ class TypeAnnotationParser:
       else:
         types.append(right)
 
-      res = UnionType(types=types)
-      res.cst_node = node
-      return res
+      return UnionType(types=tuple(types), cst_node=node)
 
-    unknown_res = PrimitiveType(name="Unknown")
-    unknown_res.cst_node = node
-    return unknown_res
+    return PrimitiveType(name="Unknown", cst_node=node)
 
 
-def parse_type_annotation(type_str: str) -> ParsedType:
-  """Support function to parse a type annotation string.
+def parse_type_annotation(type_str: str) -> ParsedTypeExpr:
+  """Parse a type annotation string into a frozen ``ParsedTypeExpr`` value.
 
   Args:
       type_str: The type annotation string.
 
   Returns:
-      The ParsedType representation.
+      The structured ``ParsedTypeExpr`` representation.
   """
   parser = TypeAnnotationParser()
   return parser.parse(type_str)

@@ -10,7 +10,13 @@ import pytest
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
-from ml_switcheroo.analysis.symbol_types import SymbolType
+from ml_switcheroo.analysis.symbol_types import (
+  FunctionSymbolType,
+  ModuleSymbolType,
+  TensorSymbolType,
+  UnknownSymbolType,
+  union_symbol_types,
+)
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
 from ml_switcheroo.core.engine import ASTEngine
@@ -95,11 +101,21 @@ def test_hook_context_symbol_table_traits_variants_and_settings() -> None:
   sym_table = SymbolTable()
   t_node = cst.Name("t")
   m_node = cst.Name("m")
+  f_node = cst.Name("f")
+  ut_node = cst.Name("ut")
+  um_node = cst.Name("um")
+  ut_lbl_node = cst.Name("ut_lbl")
+  um_lbl_node = cst.Name("um_lbl")
   i_node = cst.Name("i")
   u_node = cst.Name("u")
-  sym_table.record_type(t_node, SymbolType("torch.Tensor"))
-  sym_table.record_type(m_node, SymbolType("torch.nn.Module"))
-  sym_table.record_type(i_node, SymbolType("int"))
+  sym_table.record_type(t_node, TensorSymbolType("torch"))
+  sym_table.record_type(m_node, ModuleSymbolType("torch.nn"))
+  sym_table.record_type(f_node, FunctionSymbolType("torch.sin"))
+  sym_table.record_type(ut_node, union_symbol_types((TensorSymbolType("torch"), ModuleSymbolType("sys"))))
+  sym_table.record_type(um_node, union_symbol_types((ModuleSymbolType("os"), ModuleSymbolType("sys"))))
+  sym_table.record_type(ut_lbl_node, UnknownSymbolType("torch.Tensor"))
+  sym_table.record_type(um_lbl_node, UnknownSymbolType("torch.nn.Module"))
+  sym_table.record_type(i_node, UnknownSymbolType("int"))
 
   injected_args: list[tuple[str, str | None]] = []
   injected_preambles: list[str] = []
@@ -118,6 +134,11 @@ def test_hook_context_symbol_table_traits_variants_and_settings() -> None:
   # Symbol table resolution and missing symbol table fallback
   assert ctx.resolve_type(t_node) == "Tensor"
   assert ctx.resolve_type(m_node) == "Module"
+  assert ctx.resolve_type(f_node) == "Function"
+  assert ctx.resolve_type(ut_node) == "Tensor"
+  assert ctx.resolve_type(um_node) == "Union[Module[os], Module[sys]]"
+  assert ctx.resolve_type(ut_lbl_node) == "Tensor"
+  assert ctx.resolve_type(um_lbl_node) == "Module"
   assert ctx.resolve_type(i_node) == "int"
   assert ctx.resolve_type(u_node) is None
 

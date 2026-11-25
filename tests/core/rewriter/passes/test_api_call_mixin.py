@@ -1,5 +1,7 @@
 """Test suite for the Api Call Mixin module."""
 
+import typing
+
 import libcst as cst
 import pytest
 from pydantic import JsonValue
@@ -8,6 +10,7 @@ from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.passes.api_call_mixin import CallRewriteHandler
+from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.semantics.schema import StructuralTraits
 
@@ -241,23 +244,23 @@ class MockTransformer(cst.CSTTransformer):
     """
     return False
 
-  def _handle_variant_imports(self, variant: dict[str, JsonValue]) -> None:
+  def _handle_variant_imports(self, variant: typing.Mapping[str, RuntimeTensorOrValue]) -> None:
     """No-op import handler for isolated call mixin tests.
 
     Args:
         variant: Variant mapping dictionary.
     """
 
-  def _create_name_node(self, api_path: str) -> cst.Name | cst.Attribute:
-    """Construct a `cst.Name` node for `api_path`.
+  def _create_name_node(self, api_str: str) -> cst.Name | cst.Attribute:
+    """Construct a `cst.Name` node for `api_str`.
 
     Args:
-        api_path: API identifier string.
+        api_str: API identifier string.
 
     Returns:
         Constructed `cst.Name` node.
     """
-    return cst.Name(api_path)
+    return cst.Name(api_str)
 
   def _create_dotted_name(self, name_str: str) -> cst.Name | cst.Attribute:
     """Construct a `cst.Name` node for `name_str`.

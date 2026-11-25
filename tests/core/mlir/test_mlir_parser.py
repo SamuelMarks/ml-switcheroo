@@ -182,6 +182,7 @@ def test_lexer_and_transformer_direct_edge_cases() -> None:
 
   t = MlirTransformer()
   assert t.module([]).leading_trivia == []
+  assert t.module(["ignored_string"]).leading_trivia == []
   assert t.block([]).leading_trivia == []
   assert len(t.block(["ignored_string", OperationNode(name="op")]).operations) == 1
 

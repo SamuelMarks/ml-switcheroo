@@ -21,10 +21,41 @@ Process:
     5.  **Output**: Returns a ``cst.FlattenSentinel[cst.BaseStatement]`` containing the list of statements.
 """
 
+import typing
+
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.exceptions import PreambleInjectionError
+from ml_switcheroo.types import PartialProtocol
+
+
+@typing.runtime_checkable
+class _OnDeviceConfigProtocol(typing.Protocol):
+  """Protocol for runtime configs exposing ``enable_on_device_execution``."""
+
+  @property
+  def enable_on_device_execution(self) -> bool:
+    """Return whether on-device execution mode is enabled.
+
+    Returns:
+        Boolean flag.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _RuntimeConfigContextProtocol(typing.Protocol):
+  """Protocol for hook contexts exposing ``_runtime_config``."""
+
+  @property
+  def _runtime_config(self) -> _OnDeviceConfigProtocol | PartialProtocol | None:
+    """Return bound runtime configuration object.
+
+    Returns:
+        Runtime configuration object or ``None``.
+    """
+    ...
 
 
 class LoopVarReplacer(cst.CSTTransformer):
@@ -149,10 +180,13 @@ def unroll_static_loops(node: cst.For, ctx: HookContext) -> cst.For | cst.Flatte
   loop_var = node.target.value
   original_statements = node.body.body
   header_comment = node.body.header.comment
-  try:
-    on_device = bool(ctx._runtime_config.enable_on_device_execution)
-  except AttributeError:
-    on_device = False
+  ctx_cand: HookContext | PartialProtocol = ctx
+  on_device = (
+    bool(ctx_cand._runtime_config.enable_on_device_execution)
+    if isinstance(ctx_cand, _RuntimeConfigContextProtocol)
+    and isinstance(ctx_cand._runtime_config, _OnDeviceConfigProtocol)
+    else False
+  )
 
   unrolled_stmts: list[cst.BaseStatement] = []
   for i in range(limit):

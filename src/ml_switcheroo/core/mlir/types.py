@@ -1,16 +1,27 @@
-"""MLIR Type System.
+"""Sealed MLIR Type System with Frozen Models, Catamorphisms, and Parser Roundtrips.
 
-This module defines strong typing structures for MLIR types, specifically focusing
-on the types required for StableHLO operations (Tensors, Elements, etc.).
+Defines the closed ``MLIRType`` sum type over five frozen Pydantic models:
+- :class:`IntegerType`
+- :class:`FloatType`
+- :class:`ComplexType`
+- :class:`TensorType`
+- :class:`FunctionType`
+
+Also provides :func:`fold_mlir_type`, :func:`render_mlir_type`, and :func:`parse_mlir_type`.
 """
 
+from __future__ import annotations
+
 import typing
-from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
 
 import pydantic
-from ml_switcheroo_ir import SymInt, SymNode
+from ml_switcheroo_ir import Err, Ok, Result
+from typing_extensions import assert_never
 
-from ml_switcheroo.core.cst.base import CstFieldValue
+from ml_switcheroo.core.compiler.ir import DimensionType, format_symbolic_dimension, is_non_bool_int
+
+T = typing.TypeVar("T")
 
 _DTYPE_TO_MLIR_ELEMENT: dict[str, str] = {
   "float16": "f16",
@@ -34,8 +45,523 @@ _DTYPE_TO_MLIR_ELEMENT: dict[str, str] = {
 }
 
 
+class IntegerType(pydantic.BaseModel):
+  """Represent an MLIR Integer Type (e.g., ``i1``, ``i32``, ``i64``).
+
+  Attributes:
+      width: Bit width of the integer type (`int`).
+  """
+
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+  width: int
+
+  def __init__(self, width: int) -> None:
+    """Initialize ``IntegerType``.
+
+    Args:
+        width: Bit width of the integer type.
+    """
+    super().__init__(width=width)
+
+  def to_string(self) -> str:
+    """Return canonical MLIR string representation (e.g., ``'i32'``).
+
+    Returns:
+        Canonical MLIR integer type string.
+    """
+    return render_mlir_type(self)
+
+
+class FloatType(pydantic.BaseModel):
+  """Represent an MLIR Float or opaque scalar dialect type (e.g., ``f32``, ``f64``, ``bf16``).
+
+  Attributes:
+      name: Canonical MLIR float/scalar type identifier (`str`).
+  """
+
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+  name: str
+
+  def __init__(self, name: str) -> None:
+    """Initialize ``FloatType``.
+
+    Args:
+        name: MLIR float type name.
+    """
+    super().__init__(name=name)
+
+  def to_string(self) -> str:
+    """Return canonical MLIR string representation (e.g., ``'f32'``).
+
+    Returns:
+        Canonical MLIR float type string.
+    """
+    return render_mlir_type(self)
+
+
+class ComplexType(pydantic.BaseModel):
+  """Represent an MLIR Complex Type (e.g., ``complex<f32>``).
+
+  Attributes:
+      element_type: Scalar :class:`FloatType` component of the complex number.
+  """
+
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+  element_type: FloatType
+
+  def __init__(self, element_type: FloatType) -> None:
+    """Initialize ``ComplexType``.
+
+    Args:
+        element_type: Element ``FloatType`` of the complex type.
+    """
+    super().__init__(element_type=element_type)
+
+  def to_string(self) -> str:
+    """Return canonical MLIR string representation (e.g., ``'complex<f32>'``).
+
+    Returns:
+        Canonical MLIR complex type string.
+    """
+    return render_mlir_type(self)
+
+
+class TensorType(pydantic.BaseModel):
+  """Represent an MLIR Tensor Type (e.g., ``tensor<2x?xi32>`` or ``tensor<*xf32>``).
+
+  Attributes:
+      element_type: Element ``MLIRType`` of the tensor.
+      shape: Optional immutable tuple of static/symbolic dimensions (``None`` for unranked ``*``).
+  """
+
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+  element_type: MLIRType
+  shape: tuple[int | str, ...] | None = None
+
+  def __init__(
+    self,
+    element_type: MLIRType,
+    shape: Sequence[int | str] | None = None,
+  ) -> None:
+    """Initialize ``TensorType``.
+
+    Args:
+        element_type: Element ``MLIRType``.
+        shape: Optional sequence of dimension sizes or symbols (normalized to ``tuple``).
+    """
+    norm_shape = tuple(shape) if shape is not None else None
+    super().__init__(element_type=element_type, shape=norm_shape)
+
+  def to_string(self) -> str:
+    """Return canonical MLIR string representation (e.g., ``'tensor<2x?xf32>'``).
+
+    Returns:
+        Canonical MLIR tensor type string.
+    """
+    return render_mlir_type(self)
+
+
+class FunctionType(pydantic.BaseModel):
+  """Represent an MLIR Function Type (e.g., ``(tensor<f32>) -> tensor<f32>``).
+
+  Attributes:
+      inputs: Immutable tuple of input ``MLIRType`` specifications.
+      results: Immutable tuple of result ``MLIRType`` specifications.
+  """
+
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+  inputs: tuple[MLIRType, ...]
+  results: tuple[MLIRType, ...]
+
+  def __init__(self, inputs: Sequence[MLIRType], results: Sequence[MLIRType]) -> None:
+    """Initialize ``FunctionType``.
+
+    Args:
+        inputs: Sequence of input ``MLIRType`` instances.
+        results: Sequence of result ``MLIRType`` instances.
+    """
+    super().__init__(inputs=tuple(inputs), results=tuple(results))
+
+  def to_string(self) -> str:
+    """Return canonical MLIR function type string.
+
+    Returns:
+        Canonical MLIR function signature string.
+    """
+    return render_mlir_type(self)
+
+
+MLIRType: typing.TypeAlias = IntegerType | FloatType | ComplexType | TensorType | FunctionType
+
+TensorType.model_rebuild()
+FunctionType.model_rebuild()
+
+
+def fold_mlir_type(
+  mlir_type: MLIRType,
+  *,
+  on_integer: Callable[[IntegerType], T],
+  on_float: Callable[[FloatType], T],
+  on_complex: Callable[[FloatType, T], T],
+  on_tensor: Callable[[T, tuple[int | str, ...] | None], T],
+  on_function: Callable[[tuple[T, ...], tuple[T, ...]], T],
+) -> T:
+  """Catamorphism recursively folding a closed ``MLIRType`` into ``T``.
+
+  Args:
+      mlir_type: Closed ``MLIRType`` value to fold.
+      on_integer: Leaf handler for :class:`IntegerType`.
+      on_float: Leaf handler for :class:`FloatType`.
+      on_complex: Algebra for :class:`ComplexType` receiving ``(element_type, folded_element)``.
+      on_tensor: Algebra for :class:`TensorType` receiving ``(folded_element, shape)``.
+      on_function: Algebra for :class:`FunctionType` receiving ``(folded_inputs, folded_results)``.
+
+  Returns:
+      Folded value of type ``T``.
+  """
+  match mlir_type:
+    case IntegerType():
+      return on_integer(mlir_type)
+    case FloatType():
+      return on_float(mlir_type)
+    case ComplexType(element_type=elem):
+      return on_complex(
+        elem,
+        fold_mlir_type(
+          elem,
+          on_integer=on_integer,
+          on_float=on_float,
+          on_complex=on_complex,
+          on_tensor=on_tensor,
+          on_function=on_function,
+        ),
+      )
+    case TensorType(element_type=elem, shape=shape):
+      return on_tensor(
+        fold_mlir_type(
+          elem,
+          on_integer=on_integer,
+          on_float=on_float,
+          on_complex=on_complex,
+          on_tensor=on_tensor,
+          on_function=on_function,
+        ),
+        shape,
+      )
+    case FunctionType(inputs=ins, results=outs):
+      folded_ins = tuple(
+        fold_mlir_type(
+          i,
+          on_integer=on_integer,
+          on_float=on_float,
+          on_complex=on_complex,
+          on_tensor=on_tensor,
+          on_function=on_function,
+        )
+        for i in ins
+      )
+      folded_outs = tuple(
+        fold_mlir_type(
+          o,
+          on_integer=on_integer,
+          on_float=on_float,
+          on_complex=on_complex,
+          on_tensor=on_tensor,
+          on_function=on_function,
+        )
+        for o in outs
+      )
+      return on_function(folded_ins, folded_outs)
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
+
+
+def _render_tensor_algebra(elem_str: str, shape: tuple[int | str, ...] | None) -> str:
+  """Format a folded tensor element type and shape tuple into MLIR syntax.
+
+  Args:
+      elem_str: Rendered element type string.
+      shape: Optional dimension tuple.
+
+  Returns:
+      MLIR ``tensor<...>`` string.
+  """
+  if shape is None:
+    return f"tensor<*x{elem_str}>"
+  if len(shape) == 0:
+    return f"tensor<{elem_str}>"
+  shape_prefix = "x".join(str(dim) for dim in shape)
+  return f"tensor<{shape_prefix}x{elem_str}>"
+
+
+def _render_function_algebra(inputs: tuple[str, ...], results: tuple[str, ...]) -> str:
+  """Format folded function input and result type tuples into MLIR syntax.
+
+  Args:
+      inputs: Rendered input type strings.
+      results: Rendered result type strings.
+
+  Returns:
+      MLIR ``(...) -> ...`` function type string.
+  """
+  in_str = ", ".join(inputs)
+  if len(results) == 0:
+    out_str = "()"
+  elif len(results) == 1:
+    out_str = results[0]
+  else:
+    out_str = f"({', '.join(results)})"
+  return f"({in_str}) -> {out_str}"
+
+
+def render_mlir_type(mlir_type: MLIRType) -> str:
+  """Render ``mlir_type`` to its canonical MLIR syntax string via :func:`fold_mlir_type`.
+
+  Args:
+      mlir_type: Closed ``MLIRType`` to render.
+
+  Returns:
+      Canonical MLIR type string.
+  """
+  return fold_mlir_type(
+    mlir_type,
+    on_integer=lambda i: f"i{i.width}",
+    on_float=lambda f: f.name,
+    on_complex=lambda _f, inner: f"complex<{inner}>",
+    on_tensor=_render_tensor_algebra,
+    on_function=_render_function_algebra,
+  )
+
+
+def _split_top_level(text: str, sep: str) -> list[str]:
+  """Split ``text`` on ``sep`` only when outside nested ``(...)`` and ``<...>`` delimiters.
+
+  Args:
+      text: Source text to split.
+      sep: Single-character delimiter.
+
+  Returns:
+      List of split segments.
+  """
+  parts: list[str] = []
+  cur: list[str] = []
+  paren_depth = 0
+  angle_depth = 0
+  idx = 0
+  while idx < len(text):
+    ch = text[idx]
+    if ch == "-" and idx + 1 < len(text) and text[idx + 1] == ">":
+      cur.append("->")
+      idx += 2
+      continue
+    if ch == "(":
+      paren_depth += 1
+      cur.append(ch)
+    elif ch == ")":
+      paren_depth -= 1
+      cur.append(ch)
+    elif ch == "<":
+      angle_depth += 1
+      cur.append(ch)
+    elif ch == ">":
+      angle_depth -= 1
+      cur.append(ch)
+    elif ch == sep and paren_depth == 0 and angle_depth == 0:
+      parts.append("".join(cur).strip())
+      cur = []
+    else:
+      cur.append(ch)
+    idx += 1
+  parts.append("".join(cur).strip())
+  return parts
+
+
+def _find_top_level_arrow(text: str) -> int:
+  """Locate a top-level ``->`` arrow outside nested ``<...>`` and ``(...)`` groups.
+
+  Args:
+      text: Candidate MLIR function type string.
+
+  Returns:
+      Character index of ``->``, or ``-1`` if absent at top level.
+  """
+  paren_depth = 0
+  angle_depth = 0
+  idx = 0
+  while idx < len(text) - 1:
+    ch = text[idx]
+    if ch == "-" and text[idx + 1] == ">":
+      if paren_depth == 0 and angle_depth == 0:
+        return idx
+      idx += 2
+      continue
+    if ch == "(":
+      paren_depth += 1
+    elif ch == ")":
+      paren_depth -= 1
+    elif ch == "<":
+      angle_depth += 1
+    elif ch == ">":
+      angle_depth -= 1
+    idx += 1
+  return -1
+
+
+def _parse_type_list(inner: str) -> Result[str, tuple[MLIRType, ...]]:
+  """Parse comma-delimited top-level MLIR types inside ``(...)``.
+
+  Args:
+      inner: Inner comma-separated type string without outer parentheses.
+
+  Returns:
+      ``Ok(tuple_of_types)`` or ``Err(reason)``.
+  """
+  stripped = inner.strip()
+  if not stripped:
+    return Ok(())
+  parsed_items: list[MLIRType] = []
+  for part in _split_top_level(stripped, ","):
+    res = parse_mlir_type(part)
+    if isinstance(res, Err):
+      return res
+    parsed_items.append(res.value)
+  return Ok(tuple(parsed_items))
+
+
+def _split_tensor_dims_and_element(body: str) -> tuple[list[int | str], str]:
+  """Split an MLIR ``tensor<...>`` body into dimension tokens and trailing element type string.
+
+  Stops splitting on ``x`` as soon as the remainder begins a structured element type
+  (``complex<``, ``tensor<``, or ``(``) or has no remaining ``x`` separator.
+
+  Args:
+      body: Non-empty ranked ``tensor<...>`` body text.
+
+  Returns:
+      Tuple of ``(parsed_dimensions, element_type_text)``.
+  """
+  dims: list[int | str] = []
+  rest = body
+  while not rest.startswith(("complex<", "tensor<", "(")):
+    sep_idx = rest.find("x")
+    if sep_idx == -1:
+      break
+    raw_dim = rest[:sep_idx]
+    if raw_dim.isdigit() or (raw_dim.startswith("-") and raw_dim[1:].isdigit()):
+      dims.append(int(raw_dim))
+    else:
+      dims.append(raw_dim)
+    rest = rest[sep_idx + 1 :]
+  return dims, rest
+
+
+def _parse_function_mlir_type(clean: str, arrow_idx: int) -> Result[str, MLIRType]:
+  """Parse an MLIR ``(...) -> ...`` function signature string.
+
+  Args:
+      clean: Trimmed MLIR function type text.
+      arrow_idx: Character index of the top-level ``->`` arrow.
+
+  Returns:
+      ``Ok(FunctionType)`` or ``Err(reason)``.
+  """
+  lhs = clean[:arrow_idx].strip()
+  rhs = clean[arrow_idx + 2 :].strip()
+  if not (lhs.startswith("(") and lhs.endswith(")")):
+    return Err(f"Invalid function input signature: '{lhs}'.")
+  in_res = _parse_type_list(lhs[1:-1])
+  if isinstance(in_res, Err):
+    return in_res
+  if rhs.startswith("(") and rhs.endswith(")") and _find_top_level_arrow(rhs) == -1:
+    out_res = _parse_type_list(rhs[1:-1])
+    if isinstance(out_res, Err):
+      return out_res
+    return Ok(FunctionType(inputs=in_res.value, results=out_res.value))
+  single_out = parse_mlir_type(rhs)
+  if isinstance(single_out, Err):
+    return single_out
+  return Ok(FunctionType(inputs=in_res.value, results=(single_out.value,)))
+
+
+def _parse_complex_mlir_type(clean: str) -> Result[str, MLIRType]:
+  """Parse an MLIR ``complex<...>`` type string.
+
+  Args:
+      clean: Trimmed MLIR complex type text.
+
+  Returns:
+      ``Ok(ComplexType)`` or ``Err(reason)``.
+  """
+  if not clean.endswith(">"):
+    return Err(f"Unclosed complex type: '{clean}'.")
+  elem_res = parse_mlir_type(clean[len("complex<") : -1])
+  if isinstance(elem_res, Err):
+    return elem_res
+  if not isinstance(elem_res.value, FloatType):
+    return Err(f"ComplexType requires FloatType element, got '{clean}'.")
+  return Ok(ComplexType(element_type=elem_res.value))
+
+
+def _parse_tensor_mlir_type(clean: str) -> Result[str, MLIRType]:
+  """Parse an MLIR ``tensor<...>`` type string.
+
+  Args:
+      clean: Trimmed MLIR tensor type text.
+
+  Returns:
+      ``Ok(TensorType)`` or ``Err(reason)``.
+  """
+  if not clean.endswith(">"):
+    return Err(f"Unclosed tensor type: '{clean}'.")
+  body = clean[len("tensor<") : -1].strip()
+  if not body:
+    return Err("Empty tensor<> body.")
+  if body.startswith("*x"):
+    elem_res = parse_mlir_type(body[2:])
+    if isinstance(elem_res, Err):
+      return elem_res
+    return Ok(TensorType(element_type=elem_res.value, shape=None))
+  dims, elem_str = _split_tensor_dims_and_element(body)
+  elem_res = parse_mlir_type(elem_str)
+  if isinstance(elem_res, Err):
+    return elem_res
+  return Ok(TensorType(element_type=elem_res.value, shape=tuple(dims)))
+
+
+def parse_mlir_type(text: str) -> Result[str, MLIRType]:
+  """Parse a canonical MLIR type string into a closed ``MLIRType`` value.
+
+  Args:
+      text: Raw MLIR type string (e.g. ``'tensor<2x?xf32>'`` or ``'(f32) -> i32'``).
+
+  Returns:
+      ``Ok(MLIRType)`` on valid syntax, or ``Err(message)`` on malformed input.
+  """
+  clean = text.strip()
+  if not clean:
+    return Err("Empty MLIR type string.")
+
+  arrow_idx = _find_top_level_arrow(clean)
+  if arrow_idx != -1:
+    return _parse_function_mlir_type(clean, arrow_idx)
+  if clean.startswith("complex<"):
+    return _parse_complex_mlir_type(clean)
+  if clean.startswith("tensor<"):
+    return _parse_tensor_mlir_type(clean)
+  if clean.startswith("i") and len(clean) > 1 and clean[1:].isdigit():
+    return Ok(IntegerType(width=int(clean[1:])))
+  if any(ch in clean for ch in ("<", ">", "(", ")", " ")):
+    return Err(f"Malformed MLIR scalar type: '{clean}'.")
+  return Ok(FloatType(name=clean))
+
+
 def format_mlir_tensor_type(
-  shape: typing.Sequence[int | float | str | SymNode | SymInt | None] | None,
+  shape: Sequence[DimensionType | float | None] | None,
   dtype: str = "float32",
 ) -> str:
   """Format a shape tuple and dtype string into an MLIR/StableHLO ``tensor<...>`` type string.
@@ -52,182 +578,24 @@ def format_mlir_tensor_type(
     elem_type: MLIRType = IntegerType(int(elem_str[1:]))
   else:
     elem_type = FloatType(elem_str)
-  shape_list: list[int | str] | None = [d if isinstance(d, int) else str(d) for d in shape] if shape is not None else None
+  shape_list: list[int | str] | None = None
+  if shape is not None:
+    shape_list = []
+    for raw_d in shape:
+      proj = format_symbolic_dimension(raw_d)
+      shape_list.append(proj if is_non_bool_int(proj) else str(raw_d if proj is None else proj))
   return TensorType(element_type=elem_type, shape=shape_list).to_string()
 
 
-class MLIRType(pydantic.BaseModel, ABC):
-  """Abstract base class for all strict MLIR types."""
-
-  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
-
-  def __init__(self, **kwargs: CstFieldValue) -> None:
-    """Initialize MLIRType.
-
-    Args:
-        **kwargs: Subclass field values forwarded to BaseModel.
-    """
-    super().__init__(**kwargs)
-
-  @abstractmethod
-  def to_string(self) -> str:
-    """Return the MLIR string representation of the type.
-
-    Returns:
-        str: The MLIR type string.
-    """
-
-
-class IntegerType(MLIRType):
-  """Represent an MLIR Integer Type (e.g., i1, i32, i64).
-
-  Attributes:
-      width: The width (`int`).
-  """
-
-  width: int
-
-  def __init__(self, width: int) -> None:
-    """Initialize IntegerType.
-
-    Args:
-        width: Bit width of the integer type.
-    """
-    super().__init__(width=width)
-
-  def to_string(self) -> str:
-    """Return MLIR string (e.g. 'i32').
-
-    Returns:
-        str: The integer type string.
-    """
-    return f"i{self.width}"
-
-
-class FloatType(MLIRType):
-  """Represent an MLIR Float Type (e.g., f32, f64, bf16).
-
-  Attributes:
-      name: The name (`str`).
-  """
-
-  name: str
-
-  def __init__(self, name: str) -> None:
-    """Initialize FloatType.
-
-    Args:
-        name: MLIR float type name.
-    """
-    super().__init__(name=name)
-
-  def to_string(self) -> str:
-    """Return MLIR string (e.g. 'f32').
-
-    Returns:
-        str: The float type string.
-    """
-    return self.name
-
-
-class ComplexType(MLIRType):
-  """Represent an MLIR Complex Type (e.g., complex<f32>).
-
-  Attributes:
-      element_type: The element type (`FloatType`).
-  """
-
-  element_type: FloatType
-
-  def __init__(self, element_type: FloatType) -> None:
-    """Initialize ComplexType.
-
-    Args:
-        element_type: Element FloatType of the complex type.
-    """
-    super().__init__(element_type=element_type)
-
-  def to_string(self) -> str:
-    """Return MLIR string (e.g. 'complex<f32>').
-
-    Returns:
-        str: The complex type string.
-    """
-    return f"complex<{self.element_type.to_string()}>"
-
-
-class TensorType(MLIRType):
-  """Represent an MLIR Tensor Type (e.g., tensor<2x?xi32>).
-
-  Attributes:
-      element_type: The element type (`MLIRType`).
-      shape: The shape (`list[int | str] | None`).
-  """
-
-  element_type: MLIRType
-  shape: list[int | str] | None = None  # None means unranked (*), '?' means dynamic dimension
-
-  def __init__(
-    self,
-    element_type: MLIRType,
-    shape: list[int | str] | None = None,
-  ) -> None:
-    """Initialize TensorType.
-
-    Args:
-        element_type: Element MLIRType.
-        shape: Optional list of dimension sizes or symbols.
-    """
-    super().__init__(element_type=element_type, shape=shape)
-
-  def to_string(self) -> str:
-    """Return MLIR string (e.g. 'tensor<2x?xf32>').
-
-    Returns:
-        str: The tensor type string.
-    """
-    if self.shape is None:
-      return f"tensor<*x{self.element_type.to_string()}>"
-
-    if len(self.shape) == 0:
-      return f"tensor<{self.element_type.to_string()}>"
-
-    shape_strs = [str(dim) for dim in self.shape]
-    shape_prefix = "x".join(shape_strs)
-    return f"tensor<{shape_prefix}x{self.element_type.to_string()}>"
-
-
-class FunctionType(MLIRType):
-  """Represent an MLIR Function Type (e.g., (tensor<f32>) -> tensor<f32>).
-
-  Attributes:
-      inputs: The inputs (`list[MLIRType]`).
-      results: The results (`list[MLIRType]`).
-  """
-
-  inputs: list[MLIRType]
-  results: list[MLIRType]
-
-  def __init__(self, inputs: list[MLIRType], results: list[MLIRType]) -> None:
-    """Initialize FunctionType.
-
-    Args:
-        inputs: List of input MLIRType instances.
-        results: List of result MLIRType instances.
-    """
-    super().__init__(inputs=inputs, results=results)
-
-  def to_string(self) -> str:
-    """Return MLIR string.
-
-    Returns:
-        str: The function type string.
-    """
-    in_str = ", ".join(t.to_string() for t in self.inputs)
-    if len(self.results) == 0:
-      out_str = "()"
-    elif len(self.results) == 1:
-      out_str = self.results[0].to_string()
-    else:
-      out_str = "(" + ", ".join(t.to_string() for t in self.results) + ")"
-    return f"({in_str}) -> {out_str}"
+__all__ = [
+  "ComplexType",
+  "FloatType",
+  "FunctionType",
+  "IntegerType",
+  "MLIRType",
+  "TensorType",
+  "fold_mlir_type",
+  "format_mlir_tensor_type",
+  "parse_mlir_type",
+  "render_mlir_type",
+]

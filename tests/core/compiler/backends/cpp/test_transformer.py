@@ -34,17 +34,30 @@ class _IdentifierRenamer(CppCSTTransformer):
     self.dst = dst
 
   def visit_Identifier(self, node: Identifier) -> Identifier:
-    """Rename matching `Identifier` node in place.
+    """Rename matching `Identifier` node via immutable `model_copy`.
 
     Args:
         node: Visited `Identifier` node.
 
     Returns:
-        Mutated or unchanged `Identifier` node.
+        Updated or unchanged `Identifier` node.
     """
     if node.name == self.src:
-      node.name = self.dst
+      return node.model_copy(update={"name": self.dst})
     return node
+
+  def generic_visit(self, node: CppNode) -> CppNode:
+    """Update `PyBindDef.docstring` when matching `src`, delegating other nodes to `super()`.
+
+    Args:
+        node: Visited `CppNode` instance.
+
+    Returns:
+        Updated or delegated `CppNode` instance.
+    """
+    if isinstance(node, PyBindDef) and node.docstring == self.src:
+      return node.model_copy(update={"docstring": self.dst})
+    return super().generic_visit(node)
 
 
 def test_cpp_cst_transformer_traversal_and_mutation() -> None:
@@ -90,11 +103,11 @@ def test_cpp_cst_transformer_traversal_and_mutation() -> None:
         body=[
           VariableDeclaration(TypeIdentifier("int"), "b", BinaryExpression(Identifier("a"), "+", Identifier("w"))),
           VariableDeclaration(TypeIdentifier("int"), "c", MethodCall("add", [Identifier("a")])),
-          BlockStatement([RawStatement("a++;")]),
+          BlockStatement([RawStatement("a++;"), ReturnStatement(Identifier("a"))]),
           ReturnStatement(Identifier("b")),
         ],
       ),
-      PyBindModule("name", "m", [PyBindDef("my_func", "my_func", "doc")]),
+      PyBindModule("name", "m", [PyBindDef("my_func", "my_func", "a")]),
     ],
   )
   assert base.visit(mod) is mod

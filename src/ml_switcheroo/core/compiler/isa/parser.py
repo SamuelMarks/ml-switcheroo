@@ -374,15 +374,23 @@ class IsaTransformerBase(
     Returns:
         ModT: Constructed dialect module CST node.
     """
-    leading: list[Trivia] = get_trivia(children[0]) if (self.HOIST_FIRST_STMT_TRIVIA and children) else []
+    leading: list[Trivia] = []
     stmts: list[NodeT] = []
+    hoisted = False
+    if self.HOIST_FIRST_STMT_TRIVIA and children and not self._is_statement_node(children[0]):
+      leading = get_trivia(children[0])
+      hoisted = True
     for child in children:
       if self._is_statement_node(child):
+        if self.HOIST_FIRST_STMT_TRIVIA and not hoisted:
+          leading = list(child.leading_trivia)
+          child = child.model_copy(update={"leading_trivia": []})
+          hoisted = True
         stmts.append(child)
       elif isinstance(child, Token) and child.type == "EOF_TRIVIA":
         eof_trivia = get_trivia(child)
         if stmts:
-          stmts[-1].trailing_trivia.extend(eof_trivia)
+          stmts[-1] = stmts[-1].model_copy(update={"trailing_trivia": [*stmts[-1].trailing_trivia, *eof_trivia]})
         else:
           leading.extend(eof_trivia)
     return self._create_module(stmts, leading)
@@ -474,7 +482,7 @@ class IsaTransformerBase(
         pending_trivia.append(Trivia(","))
       elif self._is_operand_node(child):
         if pending_trivia:
-          child.leading_trivia = pending_trivia + list(child.leading_trivia)
+          child = child.model_copy(update={"leading_trivia": pending_trivia + list(child.leading_trivia)})
           pending_trivia = []
         result.append(child)
     return result

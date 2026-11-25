@@ -18,8 +18,9 @@ from types import ModuleType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   ImportConfig,
   InitMode,
@@ -70,7 +71,7 @@ class MLXAdapter(MlxIOMixin):
     else:
       try:
         mlx_available = importlib.util.find_spec("mlx") is not None
-      except (ImportError, ValueError, AttributeError):
+      except (ImportError, ValueError):
         mlx_available = False
     self._snapshot = SnapshotBackedAdapter(
       "mlx",
@@ -79,6 +80,23 @@ class MLXAdapter(MlxIOMixin):
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for Apple MLX.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   @property
   def import_alias(self) -> tuple[str, str]:
@@ -260,7 +278,7 @@ class MLXAdapter(MlxIOMixin):
     """
     return ["seed", "random.seed"]
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input data (NumPy/List) to MLX Tensor for verification.
 
     Args:
@@ -274,10 +292,10 @@ class MLXAdapter(MlxIOMixin):
       import mlx.core as mx
 
       if np is not None and isinstance(data, (np.ndarray, np.generic)):
-        res_np: RuntimeTensorOrValue = mx.array(data)
+        res_np: LiveRuntimeValue = mx.array(data)
         return res_np
       if isinstance(data, (list, tuple)):
-        res_seq: RuntimeTensorOrValue = mx.array(data)
+        res_seq: LiveRuntimeValue = mx.array(data)
         return res_seq
     except (ImportError, AttributeError, TypeError, ValueError, RuntimeError) as exc:
       logging.getLogger(__name__).debug("mlx.core.array conversion failed: %s", exc)

@@ -5,7 +5,12 @@ verifying that transpiled output contains no residual imports, aliases, or attri
 from the source framework.
 """
 
+import typing
+
 import libcst as cst
+
+from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
+from ml_switcheroo.types import FrameworkKey
 
 
 class StructuralLinter(cst.CSTVisitor):
@@ -171,4 +176,46 @@ class StructuralLinter(cst.CSTVisitor):
     return ""
 
 
-__all__ = ["StructuralLinter"]
+_KNOWN_FRAMEWORK_ROOTS: frozenset[str] = frozenset(
+  {"torch", "jax", "flax", "mlx", "tensorflow", "tf", "keras", "paxml", "praxis"}
+)
+
+
+def lint_structure(
+  module: cst.Module,
+  target: FrameworkKey | str,
+  forbidden_roots: typing.AbstractSet[str] | None = None,
+) -> tuple[Diagnostic, ...]:
+  """Pure structural anti-pollution check returning immutable `Diagnostic` records.
+
+  Args:
+      module: Parsed LibCST `Module` to inspect.
+      target: Target framework key (excluded from default forbidden roots).
+      forbidden_roots: Optional explicit set of forbidden root module names.
+
+  Returns:
+      Immutable tuple of `Diagnostic` records (`ERROR` severity) for residual source imports/usages.
+  """
+  target_str = str(target)
+  allowed_for_target = {target_str}
+  if target_str == "flax_nnx":
+    allowed_for_target.update({"flax", "jax"})
+  elif target_str == "paxml":
+    allowed_for_target.update({"praxis", "jax"})
+  elif target_str == "tensorflow":
+    allowed_for_target.add("tf")
+
+  roots = set(forbidden_roots) if forbidden_roots is not None else set(_KNOWN_FRAMEWORK_ROOTS - allowed_for_target)
+  linter = StructuralLinter(forbidden_roots=roots)
+  module.visit(linter)
+  return tuple(
+    Diagnostic(
+      code="STRUCTURAL_POLLUTION",
+      severity=DiagnosticSeverity.ERROR,
+      message=violation,
+    )
+    for violation in linter.violations
+  )
+
+
+__all__ = ["StructuralLinter", "lint_structure"]

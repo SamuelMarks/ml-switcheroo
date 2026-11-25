@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import libcst as _cst
 
 from ml_switcheroo.core.hooks import HookContext
+from ml_switcheroo.frameworks.typeclasses import SerializationCapable
 from ml_switcheroo.plugins.io_handler import _get_arg, _get_func_name, transform_io_calls
 
 cst = _cst
@@ -53,7 +54,7 @@ def test_transform_io_calls(mock_capture: MagicMock, mock_get_adapter: MagicMock
   assert transform_io_calls(node, ctx) == node
 
   # Setup adapter
-  adapter = MagicMock()
+  adapter = MagicMock(spec=SerializationCapable)
   mock_get_adapter.return_value = adapter
 
   # 2. No func name

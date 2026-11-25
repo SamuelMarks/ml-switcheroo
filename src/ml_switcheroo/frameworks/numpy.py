@@ -21,10 +21,11 @@ from pydantic import JsonValue
 from ml_switcheroo.enums import (
   ArrayInterfaceProtocol,
   DetachableProtocol,
+  LiveRuntimeValue,
   NumpyConvertibleProtocol,
-  RuntimeTensorOrValue,
 )
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   ImportConfig,
   InitMode,
@@ -38,7 +39,7 @@ from ml_switcheroo.frameworks.base import (
 from ml_switcheroo.frameworks.loader import load_definitions
 
 
-def _is_detachable(obj: RuntimeTensorOrValue) -> typing.TypeGuard[DetachableProtocol]:
+def _is_detachable(obj: LiveRuntimeValue) -> typing.TypeGuard[DetachableProtocol]:
   """Check if `obj` exposes `detach`.
 
   Args:
@@ -52,7 +53,7 @@ def _is_detachable(obj: RuntimeTensorOrValue) -> typing.TypeGuard[DetachableProt
   return isinstance(obj, DetachableProtocol)
 
 
-def _is_numpy_convertible(obj: RuntimeTensorOrValue) -> typing.TypeGuard[NumpyConvertibleProtocol]:
+def _is_numpy_convertible(obj: LiveRuntimeValue) -> typing.TypeGuard[NumpyConvertibleProtocol]:
   """Check if `obj` exposes `numpy`.
 
   Args:
@@ -104,6 +105,23 @@ class NumpyAdapter:
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for NumPy.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   @property
   def import_alias(self) -> tuple[str, str]:
@@ -372,7 +390,7 @@ class NumpyAdapter:
     """
     return f"https://numpy.org/doc/stable/reference/generated/{api_name}.html"
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Attempt to convert input data to a NumPy array.
 
     Args:
@@ -390,19 +408,19 @@ class NumpyAdapter:
       return data
     if _is_detachable(data):
       try:
-        res_det: RuntimeTensorOrValue = data.detach().cpu().numpy()
+        res_det: LiveRuntimeValue = data.detach().cpu().numpy()
         return res_det
       except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("detach().cpu().numpy() failed: %s", exc)
     if _is_numpy_convertible(data):
       try:
-        res_np: RuntimeTensorOrValue = data.numpy()
+        res_np: LiveRuntimeValue = data.numpy()
         return res_np
       except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug(".numpy() failed: %s", exc)
     if isinstance(data, ArrayInterfaceProtocol) and np is not None:
       try:
-        res_arr: RuntimeTensorOrValue = np.array(data)
+        res_arr: LiveRuntimeValue = np.array(data)
         return res_arr
       except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("np.array(data) failed: %s", exc)

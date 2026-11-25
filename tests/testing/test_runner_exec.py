@@ -51,9 +51,11 @@ def test_runner_uses_adapter_registry_for_normalization(mock_frameworks: MagicMo
   Args:
       mock_frameworks: Input `mock_frameworks` parameter value (`MagicMock`).
   """
+  from ml_switcheroo.frameworks.typeclasses import HarnessExecutable
+
   runner = EquivalenceRunner()
   variants = {"torch": {"api": "torch.sum"}}
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=HarnessExecutable)
   mock_adapter.convert.return_value = "normalized_via_adapter"
   with patch("ml_switcheroo.testing.runner.get_adapter") as mock_get:
     mock_get.return_value = mock_adapter

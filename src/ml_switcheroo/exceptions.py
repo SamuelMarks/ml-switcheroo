@@ -12,6 +12,10 @@ class ConfigurationError(MLSwitcherooError):
   """Raised when RuntimeConfig or engine options specify invalid or unsupported settings."""
 
 
+class UnsupportedCapabilityError(ConfigurationError):
+  """Raised when a dialect does not implement a required typeclass capability (e.g., Checkpointable)."""
+
+
 class CSTValidationError(MLSwitcherooError, TypeError, ValueError):
   """Raised when a Concrete Syntax Tree (CST) node or structure is invalid."""
 
@@ -71,6 +75,10 @@ class DialectLoweringError(TranslationError, ValueError):
   """Raised when lowering between IR dialects (e.g., MLIR, StableHLO, ISA) fails."""
 
 
+class FrontendError(TranslationError, ValueError):
+  """Raised or returned when a compiler frontend fails to parse, lift, or schema-validate source code."""
+
+
 class BackendEmissionError(DialectLoweringError):
   """Raised when a compiler backend fails to lower or emit target code."""
 
@@ -92,6 +100,7 @@ __all__ = [
   "CSTValidationError",
   "ConfigurationError",
   "DialectLoweringError",
+  "FrontendError",
   "GraphExtractionError",
   "HookExecutionError",
   "IngestionParseError",
@@ -109,5 +118,6 @@ __all__ = [
   "TopologicalSortError",
   "TranslationError",
   "TranspilationError",
+  "UnsupportedCapabilityError",
   "VerificationExecutionError",
 ]

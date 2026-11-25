@@ -242,6 +242,23 @@ The translation engine implements dynamic, cross-format weight loading to map tr
 
 ---
 
+## 8.5. Algebraic Data Types, Catamorphisms & Lawful Monoids
+
+The compiler enforces algebraic invariants verified via property-based `Hypothesis` suites (`tests/laws/`):
+
+* **Closed `VariantRewrite` Sum ADTs (`core/dsl_variants.py`):** Every `FrameworkVariant` normalizes at parse time into one of seven frozen, slotted sum variants—`DirectCallRewrite`, `InfixOpRewrite`, `InlineLambdaRewrite`, `MacroTemplateRewrite`, `PluginHookRewrite`, `SubgraphMacroRewrite`, or `UnsupportedRewrite`—dispatched exhaustively via `match variant.rewrite:` and `typing.assert_never`. Contradictory mixed-mode YAML configurations are rejected at schema load time.
+* **Sealed Recursive ADTs & Catamorphisms:**
+  * `SymbolType` (`analysis/symbol_types.py`): Closed union (`UnknownSymbolType`, `TensorSymbolType`, `ModuleSymbolType`, `FunctionSymbolType`, `UnionSymbolType`) forming a bounded join-semilattice under `union_symbol_types` with catamorphism `fold_symbol_type`.
+  * `ParsedTypeExpr` (`testing/fuzzer/type_parser.py`) & `MLIRType` (`core/mlir/types.py`): Frozen recursive ADTs folded via `fold_parsed_type` and `fold_mlir_type`, satisfying `parse(pretty(x)) == Ok(x)` roundtrip laws.
+  * `ConversionOutcome` (`core/conversion_result.py`): Eliminates boolean blindness by partitioning outcomes into `CleanSuccess`, `DegradedWithEscapeHatches`, and `FailedConversion`.
+* **Lawful `KnowledgeOverlay` `Monoid` (`semantics/overlay_monoid.py`):** Hub specifications and spoke snapshots form an associative, unital `Monoid[KnowledgeOverlay]` (`KNOWLEDGE_OVERLAY_MONOID`). Operation envelopes resolve deterministically by `(ORD_SEMANTIC_TIER, explicit_overlay_flag, arity)` while framework `variants` unite left-to-right and `FrameworkTraits` combine granularly via `TRAIT_OVERLAY_SEMIGROUP`.
+* **Provenance-Emitting Graph Fusion & `Endo` Passes (`core/graph_optimizer.py`, `core/compiler/differ.py`, `core/compiler/compiler_passes.py`):**
+  * `GraphOptimizer.optimize_with_provenance` executes purely without mutating `LogicalNode.inputs` or relying on `"fused_"` node ID prefixes, emitting `(ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...])` with explicit statefulness resolved from `OperationDef.op_type == OpType.CLASS`.
+  * `GraphDiffer` consumes those `PatchAction` provenance records directly without string-stripping heuristics.
+  * Middle-end optimization levels (`O0`..`O3`) compose `SHAPE_CONSTANT_PROP_PASS`, `CSE_PASS`, and `CONDITIONAL_DCE_PASS` declaratively via `Endo`, `compose_passes`, and `fixpoint_graph_pass`.
+
+---
+
 ## 9. Glossary of Components
 
 | Component | Responsibility |

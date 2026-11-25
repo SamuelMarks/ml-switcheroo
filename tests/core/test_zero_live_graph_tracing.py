@@ -184,12 +184,10 @@ def test_evaluate_shared_backward_graph_live_and_fallback(monkeypatch: pytest.Mo
   g.nodes["empty_shape"] = LogicalNode(id="empty_shape", op_type="Placeholder", shape_metadata=(), dtype=DType.float32)
   g.nodes["y"] = LogicalNode(id="y", op_type="Add", shape_metadata=(2, 4), dtype=DType.float32)
   g.nodes["no_meta"] = LogicalNode(id="no_meta", op_type="Parameter", dtype=DType.float32)
-  g.edges.extend(
-    [
-      LogicalEdge(source="x", target="y"),
-      LogicalEdge(source="x", target="y"),
-    ]
-  )
+  g.edges = [
+    LogicalEdge(source="x", target="y", target_idx=0),
+    LogicalEdge(source="x", target="y", target_idx=1),
+  ]
   g.inputs = ["x"]
   g.outputs = ["y"]
 

@@ -1,4 +1,4 @@
-"""Test suite for the Harness Protocol module."""
+"""Test suite for the `HarnessExecutable` typeclass across registered dialects."""
 
 import sys
 import typing
@@ -10,15 +10,15 @@ import ml_switcheroo.frameworks.flax_nnx
 import ml_switcheroo.frameworks.jax
 import ml_switcheroo.frameworks.torch
 from ml_switcheroo.frameworks import available_frameworks
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import get_adapter, get_harness_executable
 
 
 @pytest.fixture
 def mock_all_imports() -> typing.Generator[None, None, None]:
-  """Create a configured `typing.Generator[None, None, None]` fixture for harness protocol tests.
+  """Mock framework imports for `HarnessExecutable` protocol verification.
 
   Yields:
-      Configured `mock_all_imports` fixture value (typing.Generator[None, None, None]).
+      `None` while framework modules are mocked in `sys.modules`.
   """
   with patch.dict(
     sys.modules,
@@ -36,45 +36,45 @@ def mock_all_imports() -> typing.Generator[None, None, None]:
 
 
 def test_protocol_implementation_coverage(mock_all_imports: None) -> None:
-  """Verify `available_frameworks` emits `jax` for protocol implementation coverage.
+  """Verify every `HarnessExecutable` dialect returns valid `harness_imports` and init code.
 
   Args:
-      mock_all_imports: Input `mock_all_imports` parameter value (`None`).
+      mock_all_imports: Active import mock fixture (`None`).
   """
-  fws: list[str] = available_frameworks()
-  assert "jax" in fws
-  assert "flax_nnx" in fws
-  assert "torch" in fws
-  for fw in fws:
-    adapter = get_adapter(fw)
-    assert adapter is not None
-    imports = adapter.harness_imports
-    assert isinstance(imports, list), f"{fw} harness_imports should be list"
-    code: str = adapter.get_harness_init_code()
-    assert isinstance(code, str), f"{fw} get_harness_init_code should return str"
+  fws = available_frameworks()
+  assert {"jax", "flax_nnx", "torch", "tikz", "mlir"} <= set(fws)
+  for fw in ("jax", "flax_nnx", "torch", "numpy", "mlx", "keras", "tensorflow", "paxml", "ir", "stablehlo"):
+    assert get_adapter(fw) is not None
+    harness = get_harness_executable(fw)
+    assert harness is not None, f"{fw} must implement HarnessExecutable"
+    assert isinstance(harness.harness_imports, list)
+    assert isinstance(harness.get_harness_init_code(), str)
+
+  for non_exec_fw in ("tikz", "mlir", "rdna", "nvidia_sass", "latex_dsl", "html"):
+    assert get_harness_executable(non_exec_fw) is None
 
 
 def test_jax_implementation_content() -> None:
-  """Verify `JaxCoreAdapter` emits `import jax.random` for JAX implementation content."""
+  """Verify `JaxCoreAdapter` emits `import jax.random` and `_make_jax_key`."""
   adapter = ml_switcheroo.frameworks.jax.JaxCoreAdapter()
   assert "import jax.random" in adapter.harness_imports
-  code: str = adapter.get_harness_init_code()
+  code = adapter.get_harness_init_code()
   assert "def _make_jax_key" in code
   assert "jax.random.PRNGKey" in code
 
 
 def test_flax_implementation_content() -> None:
-  """Verify `FlaxNNXAdapter` emits `from flax import nnx` for flax implementation content."""
+  """Verify `FlaxNNXAdapter` emits `from flax import nnx` and `_make_flax_rngs`."""
   with patch.dict(sys.modules, {"flax.nnx": MagicMock()}):
     adapter = ml_switcheroo.frameworks.flax_nnx.FlaxNNXAdapter()
     assert "from flax import nnx" in adapter.harness_imports
-    code: str = adapter.get_harness_init_code()
+    code = adapter.get_harness_init_code()
     assert "def _make_flax_rngs" in code
     assert "nnx.Rngs" in code
 
 
 def test_torch_no_op_implementation() -> None:
-  """Verify `TorchAdapter` handles torch no operation implementation as expected."""
+  """Verify `TorchAdapter` returns empty harness imports and init code."""
   with patch.dict(sys.modules, {"torch": MagicMock()}):
     adapter = ml_switcheroo.frameworks.torch.TorchAdapter()
     assert adapter.harness_imports == []

@@ -1,6 +1,7 @@
 """Type stubs for ``torch.nn.utils``."""
 
 from typing import Iterable, TypeVar
+
 from torch import Tensor
 from torch.nn import Module
 

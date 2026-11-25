@@ -12,12 +12,15 @@ from ml_switcheroo.testing.fuzzer.type_parser import (
   NoneType,
   OptionalType,
   ParsedType,
+  ParsedTypeExpr,
   PrimitiveType,
   TensorType,
   TupleType,
   TypeAnnotationParser,
   UnionType,
+  fold_parsed_type,
   parse_type_annotation,
+  render_parsed_type,
 )
 
 cst = _cst
@@ -52,11 +55,11 @@ def test_tensors() -> None:
   assert parse_type_annotation("np.ndarray") == TensorType(dims=None)
 
   # Tensor with dims
-  assert parse_type_annotation("Array['N']") == TensorType(dims=["N"])
-  assert parse_type_annotation("Array['B', 'N']") == TensorType(dims=["B", "N"])
-  assert parse_type_annotation("Tensor['N', 'M']") == TensorType(dims=["N", "M"])
-  assert parse_type_annotation("np.ndarray['N']") == TensorType(dims=["N"])
-  assert parse_type_annotation("Array[N, M]") == TensorType(dims=["N", "M"])
+  assert parse_type_annotation("Array['N']") == TensorType(dims=("N",))
+  assert parse_type_annotation("Array['B', 'N']") == TensorType(dims=("B", "N"))
+  assert parse_type_annotation("Tensor['N', 'M']") == TensorType(dims=("N", "M"))
+  assert parse_type_annotation("np.ndarray['N']") == TensorType(dims=("N",))
+  assert parse_type_annotation("Array[N, M]") == TensorType(dims=("N", "M"))
 
 
 def test_callables() -> None:
@@ -86,12 +89,12 @@ def test_dicts() -> None:
 
 def test_tuples() -> None:
   """Verify `parse_type_annotation` handles tuples as expected."""
-  assert parse_type_annotation("Tuple") == TupleType(elements=[AnyType()], variadic=True)
-  assert parse_type_annotation("Tuple[int]") == TupleType(elements=[PrimitiveType(name="int")], variadic=False)
+  assert parse_type_annotation("Tuple") == TupleType(elements=(AnyType(),), variadic=True)
+  assert parse_type_annotation("Tuple[int]") == TupleType(elements=(PrimitiveType(name="int"),), variadic=False)
   assert parse_type_annotation("Tuple[int, float]") == TupleType(
-    elements=[PrimitiveType(name="int"), PrimitiveType(name="float")], variadic=False
+    elements=(PrimitiveType(name="int"), PrimitiveType(name="float")), variadic=False
   )
-  assert parse_type_annotation("Tuple[int, ...]") == TupleType(elements=[PrimitiveType(name="int")], variadic=True)
+  assert parse_type_annotation("Tuple[int, ...]") == TupleType(elements=(PrimitiveType(name="int"),), variadic=True)
 
 
 def test_optional() -> None:
@@ -104,16 +107,16 @@ def test_optional() -> None:
 def test_union() -> None:
   """Verify `parse_type_annotation` handles union as expected."""
   # Union syntax (PEP 604)
-  assert parse_type_annotation("int | float") == UnionType(types=[PrimitiveType(name="int"), PrimitiveType(name="float")])
+  assert parse_type_annotation("int | float") == UnionType(types=(PrimitiveType(name="int"), PrimitiveType(name="float")))
   assert parse_type_annotation("int | float | str") == UnionType(
-    types=[PrimitiveType(name="int"), PrimitiveType(name="float"), PrimitiveType(name="str")]
+    types=(PrimitiveType(name="int"), PrimitiveType(name="float"), PrimitiveType(name="str"))
   )
   assert parse_type_annotation("int | (float | str)") == UnionType(
-    types=[PrimitiveType(name="int"), PrimitiveType(name="float"), PrimitiveType(name="str")]
+    types=(PrimitiveType(name="int"), PrimitiveType(name="float"), PrimitiveType(name="str"))
   )
   # Union[...] subscript syntax
   assert parse_type_annotation("Union[int, float]") == UnionType(
-    types=[PrimitiveType(name="int"), PrimitiveType(name="float")]
+    types=(PrimitiveType(name="int"), PrimitiveType(name="float"))
   )
 
 
@@ -163,7 +166,7 @@ def test_complex_nesting() -> None:
     inner=DictType(
       key_type=PrimitiveType(name="str"),
       value_type=ListType(
-        inner=TupleType(elements=[PrimitiveType(name="int"), PrimitiveType(name="float")], variadic=False)
+        inner=TupleType(elements=(PrimitiveType(name="int"), PrimitiveType(name="float")), variadic=False)
       ),
     )
   )
@@ -238,19 +241,76 @@ def test_subscript_slice_direct_expression_and_custom() -> None:
     slice=[mock_elem],
   )
   res = parser.visit_Subscript(node)
-  assert res == TensorType(dims=["N"])
+  assert res == TensorType(dims=("N",))
 
-  # Custom generic subscript (line 321: else: res = base)
+  # Custom generic subscript (else: dataclasses.replace(base, cst_node=node))
   custom_res = parse_type_annotation("CustomType[int]")
   assert isinstance(custom_res, PrimitiveType)
   assert custom_res.name == "CustomType"
 
-  # Integer constant (lines 221-222)
+  # Empty slice subscript branches for Optional[] and List[]
+  empty_opt = cst.Subscript(
+    value=cst.Name("Optional"),
+    slice=[cst.SubscriptElement(slice=cst.Slice(lower=None, upper=None))],
+  )
+  assert parser.visit_Subscript(empty_opt) == OptionalType(inner=AnyType())
+
+  empty_list = cst.Subscript(
+    value=cst.Name("List"),
+    slice=[cst.SubscriptElement(slice=cst.Slice(lower=None, upper=None))],
+  )
+  assert parser.visit_Subscript(empty_list) == ListType(inner=AnyType())
+
+  # Integer constant
   int_const = parser.visit(cst.Integer("42"))
   assert isinstance(int_const, PrimitiveType)
   assert int_const.name == "42"
 
-  # Node without value attribute (branch 221->224)
+  # Node without value attribute
   no_val_const = parser.visit_Constant(cst.Pass())
   assert isinstance(no_val_const, PrimitiveType)
   assert no_val_const.name == ""
+
+
+def test_fold_and_render_parsed_type_roundtrip() -> None:
+  """Verify ``fold_parsed_type`` and ``render_parsed_type`` across all 10 ``ParsedTypeExpr`` arms."""
+  samples: tuple[ParsedTypeExpr, ...] = (
+    AnyType(),
+    NoneType(),
+    PrimitiveType(name="int"),
+    PrimitiveType(name=""),
+    TensorType(dims=None),
+    TensorType(dims=("B", "N")),
+    CallableType(),
+    OptionalType(inner=PrimitiveType(name="float")),
+    ListType(inner=PrimitiveType(name="str")),
+    DictType(key_type=PrimitiveType(name="str"), value_type=TensorType(dims=("D",))),
+    TupleType(elements=(PrimitiveType(name="int"), PrimitiveType(name="bool")), variadic=False),
+    TupleType(elements=(PrimitiveType(name="int"),), variadic=True),
+    TupleType(elements=(), variadic=True),
+    UnionType(types=(PrimitiveType(name="int"), CallableType(), NoneType())),
+  )
+  for sample in samples:
+    rendered = render_parsed_type(sample)
+    reparsed = parse_type_annotation(rendered)
+    expected = PrimitiveType(name="Unknown") if sample == PrimitiveType(name="") else sample
+    assert reparsed == expected
+
+  from ml_switcheroo.testing.fuzzer.type_parser import ParsedTypeAlgebra
+
+  node_count = fold_parsed_type(
+    samples[-1],
+    ParsedTypeAlgebra(
+      on_any=lambda _a: 1,
+      on_none=lambda _n: 1,
+      on_primitive=lambda _p: 1,
+      on_tensor=lambda _t: 1,
+      on_callable=lambda _c: 1,
+      on_optional=lambda inner: 1 + inner,
+      on_list=lambda inner: 1 + inner,
+      on_dict=lambda k, v: 1 + k + v,
+      on_tuple=lambda elts, _var: 1 + sum(elts),
+      on_union=lambda members: 1 + sum(members),
+    ),
+  )
+  assert node_count == 4

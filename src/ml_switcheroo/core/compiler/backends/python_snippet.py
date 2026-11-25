@@ -18,7 +18,7 @@ import typing
 import libcst as cst
 from ml_switcheroo_ir import AttributeValue
 
-from ml_switcheroo.core.compiler.ir import LogicalNode
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalNode, ProvenGraph
 from ml_switcheroo.exceptions import BackendEmissionError, SyntaxParseError
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
@@ -198,3 +198,22 @@ class PythonSnippetEmitter:
       else:
         args_list.append(cst.Arg(keyword=cst.Name(key), equal=cst.AssignEqual(), value=val_node))
     return args_list
+
+  def emit_proven_statements(
+    self,
+    proven: ProvenGraph[AcyclicSortedPhase],
+  ) -> list[cst.SimpleStatementLine]:
+    """Emit ordered execution statements for all compute nodes in a ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        Ordered list of ``cst.SimpleStatementLine`` statements.
+    """
+    stmts: list[cst.SimpleStatementLine] = []
+    for node in proven.ordered_nodes:
+      if node.op_type in ("Input", "Output"):
+        continue
+      stmts.append(self.emit_call(node, list(node.inputs), node.id))
+    return stmts

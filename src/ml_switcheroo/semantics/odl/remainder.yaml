@@ -22,8 +22,8 @@ variants:
   jax:
     api: jax.numpy.mod
     args:
-      input: x1
-      other: x2
+      input: x
+      other: y
   mlx:
     api: mlx.core.remainder
     args:

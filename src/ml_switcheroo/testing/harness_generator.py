@@ -21,12 +21,85 @@ import ml_switcheroo.testing.fuzzer.parser
 import ml_switcheroo.testing.fuzzer.strategies
 import ml_switcheroo.testing.fuzzer.type_parser
 import ml_switcheroo.testing.fuzzer.utils
-from ml_switcheroo.enums import RuntimeTensorOrValue
-from ml_switcheroo.frameworks.base import get_adapter, get_default_adapter_registry
+from ml_switcheroo.enums import LiveRuntimeValue, OdlSpecValue
+from ml_switcheroo.frameworks.base import (
+  FrameworkAdapter,
+  InheritanceBearing,
+  LiveTensorConvertible,
+  RegisteredAdapterObject,
+  get_adapter,
+  get_default_adapter_registry,
+  resolve_dialect_capabilities,
+)
 from ml_switcheroo.testing.fuzzer.core import InputFuzzer
 from ml_switcheroo.testing.harness_generator_template import get_harness_skeleton
 from ml_switcheroo.testing.signature_extractor import SignatureExtractor
 from ml_switcheroo.utils.code_extractor import CodeExtractor
+
+
+@typing.runtime_checkable
+class _HarnessInitBearing(typing.Protocol):
+  """Atomic protocol for adapters or test doubles exposing harness setup hooks."""
+
+  @property
+  def harness_imports(self) -> list[str]:
+    """Return list of harness import statements.
+
+    Returns:
+        List of import strings.
+    """
+    ...
+
+  def get_harness_init_code(self) -> str:
+    """Return harness initialization code string.
+
+    Returns:
+        Initialization snippet string.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _MagicArgsBearing(typing.Protocol):
+  """Atomic protocol for adapters or test doubles exposing `declared_magic_args`."""
+
+  @property
+  def declared_magic_args(self) -> list[str]:
+    """Return list of magic argument names.
+
+    Returns:
+        List of magic parameter names.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _ToNumpyCodeBearing(typing.Protocol):
+  """Atomic protocol for adapters or test doubles exposing `get_to_numpy_code`."""
+
+  def get_to_numpy_code(self) -> str:
+    """Return code converting runtime output `obj` to NumPy.
+
+    Returns:
+        Conversion Python snippet.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _ConvertClassBearing(typing.Protocol):
+  """Atomic protocol for adapter classes exposing an unbound `convert` method."""
+
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
+    """Convert input runtime data.
+
+    Args:
+        data: Input runtime value.
+
+    Returns:
+        Converted runtime value.
+    """
+    ...
 
 
 class HarnessConfig(pydantic.BaseModel):
@@ -194,7 +267,7 @@ class HarnessGenerator:
     output_harness: Path,
     source_framework: str = "torch",
     target_framework: str = "jax",
-    semantics: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
+    semantics: typing.Mapping[str, typing.Mapping[str, OdlSpecValue]] | None = None,
   ) -> None:
     """Create the verification harness file and writes it to disk.
 
@@ -281,10 +354,14 @@ class HarnessGenerator:
     deps.append("import dataclasses")
     deps.append("import numpy.typing as npt")
     deps.append("import typing")
+    deps.append("from typing_extensions import assert_never")
     deps.append("NumpyScalar = np.number | np.bool_")
+    deps.append("LiveRuntimeValue = object")
     deps.append("RuntimeTensorOrValue = object")
     deps.append("FuzzValue = object")
     deps.append("FuzzConstraints = dict[str, object]")
+    deps.append(self.extractor.extract_class(RegisteredAdapterObject))
+    deps.append(self.extractor.extract_class(LiveTensorConvertible))
 
     type_classes = (
       ml_switcheroo.testing.fuzzer.type_parser.ParsedType,
@@ -300,6 +377,12 @@ class HarnessGenerator:
       ml_switcheroo.testing.fuzzer.type_parser.CallableType,
     )
     deps.extend(self.extractor.extract_class(type_cls) for type_cls in type_classes)
+    deps.append(
+      "ParsedTypeExpr = AnyType | NoneType | PrimitiveType | UnionType | OptionalType"
+      " | TupleType | ListType | DictType | TensorType | CallableType"
+    )
+    deps.append("_FoldOutT = typing.TypeVar('_FoldOutT')")
+    deps.append(self.extractor.extract_class(ml_switcheroo.testing.fuzzer.type_parser.ParsedTypeAlgebra))
 
     from types import ModuleType
 
@@ -344,15 +427,26 @@ class HarnessGenerator:
             - The helper initialization functions block string.
             - The injection logic block string.
     """
-    adapter = get_adapter(target_framework)
-    if not adapter:
+    adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(target_framework)
+    if adapter is None:
       return "", "", "pass"
 
-    imports = adapter.harness_imports
+    caps = resolve_dialect_capabilities(adapter)
+    harness_init: _HarnessInitBearing | None = (
+      caps.harness if caps.harness is not None else (adapter if isinstance(adapter, _HarnessInitBearing) else None)
+    )
+    if harness_init is None:
+      return "", "", "pass"
+
+    imports = harness_init.harness_imports
     imports_str = "\n".join(imports)
-    init_code = adapter.get_harness_init_code()
+    init_code = harness_init.get_harness_init_code()
     helper_name = SignatureExtractor.extract_first_function_name(init_code)
-    magic_args = adapter.declared_magic_args
+    magic_args = (
+      caps.python_imports.declared_magic_args
+      if caps.python_imports is not None
+      else (adapter.declared_magic_args if isinstance(adapter, _MagicArgsBearing) else [])
+    )
 
     injection_lines = []
     if magic_args and helper_name:
@@ -385,20 +479,22 @@ class HarnessGenerator:
     blocks = []
     unique_fws = set([source_framework, target_framework])
     for fw in list(unique_fws):
-      fw_adapter = get_adapter(fw)
-      try:
-        parent_fw = fw_adapter.inherits_from if fw_adapter is not None else None
-      except AttributeError:
-        parent_fw = None
+      fw_adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(fw)
+      parent_fw = fw_adapter.inherits_from if isinstance(fw_adapter, InheritanceBearing) else None
       if isinstance(parent_fw, str):
         unique_fws.add(parent_fw)
 
     for fw in unique_fws:
-      adapter = get_adapter(fw)
+      adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(fw)
       code = None
       if adapter is not None:
-        with contextlib.suppress(AttributeError, TypeError, ValueError, RuntimeError):
-          code = adapter.get_to_numpy_code()
+        caps = resolve_dialect_capabilities(adapter)
+        numpy_witness: _ToNumpyCodeBearing | None = (
+          caps.harness if caps.harness is not None else (adapter if isinstance(adapter, _ToNumpyCodeBearing) else None)
+        )
+        if numpy_witness is not None:
+          with contextlib.suppress(TypeError, ValueError, RuntimeError):
+            code = numpy_witness.get_to_numpy_code()
       if code:
         blocks.append(f"# Framework: {fw}\n{code}")
 
@@ -429,11 +525,10 @@ class HarnessGenerator:
     frameworks = sorted(adapter_map.keys())
     first = True
     for fw_name in frameworks:
-      adapter_cls = adapter_map[fw_name]
-      try:
-        convert_fn = adapter_cls.convert
-      except AttributeError:
+      adapter_cls: type[FrameworkAdapter] | RegisteredAdapterObject = adapter_map[fw_name]
+      if not isinstance(adapter_cls, _ConvertClassBearing):
         continue
+      convert_fn = adapter_cls.convert
 
       try:
         indented_body = self.extractor.extract_function_body(convert_fn, indent=16)

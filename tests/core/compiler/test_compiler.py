@@ -2,23 +2,23 @@
 
 
 def test_compiler_backend_base() -> None:
-  """Verify `CompilerBackend.compile` raises `NotImplementedError` during compiler backend base."""
+  """Verify `CompilerBackend.compile_proven` raises `NotImplementedError` during compiler backend base."""
   from ml_switcheroo.core.compiler.backend import CompilerBackend
-  from ml_switcheroo.core.compiler.ir import LogicalGraph
+  from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, ProvenGraph
 
   class DummyBackend(CompilerBackend):
-    """Stub `CompilerBackend` subclass implementing `compile` for compiler tests."""
+    """Stub `CompilerBackend` subclass implementing `compile_proven` for compiler tests."""
 
-    def compile(self, graph: LogicalGraph) -> str:
-      """Mock implementation of compile.
+    def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+      """Mock implementation of compile_proven.
 
       Args:
-          graph: Logical computation graph instance (`LogicalGraph`).
+          proven: Phantom-typed acyclic graph proof witness.
 
       Returns:
-          Resulting `str` from compile.
+          Resulting `str` from compile_proven.
       """
-      res: str = CompilerBackend.compile(self, graph)
+      res: str = CompilerBackend.compile_proven(self, proven)
       return res
 
   backend = DummyBackend()

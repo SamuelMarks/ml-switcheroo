@@ -22,8 +22,8 @@ variants:
   jax:
     api: jax.numpy.atan2
     args:
-      input: x1
-      other: x2
+      input: x
+      other: y
   mlx:
     api: mlx.core.arctan2
     args:

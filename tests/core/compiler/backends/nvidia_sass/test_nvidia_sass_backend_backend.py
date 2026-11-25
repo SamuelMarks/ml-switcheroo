@@ -27,19 +27,25 @@ def test_nvidia_sass_backend_init_with_semantics() -> None:
 
 
 def test_nvidia_sass_backend_compile() -> None:
-  """Verify `NvidiaSassBackend` handles nvidia SASS backend compile as expected."""
+  """Verify `NvidiaSassBackend` handles nvidia SASS backend compile and compile_proven as expected."""
+  from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
+
   backend: NvidiaSassBackend = NvidiaSassBackend()
   graph: LogicalGraph = LogicalGraph()
+  proven = coerce_to_acyclic_proven(graph)
 
   nodes: list[NvidiaSassNode] = [NvidiaSassComment(text="test")]
   with (
-    patch.object(backend.synthesizer, "from_graph", return_value=nodes) as mock_synthesizer,
+    patch.object(backend.synthesizer, "from_proven_graph", return_value=nodes) as mock_synthesizer,
     patch.object(backend.emitter, "emit", return_value="    // test") as mock_emitter,
   ):
     result: str = backend.compile(graph)
-    mock_synthesizer.assert_called_once_with(graph)
+    assert mock_synthesizer.call_count == 1
     mock_emitter.assert_called_once_with(nodes)
     assert result == "    // test"
+
+    proven_result: str = backend.compile_proven(proven)
+    assert proven_result == "    // test"
 
 
 def test_nvidia_sass_backend_validate_instruction() -> None:

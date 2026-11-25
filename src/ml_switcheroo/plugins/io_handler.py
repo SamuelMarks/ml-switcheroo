@@ -13,9 +13,7 @@ Supported:
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
-
-# Fix: Import directly from base
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import get_adapter, resolve_dialect_capabilities
 from ml_switcheroo.utils.node_diff import capture_node_source
 
 
@@ -73,10 +71,11 @@ def transform_io_calls(node: cst.Call, ctx: HookContext) -> cst.BaseExpression:
       no transformation was applied.
   """
   target_framework = ctx.target_framework
-  adapter = get_adapter(target_framework)
+  raw_adapter = get_adapter(target_framework)
+  adapter = resolve_dialect_capabilities(raw_adapter).serialization if raw_adapter is not None else None
 
   # Safety: If no adapter logic is available, return original
-  if not adapter:
+  if adapter is None:
     return node
 
   func_name = _get_func_name(node)

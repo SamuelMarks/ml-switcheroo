@@ -9,6 +9,12 @@ import typing
 
 from ml_switcheroo.analysis.linter import StructuralLinter as StructuralLinter
 from ml_switcheroo.frameworks import get_adapter
+from ml_switcheroo.frameworks.base import (
+  FrameworkAdapter,
+  InheritanceBearing,
+  RegisteredAdapterObject,
+  resolve_dialect_capabilities,
+)
 
 
 @typing.runtime_checkable
@@ -41,24 +47,19 @@ def validate_transpilation(code: str, source_framework: str) -> tuple[bool, list
   """
   forbidden = {source_framework}
 
-  adapter = get_adapter(source_framework)
-  if adapter:
-    try:
-      mod, _ = adapter.import_alias
+  adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(source_framework)
+  if adapter is not None:
+    caps = resolve_dialect_capabilities(adapter)
+    if caps.python_imports is not None:
+      mod, _ = caps.python_imports.import_alias
       forbidden.add(mod.split(".")[0])
-    except AttributeError:
-      pass
 
     if isinstance(adapter, _SearchModulesProtocol):
       for mod in adapter.search_modules:
         forbidden.add(str(mod).split(".")[0])
 
-    try:
-      inh = adapter.inherits_from
-      if inh:
-        forbidden.add(inh)
-    except AttributeError:
-      pass
+    if isinstance(adapter, InheritanceBearing) and adapter.inherits_from:
+      forbidden.add(adapter.inherits_from)
 
   linter = StructuralLinter(forbidden)
   errors = linter.check(code)

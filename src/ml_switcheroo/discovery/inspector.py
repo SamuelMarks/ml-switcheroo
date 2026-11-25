@@ -11,11 +11,12 @@ import inspect
 import types
 import typing
 
+from ml_switcheroo.enums import InspectedSymbol as InspectedSymbol
 from ml_switcheroo.enums import InspectionObject as InspectionObject
 from ml_switcheroo.enums import RuntimeTensorOrValue
 
 
-def is_inspection_object(obj: RuntimeTensorOrValue) -> typing.TypeGuard[InspectionObject]:
+def is_inspection_object(obj: RuntimeTensorOrValue) -> typing.TypeGuard[InspectedSymbol]:
   """Check whether a Python object is a supported live inspection target.
 
   Args:

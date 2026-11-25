@@ -4,11 +4,11 @@ import typing
 
 import libcst as cst
 
-from ml_switcheroo.core.compiler.backend import CompilerBackend
+from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.backends.python_strategies.forward import build_forward
 from ml_switcheroo.core.compiler.backends.python_strategies.imports import generate_imports
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _resolve_traits, build_init
-from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode, topological_sort
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, LogicalNode, ProvenGraph
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
 
@@ -102,7 +102,13 @@ class ClassBodyReplacer(cst.CSTTransformer):
 
 
 class PythonBackend(CompilerBackend):
-  """Synthesize a Python CST Module from a LogicalGraph."""
+  """Synthesize a Python CST Module from a LogicalGraph.
+
+  Attributes:
+      ALLOW_CYCLE_FALLBACK: Permits weight-tied stateful layer reuse via legacy ``compile``.
+  """
+
+  ALLOW_CYCLE_FALLBACK: bool = True
 
   def __init__(self, framework: str = "", semantics: "SemanticsManager | None" = None) -> None:
     """Initialize PythonBackend with target framework and semantics manager.
@@ -145,37 +151,54 @@ class PythonBackend(CompilerBackend):
 
     return generate_layer_init(node, self.framework, self.semantics)
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the given LogicalGraph to a Python string.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to a Python module string.
 
     Args:
-        graph: The source LogicalGraph.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
         Python source code string.
     """
-    # Use graph name if available, else default
-    name = graph.name if graph.name else "SwitcherooNet"
-    return self.generate(graph, class_name=name)
+    name = proven.graph.name if proven.graph.name else "SwitcherooNet"
+    return self.generate_proven(proven, class_name=name)
 
   def generate(
     self,
-    graph: LogicalGraph,
+    graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
     class_name: str = "SwitcherooNet",
     original_tree: cst.Module | None = None,
   ) -> str:
     """Generate code for the given graph and class name.
 
     Args:
-        graph: The LogicalGraph to compile.
+        graph: ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` to compile.
         class_name: The name for the generated Python class.
         original_tree: An optional parsed CST tree to patch.
 
     Returns:
         The generated Python source code string.
     """
-    ordered_nodes = topological_sort(graph)
-    # Ensure graph input/output conventions are respected
+    proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=True)
+    return self.generate_proven(proven, class_name=class_name, original_tree=original_tree)
+
+  def generate_proven(
+    self,
+    proven: ProvenGraph[AcyclicSortedPhase],
+    class_name: str = "SwitcherooNet",
+    original_tree: cst.Module | None = None,
+  ) -> str:
+    """Generate Python CST code directly from a ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+        class_name: Name for the generated Python class.
+        original_tree: Optional parsed CST tree to patch.
+
+    Returns:
+        Generated Python source code string.
+    """
+    ordered_nodes = list(proven.ordered_nodes)
     resolved_traits = _resolve_traits(self.framework, self.traits)
     init_func = build_init(ordered_nodes, self.framework, self.semantics, resolved_traits)
     forward_func = build_forward(ordered_nodes, self.framework, self.semantics, resolved_traits, self)

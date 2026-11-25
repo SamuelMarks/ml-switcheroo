@@ -7,11 +7,39 @@ fully qualified names (FQNs) and checks them against the :class:`SemanticsManage
 to determine if they are currently supported by the transpiler.
 """
 
+import dataclasses
+
 import libcst as cst
 
 from ml_switcheroo.core.scanners import get_full_name
 from ml_switcheroo.exceptions import SnapshotGroundingError
 from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class AuditFinding:
+  """Immutable coverage audit record for a single resolved qualified API symbol.
+
+  Attributes:
+      fqn: Fully qualified API symbol path.
+      is_supported: Whether `fqn` has a definition in `SemanticsManager`.
+      framework: Resolved framework key owning `fqn`.
+  """
+
+  fqn: str
+  is_supported: bool
+  framework: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class AuditReport:
+  """Immutable report produced by `analyze_coverage`.
+
+  Attributes:
+      findings: Sorted tuple of `AuditFinding` records.
+  """
+
+  findings: tuple[AuditFinding, ...] = ()
 
 
 class CoverageScanner(cst.CSTVisitor):
@@ -170,3 +198,27 @@ class CoverageScanner(cst.CSTVisitor):
       return resolved_root
 
     return raw_name
+
+
+def analyze_coverage(
+  module: cst.Module,
+  semantics: SemanticsManager,
+  allowed_roots: set[str],
+) -> AuditReport:
+  """Pure functional coverage audit returning an immutable `AuditReport`.
+
+  Args:
+      module: Parsed LibCST `Module` to audit.
+      semantics: `SemanticsManager` catalog used to check API support.
+      allowed_roots: Set of framework root package names to inspect.
+
+  Returns:
+      Frozen `AuditReport` sorted deterministically by `fqn`.
+  """
+  scanner = CoverageScanner(semantics=semantics, allowed_roots=set(allowed_roots))
+  module.visit(scanner)
+  findings = tuple(
+    AuditFinding(fqn=fqn, is_supported=supported, framework=fw)
+    for fqn, (supported, fw) in sorted(scanner.results.items())
+  )
+  return AuditReport(findings=findings)

@@ -12,32 +12,27 @@ Handles:
 - Merging Patterns.
 """
 
+import functools
 import logging
 import typing
 import warnings
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import OdlSpecValue
 from ml_switcheroo.exceptions import SemanticLoadError
+from ml_switcheroo.semantics.overlay_monoid import (
+  KNOWLEDGE_OVERLAY_MONOID,
+  TRAIT_OVERLAY_SEMIGROUP,
+  KnowledgeOverlay,
+)
 from ml_switcheroo.semantics.schema import FrameworkTraits
 
-JsonValueLike: typing.TypeAlias = (
-  bool
-  | int
-  | float
-  | str
-  | OperationDef
-  | PatternDef
-  | BaseModel
-  | typing.Sequence["JsonValueLike"]
-  | typing.Collection["JsonValueLike"]
-  | typing.Mapping[str, "JsonValueLike"]
-  | None
-)
+JsonValueLike: typing.TypeAlias = OdlSpecValue
 
 
 @dataclass
@@ -89,19 +84,22 @@ def _sync_typed_framework_entry(
   fw_name: str,
   raw_config: typing.Mapping[str, JsonValue],
 ) -> None:
-  """Validate and store a ``FrameworkTraits`` model into ``typed_configs`` when provided.
+  """Validate and combine a ``FrameworkTraits`` model into ``typed_configs`` via ``TRAIT_OVERLAY_SEMIGROUP``.
 
   Args:
       typed_configs: Optional typed ``FrameworkTraits`` store to update.
       fw_name: Framework identifier key.
-      raw_config: Merged raw configuration dictionary for ``fw_name``.
+      raw_config: Incoming configuration dictionary for ``fw_name``.
   """
   if typed_configs is None:
     return
   try:
-    typed_configs[fw_name] = FrameworkTraits.model_validate(raw_config)
+    incoming = FrameworkTraits.model_validate(raw_config)
   except ValidationError as exc:
     logger.debug("Skipping typed FrameworkTraits sync for '%s': %s", fw_name, exc)
+    return
+  existing = typed_configs.get(fw_name)
+  typed_configs[fw_name] = TRAIT_OVERLAY_SEMIGROUP.combine(existing, incoming) if existing is not None else incoming
 
 
 def merge_frameworks(
@@ -142,11 +140,11 @@ def merge_frameworks(
         del traits_copy["alias"]
         current.update(traits_copy)
       elif "traits" in traits_dict:
-        # If JSON redefined traits, simple merge/overwrite
+        # If JSON redefined traits, simple merge/overwrite on untyped legacy dict
         current["traits"] = traits_dict["traits"]
       else:
         current.update(traits_dict)
-    _sync_typed_framework_entry(typed_configs, fw_name, master_configs[fw_name])
+    _sync_typed_framework_entry(typed_configs, fw_name, traits_dict)
 
 
 def _try_validate_pattern(raw: JsonValue) -> PatternDef | None:
@@ -512,7 +510,7 @@ def _sync_overlay_operation_model(
   op_name: str,
   target_framework: str,
   raw_op_dict: typing.Mapping[str, JsonValue],
-  implementation: RuntimeTensorOrValue,
+  implementation: OdlSpecValue,
 ) -> None:
   """Update ``operations[op_name]`` with a validated ``FrameworkVariant`` for ``target_framework``.
 
@@ -546,7 +544,7 @@ def _sync_overlay_operation_model(
       logger.debug("Skipping typed FrameworkVariant sync for '%s.%s': %s", op_name, target_framework, exc)
 
 
-def _resolve_overlay_target_framework(content: typing.Mapping[str, RuntimeTensorOrValue], filename: str) -> str:
+def _resolve_overlay_target_framework(content: typing.Mapping[str, OdlSpecValue], filename: str) -> str:
   """Determine the target framework key for a snapshot overlay from ``__framework__`` or filename.
 
   Args:
@@ -566,7 +564,7 @@ def _resolve_overlay_target_framework(content: typing.Mapping[str, RuntimeTensor
 def _apply_overlay_mapping_entry(
   *,
   op_name: str,
-  implementation: RuntimeTensorOrValue,
+  implementation: OdlSpecValue,
   target_framework: str,
   filename: str,
   data: dict[str, dict[str, JsonValue]],
@@ -629,7 +627,7 @@ def merge_overlay_data(
   key_origins: dict[str, str],
   framework_configs: dict[str, dict[str, JsonValue]],
   test_templates: dict[str, dict[str, str]],
-  content: typing.Mapping[str, RuntimeTensorOrValue],
+  content: typing.Mapping[str, OdlSpecValue],
   filename: str,
   typed_store: TypedSemanticsStore | None = None,
 ) -> None:
@@ -668,7 +666,7 @@ def merge_overlay_data(
     else:
       framework_configs[target_framework].update(raw_fw_conf)
     if typed_store is not None:
-      _sync_typed_framework_entry(typed_store.framework_traits, target_framework, framework_configs[target_framework])
+      _sync_typed_framework_entry(typed_store.framework_traits, target_framework, raw_fw_conf)
 
   raw_mappings = content.get("mappings", {})
   if not isinstance(raw_mappings, dict):
@@ -683,3 +681,19 @@ def merge_overlay_data(
       key_origins=key_origins,
       typed_store=typed_store,
     )
+
+
+def reduce_knowledge_overlays(overlays: Iterable[KnowledgeOverlay]) -> KnowledgeOverlay:
+  """Fold an ordered iterable of `KnowledgeOverlay` layers via `KNOWLEDGE_OVERLAY_MONOID`.
+
+  Args:
+      overlays: Iterable of `KnowledgeOverlay` layers in evaluation order.
+
+  Returns:
+      Combined `KnowledgeOverlay` computed via `functools.reduce`.
+  """
+  return functools.reduce(
+    KNOWLEDGE_OVERLAY_MONOID.combine,
+    overlays,
+    KNOWLEDGE_OVERLAY_MONOID.empty(),
+  )

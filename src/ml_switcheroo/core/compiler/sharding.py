@@ -14,14 +14,18 @@ symbolic dimension tuples, activation buffers, gradient states, and device place
 import math
 import typing
 
-from ml_switcheroo_ir import SymInt, SymNode
-
-from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalMesh, PartitionSpec
+from ml_switcheroo.core.compiler.ir import (
+  DimensionType,
+  LogicalGraph,
+  LogicalMesh,
+  PartitionSpec,
+  format_symbolic_dimension,
+)
 from ml_switcheroo.utils.console import log_warning
 
 
 def estimate_tensor_memory(
-  shape: typing.Sequence[int | float | str | SymNode | SymInt | None],
+  shape: typing.Sequence[DimensionType | float | None],
   dtype: str = "float32",
   symbolic_map: dict[str, int] | None = None,
   default_symbolic_dim: int = 1,
@@ -32,7 +36,7 @@ def estimate_tensor_memory(
   against an optional symbol map or falling back to a default dimension size.
 
   Args:
-      shape: Tensor dimensions sequence, containing integers, strings, or None.
+      shape: Tensor dimensions sequence, containing integers, symbolic nodes, strings, or None.
       dtype: Tensor datatype string (e.g. 'float32', 'int32', 'bfloat16').
       symbolic_map: Optional dictionary mapping symbolic dimension names to integer values.
       default_symbolic_dim: Default integer size for unknown symbolic dimensions (default: 1).
@@ -43,13 +47,14 @@ def estimate_tensor_memory(
   sym_map = symbolic_map or {}
   resolved_dims: list[int] = []
 
-  for dim in shape:
+  for raw_dim in shape:
+    dim = format_symbolic_dimension(raw_dim)
     if dim is None:
       resolved_dims.append(default_symbolic_dim)
-    elif isinstance(dim, int):
+    elif isinstance(dim, int) and not isinstance(dim, bool):
       resolved_dims.append(dim)
-    elif isinstance(dim, str):
-      clean_dim = dim.strip()
+    else:
+      clean_dim = str(dim).strip()
       if clean_dim in sym_map:
         resolved_dims.append(sym_map[clean_dim])
       else:
@@ -58,11 +63,6 @@ def estimate_tensor_memory(
           resolved_dims.append(parsed_int if parsed_int > 0 else default_symbolic_dim)
         except ValueError:
           resolved_dims.append(default_symbolic_dim)
-    else:
-      try:
-        resolved_dims.append(int(str(dim)))
-      except (ValueError, TypeError):
-        resolved_dims.append(default_symbolic_dim)
 
   try:
     from ml_ecosystem_snapshots.compliance import estimate_tensor_memory_bytes

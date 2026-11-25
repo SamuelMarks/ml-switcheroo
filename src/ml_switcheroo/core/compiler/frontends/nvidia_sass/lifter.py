@@ -12,8 +12,19 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassNode,
   NvidiaSassRegister,
 )
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
+from ml_switcheroo.core.compiler.ir import (
+  Err,
+  LogicalGraph,
+  Ok,
+  ProvenGraph,
+  Result,
+  SchemaValidPhase,
+)
 from ml_switcheroo.core.compiler.isa.analysis import IsaAnalyzer
 from ml_switcheroo.core.compiler.isa.lifter import IsaLifter
+from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
+from ml_switcheroo.exceptions import FrontendError, MLSwitcherooError
 
 
 class NvidiaSassLifter(IsaLifter[NvidiaSassNode, NvidiaSassInstruction, NvidiaSassComment]):
@@ -57,3 +68,44 @@ class NvidiaSassLifter(IsaLifter[NvidiaSassNode, NvidiaSassInstruction, NvidiaSa
       f"arg_{i}": str(op).lstrip(", \t").strip() for i, op in enumerate(node.operands)
     }
     return dest_name, kind, meta
+
+
+class SassFrontend:
+  """Frontend parsing NVIDIA SASS assembly text and lifting into ``ProvenGraph[SchemaValidPhase]``.
+
+  Attributes:
+      code: Raw NVIDIA SASS assembly text.
+  """
+
+  def __init__(self, code: str) -> None:
+    """Initialize ``SassFrontend`` with ``code``.
+
+    Args:
+        code: Raw NVIDIA SASS assembly string.
+    """
+    self.code: str = code
+
+  def parse_to_graph(self) -> LogicalGraph:
+    """Parse NVIDIA SASS assembly statements and lift into an unverified ``LogicalGraph``.
+
+    Returns:
+        Lifted ``LogicalGraph``.
+    """
+    parsed = NvidiaSassParser(self.code).parse()
+    return NvidiaSassLifter().lift(parsed.statements)
+
+  def lift_to_proven_graph(self) -> Result[FrontendError, ProvenGraph[SchemaValidPhase]]:
+    """Parse NVIDIA SASS assembly text and mint a ``ProvenGraph[SchemaValidPhase]``.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid assembly and graph schema, or ``Err(FrontendError)``.
+    """
+    try:
+      graph = self.parse_to_graph()
+    except (ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(FrontendError(f"SassFrontend failed to parse/lift SASS source: {exc}"))
+
+    schema_res = lift_schema_valid(graph)
+    if isinstance(schema_res, Ok):
+      return Ok(schema_res.value)
+    return Err(FrontendError(f"SassFrontend produced invalid graph schema: {schema_res.error.message}"))

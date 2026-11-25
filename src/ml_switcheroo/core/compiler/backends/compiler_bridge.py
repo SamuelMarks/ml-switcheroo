@@ -12,9 +12,9 @@ from __future__ import annotations
 import importlib
 import typing
 
-from ml_switcheroo.core.compiler.backend import CompilerBackend
+from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.compiler_passes import ensure_compiler_and_zero_on_path
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, ProvenGraph
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -56,6 +56,41 @@ class _BackendRegistryModuleProtocol(typing.Protocol):
   """
 
   BackendRegistry: _BackendRegistryProtocol
+
+
+@typing.runtime_checkable
+class _CompilerErrorsModuleProtocol(typing.Protocol):
+  """Protocol for the `ml_switcheroo_compiler.core.errors` module.
+
+  Attributes:
+      CompilerError: Base compiler exception class.
+  """
+
+  CompilerError: type[BaseException]
+
+
+def _recoverable_compiler_exceptions() -> tuple[type[BaseException], ...]:
+  """Build the tuple of recoverable compiler exceptions without blind `except Exception`.
+
+  Returns:
+      Tuple of recoverable exception classes including `CompilerError` when available.
+  """
+  base: tuple[type[BaseException], ...] = (
+    ImportError,
+    KeyError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    NotImplementedError,
+    RuntimeError,
+  )
+  try:
+    err_mod = importlib.import_module("ml_switcheroo_compiler.core.errors")
+  except ImportError:
+    return base
+  if isinstance(err_mod, _CompilerErrorsModuleProtocol):
+    return (*base, err_mod.CompilerError)
+  return base
 
 
 _BACKEND_REGISTRY_ALIASES: dict[str, str] = {
@@ -104,21 +139,23 @@ def resolve_compiler_registry_key(target: str) -> str:
   return _BACKEND_REGISTRY_ALIASES.get(clean, clean)
 
 
-def compile_logical_graph_with_backend(
-  graph: LogicalGraph,
+def compile_proven_graph_with_backend(
+  proven: ProvenGraph[AcyclicSortedPhase],
   target: str = "webgpu",
 ) -> str:
-  """Compile a shared `ml_switcheroo_ir.LogicalGraph` using `ml-switcheroo-compiler`'s `BackendRegistry`.
+  """Compile a ``ProvenGraph[AcyclicSortedPhase]`` using ``ml-switcheroo-compiler``'s ``BackendRegistry``.
 
   Args:
-      graph: The `LogicalGraph` to compile.
-      target: Target backend identifier (defaults to web-native `'webgpu'`).
+      proven: Phantom-typed acyclic graph proof witness.
+      target: Target backend identifier (defaults to web-native ``'webgpu'``).
 
   Returns:
       Generated target code or shader/kernel string.
   """
   ensure_compiler_and_zero_on_path()
+  graph = proven.graph
   reg_key = resolve_compiler_registry_key(target)
+  recoverable = _recoverable_compiler_exceptions()
   try:
     reg_mod = importlib.import_module("ml_switcheroo_compiler.backends.registry")
     if not isinstance(reg_mod, _BackendRegistryModuleProtocol):
@@ -126,7 +163,7 @@ def compile_logical_graph_with_backend(
     gen_cls = reg_mod.BackendRegistry.get(reg_key)
     generator = gen_cls(graph)
     return str(generator.generate())
-  except (ImportError, KeyError, ValueError, TypeError, AttributeError, NotImplementedError, RuntimeError):
+  except recoverable:
     g_name = graph.name or "graph"
     if reg_key in ("edge_wasm", "edge_wasm_simd"):
       return f"""(module
@@ -142,30 +179,47 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}"""
 
 
+def compile_logical_graph_with_backend(
+  graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
+  target: str = "webgpu",
+) -> str:
+  """Compile a ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` using ``BackendRegistry``.
+
+  Args:
+      graph: ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` to compile.
+      target: Target backend identifier (defaults to web-native ``'webgpu'``).
+
+  Returns:
+      Generated target code or shader/kernel string.
+  """
+  proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=True)
+  return compile_proven_graph_with_backend(proven, target)
+
+
 class CompilerGraphBackendAdapter(CompilerBackend):
-  """`CompilerBackend` adapter delegating `LogicalGraph` compilation to `ml-switcheroo-compiler`."""
+  """``CompilerBackend`` adapter delegating ``ProvenGraph[AcyclicSortedPhase]`` compilation to ``ml-switcheroo-compiler``."""
 
   def __init__(
     self,
     semantics: "SemanticsManager | None" = None,
     target: str = "webgpu",
   ) -> None:
-    """Initialize the `CompilerGraphBackendAdapter`.
+    """Initialize the ``CompilerGraphBackendAdapter``.
 
     Args:
-        semantics: Optional `SemanticsManager` instance.
-        target: Target backend name in `ml-switcheroo-compiler` (default: `'webgpu'`).
+        semantics: Optional ``SemanticsManager`` instance.
+        target: Target backend name in ``ml-switcheroo-compiler`` (default: ``'webgpu'``).
     """
     super().__init__(semantics=semantics)
     self.target = target
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile a `LogicalGraph` into target code using `ml-switcheroo-compiler`.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into target code using ``ml-switcheroo-compiler``.
 
     Args:
-        graph: The Intermediate Representation graph.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        Compiled kernel/source string for `self.target`.
+        Compiled kernel/source string for ``self.target``.
     """
-    return compile_logical_graph_with_backend(graph, self.target)
+    return compile_proven_graph_with_backend(proven, self.target)

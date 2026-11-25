@@ -7,7 +7,7 @@ computational steps into its WebAssembly Text (WAT) equivalent.
 import typing
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 from ml_switcheroo.core.wasm.cst import (
   WasmArgument,
   WasmOpcode,
@@ -39,19 +39,20 @@ class WasmBackend(CompilerBackend):
     """
     self.semantics = semantics
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the LogicalGraph into a WAT string.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into a WAT string.
 
-    This method translates a logical representation of operations (nodes and edges) into
+    This method translates an acyclic, topologically sorted computation graph into
     WebAssembly instructions, structures the inputs as function parameters, maps intermediate
     results to local variables, and produces the final WebAssembly Text (WAT) format.
 
     Args:
-        graph: The logical graph containing nodes and edges representing operations.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
         The generated WAT code representing the compiled module and functions.
     """
+    graph = proven.graph
     module = WatModule()
 
     # Simple heuristic mapping for this backend
@@ -59,13 +60,13 @@ class WasmBackend(CompilerBackend):
     func = WatFunc(name=func_name, export=True)
 
     # Determine inputs
-    inputs = [n for n in graph.nodes.values() if n.op_type == "Input"]
+    inputs = [n for n in proven.ordered_nodes if n.op_type == "Input"]
     for i, _inp in enumerate(inputs):
       func.params.append(WatParam(name=WasmRegister(f"arg{i}"), type_id="f32"))
 
     # Map nodes to instructions
     # Since WASM is stack-based, we map variables to locals
-    for node in graph.nodes.values():
+    for node in proven.ordered_nodes:
       op_type = node.op_type
       if op_type in ["Input", "Output"]:
         continue

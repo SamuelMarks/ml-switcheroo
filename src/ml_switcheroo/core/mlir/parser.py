@@ -4,6 +4,7 @@ This module implements a lexer and parser for MLIR text format,
 producing a Concrete Syntax Tree (CST) using the pure-Python Lark parsing library.
 """
 
+import dataclasses
 import re
 import typing
 
@@ -26,6 +27,11 @@ from ml_switcheroo.core.mlir.cst import (
   ValueNode,
 )
 from ml_switcheroo.exceptions import SyntaxParseError
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo_ir import ProvenGraph, Result, SchemaValidPhase
+
+  from ml_switcheroo.exceptions import FrontendError
 
 TOKEN_REGEX = [
   ("COMMENT", r"//[^\n]*"),
@@ -336,6 +342,69 @@ def _get_trivia(node: MlirChild | _LeadingTriviaProtocol | Tree[Token] | Token |
   return []
 
 
+@dataclasses.dataclass(slots=True)
+class _OperationBuilder:
+  """Mutable accumulator used strictly inside ``MlirTransformer.operation`` before freezing.
+
+  Attributes:
+      name: Parsed MLIR operation name.
+      is_generic: Whether generic string-quoted operation syntax was used.
+      results: Parsed SSA result ``ValueNode`` list.
+      operands: Parsed SSA operand ``ValueNode`` list.
+      regions: Parsed nested ``RegionNode`` list.
+      attributes: Parsed dictionary ``AttributeNode`` list.
+      properties: Parsed ``<{...}>`` property ``AttributeNode`` list.
+      successors: Parsed successor block label strings.
+      result_types: Parsed result ``TypeNode`` list.
+      location: Optional trailing ``loc(...)`` text.
+      has_parens: Whether custom operation had explicit ``(...)`` operand parens.
+      name_trivia: Trivia or symbol identifier attached to the op name.
+      op_tail_str: Tail delimiter string (``':'`` or ``'->'``).
+      op_tail_trivia: Leading trivia before the tail delimiter.
+      leading_trivia: Leading trivia preceding the operation.
+  """
+
+  name: str = ""
+  is_generic: bool = False
+  results: list[ValueNode] = dataclasses.field(default_factory=list)
+  operands: list[ValueNode] = dataclasses.field(default_factory=list)
+  regions: list[RegionNode] = dataclasses.field(default_factory=list)
+  attributes: list[AttributeNode] = dataclasses.field(default_factory=list)
+  properties: list[AttributeNode] = dataclasses.field(default_factory=list)
+  successors: list[str] = dataclasses.field(default_factory=list)
+  result_types: list[TypeNode] = dataclasses.field(default_factory=list)
+  location: str | None = None
+  has_parens: bool = False
+  name_trivia: list[Trivia] = dataclasses.field(default_factory=list)
+  op_tail_str: str = ""
+  op_tail_trivia: list[Trivia] = dataclasses.field(default_factory=list)
+  leading_trivia: list[Trivia] = dataclasses.field(default_factory=list)
+
+  def to_node(self) -> OperationNode:
+    """Freeze accumulated fields into an immutable ``OperationNode``.
+
+    Returns:
+        Constructed ``OperationNode`` instance.
+    """
+    return OperationNode(
+      name=self.name,
+      is_generic=self.is_generic,
+      results=self.results,
+      operands=self.operands,
+      regions=self.regions,
+      attributes=self.attributes,
+      properties=self.properties,
+      successors=self.successors,
+      result_types=self.result_types,
+      location=self.location,
+      has_parens=self.has_parens,
+      name_trivia=self.name_trivia,
+      op_tail_str=self.op_tail_str,
+      op_tail_trivia=self.op_tail_trivia,
+      leading_trivia=self.leading_trivia,
+    )
+
+
 class MlirTransformer(Transformer[Token, MlirNode]):
   """Transform parsed AST nodes into MlirNode classes."""
 
@@ -356,7 +425,15 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       if isinstance(c, (AttributeAliasDefNode, TypeAliasDefNode, MlirNode))
       and type(c).__name__ in ("AttributeAliasDefNode", "TypeAliasDefNode")
     ]
-    leading = _get_trivia(children[0]) if children else []
+    leading: list[Trivia] = []
+    if children:
+      first = children[0]
+      if isinstance(first, OperationNode):
+        leading = list(first.leading_trivia)
+        ops = [first.model_copy(update={"leading_trivia": []}), *ops[1:]]
+      elif isinstance(first, (AttributeAliasDefNode, TypeAliasDefNode)):
+        leading = list(first.leading_trivia)
+        aliases = [first.model_copy(update={"leading_trivia": []}), *aliases[1:]]
     return ModuleNode(body=BlockNode(label="", operations=ops), aliases=aliases, leading_trivia=leading)
 
   @v_args(inline=False)
@@ -416,11 +493,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
 
     return AttributeAliasDefNode(name=name, value_str=val_str, leading_trivia=leading, trailing_trivia=trailing)
 
-  def _parse_op_results(self, op: OperationNode, child: MlirChild, rule: str) -> None:
+  def _parse_op_results(self, op: _OperationBuilder, child: MlirChild, rule: str) -> None:
     """Populate ``op.results`` from ``op_result_list`` or ``results`` trees.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Parsed result list subtree.
         rule: Grammar rule name (``'op_result_list'`` or ``'results'``).
     """
@@ -472,11 +549,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       colon_trivia=colon_triv,
     )
 
-  def _parse_operands_tree(self, op: OperationNode, child: MlirChild) -> None:
+  def _parse_operands_tree(self, op: _OperationBuilder, child: MlirChild) -> None:
     """Populate ``op.has_parens`` and ``op.operands`` from an ``operands`` subtree.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Parsed ``operands`` subtree.
     """
     c_children = _tree_children(child)
@@ -487,11 +564,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
         if _tree_data(op_val) == "operand":
           op.operands.append(self._parse_single_operand(op_val))
 
-  def _parse_op_tail(self, op: OperationNode, child: MlirChild) -> None:
+  def _parse_op_tail(self, op: _OperationBuilder, child: MlirChild) -> None:
     """Populate tail separator trivia and result types from an ``op_tail`` subtree.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Parsed ``op_tail`` subtree.
     """
     c_children = _tree_children(child)
@@ -505,11 +582,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
           if isinstance(t, Token) and t.type == "TYPE":
             op.result_types.append(TypeNode(body=_tok_val(t), leading_trivia=_get_trivia(t)))
 
-  def _parse_custom_op(self, op: OperationNode, child: MlirChild, rule: str | None) -> bool:
+  def _parse_custom_op(self, op: _OperationBuilder, child: MlirChild, rule: str | None) -> bool:
     """Handle custom-operation name, symbol reference, operand list, or tail productions.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Current parsed child node or token.
         rule: Grammar rule name of ``child``, if it is a ``Tree``.
 
@@ -520,7 +597,7 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       op.name = _tok_val(_tree_children(child)[0])
       return True
     if isinstance(child, Token) and child.type == "SYM_ID":
-      existing_triv = list(op.name_trivia) if isinstance(op.name_trivia, list) else []
+      existing_triv = list(op.name_trivia)
       existing_triv.extend(_get_trivia(child))
       existing_triv.append(Trivia(child.value))
       op.name_trivia = existing_triv
@@ -533,11 +610,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       return True
     return False
 
-  def _parse_generic_op(self, op: OperationNode, child: MlirChild, rule: str | None) -> bool:
+  def _parse_generic_op(self, op: _OperationBuilder, child: MlirChild, rule: str | None) -> bool:
     """Handle generic-operation string name, ``value_use_list``, and ``successor_list`` productions.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Current parsed child node or token.
         rule: Grammar rule name of ``child``, if it is a ``Tree``.
 
@@ -567,11 +644,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       return True
     return False
 
-  def _parse_regions(self, op: OperationNode, child: MlirChild, rule: str | None) -> bool:
+  def _parse_regions(self, op: _OperationBuilder, child: MlirChild, rule: str | None) -> bool:
     """Populate ``op.regions`` from a ``region_list`` tree or pre-transformed ``RegionNode`` list.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Current parsed child node or region list.
         rule: Grammar rule name of ``child``, if it is a ``Tree``.
 
@@ -588,11 +665,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       return True
     return False
 
-  def _parse_attribute_dict(self, op: OperationNode, child: MlirChild, rule: str | None) -> bool:
+  def _parse_attribute_dict(self, op: _OperationBuilder, child: MlirChild, rule: str | None) -> bool:
     """Populate ``op.attributes`` or ``op.properties`` from attribute/property structures.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Current parsed child node or attribute list.
         rule: Grammar rule name of ``child``, if it is a ``Tree``.
 
@@ -631,11 +708,11 @@ class MlirTransformer(Transformer[Token, MlirNode]):
         )
     return collected
 
-  def _parse_function_signature(self, op: OperationNode, child: MlirChild) -> None:
+  def _parse_function_signature(self, op: _OperationBuilder, child: MlirChild) -> None:
     """Apply operand and result types from a ``function_type`` tree onto ``op``.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Parsed ``function_type`` subtree.
     """
     parts = _tree_children(child)
@@ -648,13 +725,13 @@ class MlirTransformer(Transformer[Token, MlirNode]):
     op.result_types.extend(self._collect_signature_types(parts[arrow_idx + 1 :]))
     for arg_idx, arg_type in enumerate(self._collect_signature_types(parts[:arrow_idx])):
       if arg_idx < len(op.operands):
-        op.operands[arg_idx].type_node = arg_type
+        op.operands[arg_idx] = op.operands[arg_idx].model_copy(update={"type_node": arg_type})
 
-  def _apply_op_child(self, op: OperationNode, child: MlirChild, rule: str | None) -> None:
+  def _apply_op_child(self, op: _OperationBuilder, child: MlirChild, rule: str | None) -> None:
     """Dispatch a single flattened operation child to its production handler.
 
     Args:
-        op: Target operation node being constructed.
+        op: Target operation builder being populated.
         child: Current parsed child node or token.
         rule: Grammar rule name of ``child``, if it is a ``Tree``.
     """
@@ -674,15 +751,15 @@ class MlirTransformer(Transformer[Token, MlirNode]):
 
   @v_args(inline=False)
   def operation(self, children: list[MlirChild]) -> OperationNode:
-    """Transform an operation rule into an OperationNode.
+    """Transform an operation rule into a frozen ``OperationNode``.
 
     Args:
         children: Parsed children.
 
     Returns:
-        The constructed OperationNode.
+        The constructed ``OperationNode``.
     """
-    op = OperationNode()
+    op = _OperationBuilder()
     first_non_none = next((c for c in children if c is not None), None)
     if first_non_none is not None:
       op.leading_trivia = _get_trivia(first_non_none)
@@ -697,7 +774,7 @@ class MlirTransformer(Transformer[Token, MlirNode]):
         continue
       self._apply_op_child(op, c, rule)
       i += 1
-    return op
+    return op.to_node()
 
   @v_args(inline=False)
   def dictionary_attribute(self, children: typing.Sequence[MlirChild]) -> list[AttributeNode]:
@@ -745,10 +822,7 @@ class MlirTransformer(Transformer[Token, MlirNode]):
     leading = _get_trivia(children[0])
     trailing = _get_trivia(children[-1])
     blocks = [b for b in children if isinstance(b, BlockNode)]
-    r = RegionNode(blocks=blocks)
-    r.leading_trivia = leading
-    r.trailing_trivia = trailing
-    return r
+    return RegionNode(blocks=blocks, leading_trivia=leading, trailing_trivia=trailing)
 
   @v_args(inline=False)
   def regions(self, children: typing.Sequence[MlirChild]) -> list[RegionNode]:
@@ -839,6 +913,25 @@ class MlirParser:
     if not isinstance(node, ModuleNode):
       raise SyntaxParseError(f"Expected ModuleNode root, got {type(node).__name__}")
     return node
+
+  def lift_to_proven_graph(self) -> "Result[FrontendError, ProvenGraph[SchemaValidPhase]]":
+    """Parse MLIR text, lower via ``MlirToPythonGenerator``, and mint ``ProvenGraph[SchemaValidPhase]``.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid MLIR syntax and schema, or ``Err(FrontendError)``.
+    """
+    from ml_switcheroo_ir import Err as _Err
+
+    from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
+    from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
+    from ml_switcheroo.exceptions import FrontendError, MLSwitcherooError
+
+    try:
+      mlir_cst = self.parse()
+      py_module = MlirToPythonGenerator().generate(mlir_cst)
+    except (SyntaxParseError, ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
+      return _Err(FrontendError(f"MlirParser failed to lift MLIR source: {exc}"))
+    return PythonFrontend(py_module.code).lift_to_proven_graph()
 
 
 __all__ = [

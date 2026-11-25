@@ -205,17 +205,21 @@ def seed_framework_rngs(seed: int = 42) -> None:
   Args:
       seed: Integer PRNG seed value.
   """
-  from ml_switcheroo.frameworks.base import available_frameworks, get_adapter
+  from ml_switcheroo.frameworks.base import (
+    available_frameworks,
+    get_adapter,
+    resolve_dialect_capabilities,
+  )
 
   for fw_key in available_frameworks():
     adapter = get_adapter(fw_key)
     if adapter is None:
       continue
-    try:
-      seed_methods = adapter.rng_seed_methods
-      pkg_path = adapter.import_alias[0]
-    except AttributeError:
+    caps = resolve_dialect_capabilities(adapter)
+    if caps.rng is None or caps.python_imports is None:
       continue
+    seed_methods = caps.rng.rng_seed_methods
+    pkg_path = caps.python_imports.import_alias[0]
     if not seed_methods:
       continue
     mod = _resolve_loaded_framework_module(pkg_path)

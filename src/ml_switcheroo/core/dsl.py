@@ -17,8 +17,46 @@ It defines the structure for:
 import typing
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PrivateAttr, model_validator
 
+from ml_switcheroo.core.dsl_variants import (
+  ContainerType as ContainerType,
+)
+from ml_switcheroo.core.dsl_variants import (
+  DirectCallRewrite as DirectCallRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  ImportReq as ImportReq,
+)
+from ml_switcheroo.core.dsl_variants import (
+  InfixOpRewrite as InfixOpRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  InlineLambdaRewrite as InlineLambdaRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  MacroTemplateRewrite as MacroTemplateRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  PluginHookRewrite as PluginHookRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  RawVariantFields,
+  fold_variant_rewrite_to_fields,
+  parse_variant_rewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  Rule as Rule,
+)
+from ml_switcheroo.core.dsl_variants import (
+  SubgraphMacroRewrite as SubgraphMacroRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  UnsupportedRewrite as UnsupportedRewrite,
+)
+from ml_switcheroo.core.dsl_variants import (
+  VariantRewrite as VariantRewrite,
+)
 from ml_switcheroo.enums import LogicOp as LogicOp
 
 
@@ -31,13 +69,6 @@ class OpType(str, Enum):
   ATTRIBUTE = "attribute"
   CLASS = "class"
   MACRO_GRAPH = "macro_graph"
-
-
-class ContainerType(str, Enum):
-  """Supported container types for argument packing."""
-
-  TUPLE = "Tuple"
-  LIST = "List"
 
 
 class ParameterDef(BaseModel):
@@ -92,56 +123,15 @@ class ParameterDef(BaseModel):
   )
 
 
-class Rule(BaseModel):
-  """Declarative rule for conditional logic within a variant or plugin.
-
-  Evaluated at runtime to dynamically switch APIs.
-  """
-
-  model_config = ConfigDict(populate_by_name=True, extra="allow")
-
-  if_arg: str = Field(..., description="Name of the standard argument to check.")
-  op: LogicOp = Field(LogicOp.EQ, description="Logical operator for comparison.")
-  is_val: JsonValue = Field(
-    None,
-    description="Value to compare against. If op='is_type', this should be 'int', 'float', 'list', 'dict', 'str', or 'bool'.",
-  )
-  val: JsonValue = Field(None, exclude=True, description="Alias for is_val.")
-  use_api: str = Field(..., description="The target API path to use if the condition matches.")
-
-  @model_validator(mode="before")
-  @classmethod
-  def _sync_val_alias(
-    cls, data: dict[str, JsonValue] | typing.Mapping[str, JsonValue] | "Rule"
-  ) -> dict[str, JsonValue] | typing.Mapping[str, JsonValue] | "Rule":
-    """Map `val` alias to `is_val` when constructing a `Rule`.
-
-    Args:
-        data: Raw input dictionary or model instance.
-
-    Returns:
-        Normalized input dictionary.
-    """
-    if isinstance(data, dict) and "val" in data and "is_val" not in data:
-      data = dict(data)
-      data["is_val"] = data["val"]
-    return data
-
-
-class ImportReq(BaseModel):
-  """Structured definition for a required import, supporting aliasing."""
-
-  module: str = Field(..., description="The name of the module to import (e.g. 'numpy').")
-  alias: str | None = Field(None, description="Optional alias (e.g. 'np').")
-
-
 class FrameworkVariant(BaseModel):
   """Configuration for how a specific framework implements an operation.
 
-  Defines the API endpoint, argument mappings, required imports, and versioning constraints.
+  Defines the API endpoint, argument mappings, required imports, versioning
+  constraints, and the canonical ``VariantRewrite`` closed sum-type witness.
   """
 
   model_config = ConfigDict(populate_by_name=True, extra="allow")
+  _rewrite: VariantRewrite = PrivateAttr(default_factory=UnsupportedRewrite)
 
   @model_validator(mode="before")
   @classmethod
@@ -177,6 +167,62 @@ class FrameworkVariant(BaseModel):
     ):
       normalized["replace_with_graph"] = normalized.pop("replace_With_graph")
     return normalized
+
+  @model_validator(mode="after")
+  def _validate_and_bind_rewrite(self) -> "FrameworkVariant":
+    """Parse flat ODL fields into a canonical ``VariantRewrite`` sum-type member.
+
+    Returns:
+        Validated ``FrameworkVariant`` with ``_rewrite`` populated.
+    """
+    self._rewrite = parse_variant_rewrite(
+      RawVariantFields(
+        api=self.api,
+        args=self.args,
+        arg_values=self.arg_values,
+        kwargs_map=self.kwargs_map,
+        inject_args=self.inject_args,
+        inject_defaults=self.inject_defaults,
+        casts=self.casts,
+        requires_plugin=self.requires_plugin,
+        dispatch_rules=tuple(self.dispatch_rules),
+        pack_to_tuple=self.pack_to_tuple,
+        pack_as=self.pack_as,
+        layout_map=self.layout_map,
+        transformation_type=self.transformation_type,
+        operator=self.operator,
+        macro_template=self.macro_template,
+        output_select_index=self.output_select_index,
+        output_cast=self.output_cast,
+        min_version=self.min_version,
+        max_version=self.max_version,
+        required_imports=tuple(self.required_imports),
+        missing_message=self.missing_message,
+        replace_with_graph=self.replace_with_graph,
+      )
+    )
+    return self
+
+  @property
+  def rewrite(self) -> VariantRewrite:
+    """Return the canonical closed ``VariantRewrite`` ADT for this variant.
+
+    Returns:
+        Validated ``VariantRewrite`` sum-type member.
+    """
+    return self._rewrite
+
+  @classmethod
+  def from_rewrite(cls, rewrite: VariantRewrite) -> "FrameworkVariant":
+    """Construct a lossless ``FrameworkVariant`` from a ``VariantRewrite`` ADT.
+
+    Args:
+        rewrite: Closed ``VariantRewrite`` variant instance.
+
+    Returns:
+        Validated ``FrameworkVariant`` instance.
+    """
+    return cls.model_validate(fold_variant_rewrite_to_fields(rewrite))
 
   api: str | None = Field(
     None,

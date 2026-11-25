@@ -21,6 +21,17 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 FORBIDDEN_LIBS: list[str] = ["torch", "jax", "tensorflow", "mlx"]
 
 
+@typing.runtime_checkable
+class _FileBearingModuleProtocol(typing.Protocol):
+  """Protocol for loaded modules exposing ``__file__``.
+
+  Attributes:
+      __file__: Filesystem path of the loaded module, or ``None``.
+  """
+
+  __file__: str | None
+
+
 def check_forbidden_imports(forbidden: typing.Sequence[str] | None = None) -> bool:
   """Check whether any heavy ML libraries are imported into sys.modules.
 
@@ -33,10 +44,7 @@ def check_forbidden_imports(forbidden: typing.Sequence[str] | None = None) -> bo
   libs = FORBIDDEN_LIBS if forbidden is None else list(forbidden)
   for pkg in libs:
     mod = sys.modules.get(pkg)
-    try:
-      mod_file = mod.__file__ if mod is not None else None
-    except AttributeError:
-      mod_file = None
+    mod_file = mod.__file__ if isinstance(mod, _FileBearingModuleProtocol) else None
     if mod is not None and mod_file is not None:
       print(f"ERROR: {pkg} is imported! Ghost mode test invalid.")
       return False

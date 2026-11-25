@@ -16,7 +16,8 @@ import yaml
 from ml_switcheroo_ir import AttributeValue
 from pydantic import JsonValue
 
-from ml_switcheroo.core.compiler.ir import LogicalGraph, topological_sort
+from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, ProvenGraph
 from ml_switcheroo.core.compiler.isa.allocator import GenericRegisterAllocator
 from ml_switcheroo.core.compiler.isa.cst import (
   IsaComment,
@@ -303,18 +304,31 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
         self._append_node(output_nodes, self.COMMENT_CLS(text=clean))
 
   def from_graph(self, graph: LogicalGraph) -> list[NodeT]:
-    """Synthesize a linear sequence of ISA AST nodes from a `LogicalGraph`.
+    """Lift ``graph`` into ``ProvenGraph[AcyclicSortedPhase]`` and synthesize ISA AST nodes.
 
     Args:
-        graph: LogicalGraph intermediate representation to lower.
+        graph: ``LogicalGraph`` intermediate representation to lower.
 
     Returns:
         Ordered list of synthesized ISA instructions, labels, and comments.
     """
+    proven = coerce_to_acyclic_proven(graph)
+    return self.from_proven_graph(proven)
+
+  def from_proven_graph(self, proven: ProvenGraph[AcyclicSortedPhase]) -> list[NodeT]:
+    """Synthesize a linear sequence of ISA AST nodes from a ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        Ordered list of synthesized ISA instructions, labels, and comments.
+    """
+    graph = proven.graph
     self.allocator.reset()
     self.allocator.build_liveness(graph)
     output_nodes: list[NodeT] = []
-    sorted_nodes = topological_sort(graph)
+    sorted_nodes = list(proven.ordered_nodes)
     input_map = self._get_input_map(graph)
 
     for node in sorted_nodes:

@@ -11,6 +11,7 @@ specifically:
 It merges logic previously found in `decorators.py` and `control_flow.py`.
 """
 
+import dataclasses
 import typing
 
 import libcst as cst
@@ -162,17 +163,43 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     """
     self.context.current_stmt_warnings.append(reason)
 
+  def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
+    """Push enclosing class name onto `self.context`'s lexical environment stack.
+
+    Args:
+        node: The `cst.ClassDef` node being visited.
+
+    Returns:
+        `True` to continue visiting children.
+    """
+    self.context.push_lexical_env(lambda env: dataclasses.replace(env, enclosing_class_name=node.name.value))
+    return True
+
+  def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
+    """Pop enclosing class lexical environment symmetrically.
+
+    Args:
+        original_node: Original `cst.ClassDef` node.
+        updated_node: Updated `cst.ClassDef` node.
+
+    Returns:
+        Unchanged `updated_node`.
+    """
+    _ = original_node
+    self.context.pop_lexical_env()
+    return updated_node
+
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
-    """Reset statement buffers.
+    """Push an isolated per-statement diagnostic scope.
 
     Args:
         node: The SimpleStatementLine node being visited.
 
     Returns:
-        True to continue visiting children, or None to stop.
+        True to continue visiting children.
     """
-    self.context.current_stmt_errors = []
-    self.context.current_stmt_warnings = []
+    _ = node
+    self.context.enter_statement_scope()
     return True
 
   def leave_SimpleStatementLine(
@@ -180,7 +207,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     original_node: cst.SimpleStatementLine,
     updated_node: cst.SimpleStatementLine,
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Proces statement errors.
+    """Pop statement diagnostic scope and wrap with `EscapeHatch` if warnings or errors occurred.
 
     Args:
         original_node: The original SimpleStatementLine node.
@@ -189,15 +216,14 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     Returns:
         The updated node, or an error-marked node if warnings/errors occurred.
     """
-    # Check warnings
-    if self.context.current_stmt_warnings:
-      unique = list(dict.fromkeys(self.context.current_stmt_warnings))
+    stmt_errors, stmt_warnings = self.context.leave_statement_scope()
+    if stmt_warnings:
+      unique = list(dict.fromkeys(stmt_warnings))
       msg = "; ".join(unique)
       return EscapeHatch.mark_failure(updated_node, msg)
 
-    # Check errors (Priority over warnings for reversion logic structure)
-    if self.context.current_stmt_errors:
-      unique = list(dict.fromkeys(self.context.current_stmt_errors))
+    if stmt_errors:
+      unique = list(dict.fromkeys(stmt_errors))
       msg = "; ".join(unique)
       return EscapeHatch.mark_failure(original_node, msg)
 

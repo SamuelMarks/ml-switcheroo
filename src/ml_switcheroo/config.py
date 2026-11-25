@@ -218,7 +218,14 @@ def get_framework_priority_order() -> list[str]:
   """
   # Defer import to prevent circular dependency during initialization
   # config -> frameworks/__init__ -> nvidia_sass -> hooks -> config
-  from ml_switcheroo.frameworks.base import available_frameworks, get_adapter
+  from ml_switcheroo.frameworks.base import (
+    FrameworkAdapter,
+    InheritanceBearing,
+    PriorityBearing,
+    RegisteredAdapterObject,
+    available_frameworks,
+    get_adapter,
+  )
 
   frameworks = available_frameworks()
 
@@ -231,21 +238,17 @@ def get_framework_priority_order() -> list[str]:
     Returns:
         Tuple[int, str]: A tuple of (priority, name) for sorting.
     """
-    adapter = get_adapter(name)
+    adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(name)
     priority = 999
     is_child = False
 
-    if adapter:
-      # Check hierarchy to push flavours/children to the end
-      try:
-        if adapter.inherits_from:
-          is_child = True
-      except AttributeError:
-        pass
+    if adapter is not None:
+      if isinstance(adapter, InheritanceBearing) and adapter.inherits_from:
+        is_child = True
 
-      # Extract priority
-      with contextlib.suppress(AttributeError, ValueError, TypeError):
-        priority = int(adapter.ui_priority)
+      if isinstance(adapter, PriorityBearing):
+        with contextlib.suppress(ValueError, TypeError):
+          priority = int(adapter.ui_priority)
 
     # Move children (flavours) to the very end for UI clarity
     if is_child:

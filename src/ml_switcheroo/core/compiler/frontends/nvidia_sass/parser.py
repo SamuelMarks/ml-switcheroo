@@ -315,14 +315,19 @@ class NvidiaSassTransformer(
     operands: list[NvidiaSassOperand] = []
 
     leading: list[Trivia] = []
+    hoisted_from_predicate = False
     for c in children:
       if c is not None:
-        leading = _get_trivia(c)
+        if isinstance(c, NvidiaSassPredicate):
+          leading = list(c.leading_trivia)
+          hoisted_from_predicate = True
+        else:
+          leading = _get_trivia(c)
         break
 
     for c in children:
       if isinstance(c, NvidiaSassPredicate):
-        predicate = c
+        predicate = c.model_copy(update={"leading_trivia": []}) if hoisted_from_predicate else c
       elif isinstance(c, Token) and c.type == "IDENTIFIER":
         opcode = c.value
       elif isinstance(c, list):

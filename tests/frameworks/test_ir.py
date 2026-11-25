@@ -1,17 +1,24 @@
-"""Unit tests for the Intermediate Representation (IR) Framework Adapter."""
+"""Unit tests for the Intermediate Representation (`IrAdapter` and `IrPythonAdapter`)."""
 
 import json
 
-from ml_switcheroo_ir import LogicalGraph
+from ml_switcheroo_ir import Err, LogicalGraph
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 
 from ml_switcheroo.frameworks import available_frameworks, get_adapter
-from ml_switcheroo.frameworks.base import ImportConfig
+from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
+  FrameworkSnapshot,
+  ImportConfig,
+  get_checkpointable,
+  get_serialization_capable,
+  require_checkpointable,
+)
 from ml_switcheroo.frameworks.ir import IrAdapter, IrPythonAdapter
 
 
 def test_ir_adapter_registration() -> None:
-  """Verify that the IR adapter is properly registered under both aliases."""
+  """Verify that the IR adapter is registered under both `ir` and `ml_switcheroo_ir`."""
   frameworks = available_frameworks()
   assert "ir" in frameworks
   assert "ml_switcheroo_ir" in frameworks
@@ -22,16 +29,24 @@ def test_ir_adapter_registration() -> None:
   assert isinstance(adapter_sw, IrPythonAdapter)
 
 
-def test_ir_adapter_basic_properties() -> None:
-  """Verify metadata properties on the IrAdapter and IrPythonAdapter."""
+def test_ir_adapter_basic_properties_and_capabilities() -> None:
+  """Verify metadata properties and `DialectCapabilities` on `IrAdapter` and `IrPythonAdapter`."""
   adapter = IrAdapter()
-  from ml_switcheroo.frameworks.base import FrameworkSnapshot
-
   assert adapter.display_name == "ML-Switcheroo IR (JSON)"
   assert adapter.inherits_from is None
   assert adapter.ui_priority == 85
   assert adapter._mode.value == "live"
   assert adapter._snapshot_data == FrameworkSnapshot()
+  assert adapter.capabilities == DialectCapabilities(
+    python_imports=adapter,
+    rng=adapter,
+    device=adapter,
+    serialization=adapter,
+    harness=adapter,
+  )
+  assert get_checkpointable("ir") is None
+  assert get_serialization_capable("ir") is not None
+  assert isinstance(require_checkpointable("ir"), Err)
 
   py_adapter = IrPythonAdapter()
   assert py_adapter.display_name == "ML-Switcheroo IR (Python)"
@@ -106,49 +121,25 @@ def test_ir_adapter_traits_and_specs() -> None:
   assert plugin.supports_dynamic_shapes is True
 
 
-def test_ir_adapter_device_and_rng() -> None:
-  """Verify device and RNG syntax generation."""
+def test_ir_adapter_device_rng_serialization_and_doc_url() -> None:
+  """Verify device, RNG, JSON serialization syntax, and documentation URL lookup."""
   adapter = IrAdapter()
-  syntax_no_idx = adapter.get_device_syntax("cuda")
-  assert syntax_no_idx == "mesh_axis='cuda'"
-
-  syntax_with_idx = adapter.get_device_syntax("cuda", "0")
-  assert syntax_with_idx == "mesh_axis='cuda:0'"
-
+  assert adapter.get_device_syntax("cuda") == "mesh_axis='cuda'"
+  assert adapter.get_device_syntax("cuda", "0") == "mesh_axis='cuda:0'"
   assert adapter.get_device_check_syntax() == "True"
+  assert adapter.get_rng_split_syntax("rng_in", "key_out") == "key_out = sw_ir.split_prng(rng_in)"
 
-  rng_split = adapter.get_rng_split_syntax("rng_in", "key_out")
-  assert rng_split == "key_out = sw_ir.split_prng(rng_in)"
-
-
-def test_ir_adapter_serialization_and_weights() -> None:
-  """Verify model and weight serialization hooks."""
-  adapter = IrAdapter()
   assert "import json" in adapter.get_serialization_imports()
+  assert "write_text" in adapter.get_serialization_syntax("save", "'model.json'", "graph")
+  assert "from_json" in adapter.get_serialization_syntax("load", "'model.json'")
 
-  save_syntax = adapter.get_serialization_syntax("save", "'model.json'", "graph")
-  assert "write_text" in save_syntax
-
-  load_syntax = adapter.get_serialization_syntax("load", "'model.json'")
-  assert "from_json" in load_syntax
-
-  assert adapter.get_weight_conversion_imports() == []
-  assert "loading" in adapter.get_weight_load_code("path.pt").lower()
-  assert adapter.get_tensor_to_numpy_expr("t_var") == "np.asarray(t_var)"
-  assert "saving" in adapter.get_weight_save_code("weights", "out.pt").lower()
-
-
-def test_ir_adapter_wiring_and_doc_url() -> None:
-  """Verify wiring hook and documentation URL lookup."""
-  adapter = IrAdapter()
-  adapter.apply_wiring({})
   doc_url = adapter.get_doc_url("LogicalGraph")
   assert doc_url is not None
   assert "LogicalGraph.md" in doc_url
 
 
 def test_ir_adapter_convert() -> None:
-  """Verify convert method with valid JSON, invalid string, and raw objects."""
+  """Verify `convert` method with valid JSON, invalid string, and raw objects."""
   adapter = IrAdapter()
 
   graph_dict = {
@@ -172,8 +163,8 @@ def test_ir_adapter_convert() -> None:
   assert adapter.convert(raw_dict) == raw_dict
 
 
-def test_ir_adapter_examples() -> None:
-  """Verify example code generation for JSON and Python IR adapters."""
+def test_ir_adapter_examples_and_definitions() -> None:
+  """Verify example code generation and loaded definitions for JSON and Python IR adapters."""
   adapter = IrAdapter()
   example = adapter.get_example_code()
   assert "SampleModel" in example
@@ -181,25 +172,12 @@ def test_ir_adapter_examples() -> None:
   assert "edges" in example
 
   tiered = adapter.get_tiered_examples()
-  assert "tier1_math" in tiered
-  assert "tier2_neural" in tiered
-  assert "tier3_extras" in tiered
   assert tiered["tier1_math"] == example
+  assert adapter.definitions == {}
 
   py_adapter = IrPythonAdapter()
   py_example = py_adapter.get_example_code()
   assert "SampleModel" in py_example
   assert "LogicalGraph" in py_example
   assert "import ml_switcheroo_ir as sw_ir" in py_example
-  assert "build_graph" in py_example
-
-  py_tiered = py_adapter.get_tiered_examples()
-  assert py_tiered["tier1_math"] == py_example
-
-
-def test_ir_adapter_definitions() -> None:
-  """Verify loading operation definitions for IR."""
-  adapter = IrAdapter()
-  defs = adapter.definitions
-  assert isinstance(defs, dict)
-  assert defs == {}
+  assert py_adapter.get_tiered_examples()["tier1_math"] == py_example

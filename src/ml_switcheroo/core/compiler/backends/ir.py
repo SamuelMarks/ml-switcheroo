@@ -9,9 +9,16 @@ import typing
 
 from pydantic import JsonValue
 
-from ml_switcheroo.core.compiler.backend import CompilerBackend
+from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, topological_sort
+from ml_switcheroo.core.compiler.ir import (
+  AcyclicSortedPhase,
+  LogicalEdge,
+  LogicalGraph,
+  ProvenGraph,
+  extract_mesh_shape,
+  extract_partition_spec,
+)
 
 if typing.TYPE_CHECKING:
   from ml_ecosystem_snapshots.grounding.models import GroundingReport
@@ -51,23 +58,32 @@ class IrBackend(CompilerBackend):
     self.semantics = semantics
     self.format = format
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile a LogicalGraph into serialized IR text.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Serialize a ``ProvenGraph[AcyclicSortedPhase]`` into canonical IR JSON or Python code.
 
     Args:
-        graph: The intermediate representation graph to serialize.
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        Serialized JSON or Python source string.
+    """
+    self._validate_graph(proven.graph)
+    if self.format == "python":
+      return self.compile_proven_to_python(proven)
+    return self.compile_proven_to_json(proven)
+
+  def compile(self, graph: LogicalGraph) -> str:
+    """Validate and compile a ``LogicalGraph`` into IR text via ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        graph: Intermediate representation graph to serialize.
 
     Returns:
         str: Serialized JSON or Python code representing the computation graph.
-
-    Raises:
-        ValueError: If graph validation fails or invalid format is configured.
     """
     self._validate_graph(graph)
-
-    if self.format == "python":
-      return self.compile_to_python(graph)
-    return self.compile_to_json(graph)
+    proven = coerce_to_acyclic_proven(graph)
+    return self.compile_proven(proven)
 
   def _validate_graph(self, graph: LogicalGraph) -> None:
     """Validate graph topology and structure before compilation.
@@ -92,16 +108,29 @@ class IrBackend(CompilerBackend):
       if edge.target not in node_ids:
         raise ValueError(f"Dangling edge target '{edge.target}' not found in graph nodes.")
 
-  def compile_to_json(self, graph: LogicalGraph) -> str:
-    """Serialize a LogicalGraph into canonical, deterministic JSON.
+  def compile_to_json(self, graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Serialize a ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` into canonical JSON.
 
     Args:
-        graph: The LogicalGraph to serialize.
+        graph: ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` to serialize.
 
     Returns:
         str: Indented and sorted JSON string.
     """
-    sorted_nodes = topological_sort(graph)
+    proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=True)
+    return self.compile_proven_to_json(proven)
+
+  def compile_proven_to_json(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Serialize a ``ProvenGraph[AcyclicSortedPhase]`` into canonical, deterministic JSON.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        str: Indented and sorted JSON string.
+    """
+    graph = proven.graph
+    sorted_nodes = list(proven.ordered_nodes)
 
     # Build node-level inputs map from edges
     inputs_map: dict[str, list[str]] = {n.id: [] for n in sorted_nodes}
@@ -127,15 +156,11 @@ class IrBackend(CompilerBackend):
         "attributes": sorted_attrs,
         "inputs": list(sorted(inputs_map.get(node.id, []))),
       }
-      if node.sharding is not None:
-        axes_json: list[JsonValue] = [
-          [[x for x in item] if isinstance(item, (tuple, list)) else item for item in ax]
-          if isinstance(ax, (tuple, list))
-          else ax
-          for ax in node.sharding.axes
-        ]
+      sharding_spec = extract_partition_spec(node.sharding)
+      if sharding_spec is not None:
+        sharding_dump: dict[str, JsonValue] = sharding_spec.model_dump(mode="json")
         node_dict["sharding"] = {
-          "axes": axes_json,
+          "axes": sharding_dump.get("axes", []),
         }
       nodes_payload.append(node_dict)
 
@@ -149,23 +174,37 @@ class IrBackend(CompilerBackend):
       "edges": edges_payload,
     }
 
-    if graph.mesh is not None:
-      mesh_shape: dict[str, JsonValue] = {str(k): int(v) for k, v in sorted(graph.mesh.shape.items())}
+    mesh_shape_dict = extract_mesh_shape(graph.mesh)
+    if mesh_shape_dict is not None:
+      mesh_shape: dict[str, JsonValue] = {str(k): int(v) for k, v in sorted(mesh_shape_dict.items())}
       payload["mesh"] = {
         "shape": mesh_shape,
       }
 
     return json.dumps(payload, indent=2, sort_keys=True)
 
-  def compile_to_python(self, graph: LogicalGraph) -> str:
-    """Emit Python code constructing the LogicalGraph via ml_switcheroo_ir.
+  def compile_to_python(self, graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Emit Python code constructing ``graph`` via ``ml_switcheroo_ir``.
 
     Args:
-        graph: The LogicalGraph to compile to Python code.
+        graph: ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` to compile.
 
     Returns:
         str: Valid Python source code building the graph.
     """
+    proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=True)
+    return self.compile_proven_to_python(proven)
+
+  def compile_proven_to_python(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Emit Python code constructing ``proven.graph`` in proven topological order.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        str: Valid Python source code building the graph.
+    """
+    graph = proven.graph
     lines: list[str] = [
       '"""Auto-generated LogicalGraph definition."""',
       "",
@@ -175,21 +214,23 @@ class IrBackend(CompilerBackend):
       '    """Construct and return the LogicalGraph."""',
     ]
 
-    if graph.mesh is not None:
-      mesh_repr = repr(dict(sorted(graph.mesh.shape.items())))
+    mesh_shape_dict = extract_mesh_shape(graph.mesh)
+    if mesh_shape_dict is not None:
+      mesh_repr = repr(dict(sorted(mesh_shape_dict.items())))
       lines.append(f"    mesh = sw_ir.LogicalMesh(shape={mesh_repr})")
     else:
       lines.append("    mesh = None")
 
     lines.append("    nodes = {")
-    for node in topological_sort(graph):
+    for node in proven.ordered_nodes:
       op_type = node.op_type
       node_attrs = node.attributes
       clean_attrs = {k: v for k, v in sorted(node_attrs.items()) if k not in _INTERNAL_TRIVIA_KEYS}
       meta_str = repr(clean_attrs)
       sharding_str = "None"
-      if node.sharding is not None:
-        sharding_str = f"sw_ir.PartitionSpec(axes={node.sharding.axes!r})"
+      sharding_spec = extract_partition_spec(node.sharding)
+      if sharding_spec is not None:
+        sharding_str = f"sw_ir.PartitionSpec(axes={sharding_spec.axes!r})"
 
       lines.append(f"        {node.id!r}: sw_ir.LogicalNode(")
       lines.append(f"            id={node.id!r},")

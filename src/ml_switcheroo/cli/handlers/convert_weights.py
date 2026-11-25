@@ -22,13 +22,19 @@ import typing
 from pathlib import Path
 
 import libcst as cst
+from ml_switcheroo_ir import Err, Ok, Result
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.compiler.ir import LogicalNode
 from ml_switcheroo.core.graph import GraphExtractor
 from ml_switcheroo.core.rewriter.calls.utils import compute_permutation
-from ml_switcheroo.exceptions import ConfigurationError, MLSwitcherooError
+from ml_switcheroo.exceptions import (
+  ConfigurationError,
+  MLSwitcherooError,
+  UnsupportedCapabilityError,
+)
 from ml_switcheroo.frameworks import get_adapter
+from ml_switcheroo.frameworks.base import Checkpointable, resolve_dialect_capabilities
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.utils.console import log_error, log_success
 
@@ -49,8 +55,31 @@ class WeightScriptGenerator:
     self.semantics = semantics
     self.source_framework = config.effective_source
     self.target_framework = config.effective_target
-    self.source_adapter = get_adapter(self.source_framework)
-    self.target_adapter = get_adapter(self.target_framework)
+    raw_src = get_adapter(self.source_framework)
+    raw_tgt = get_adapter(self.target_framework)
+    self.source_adapter: Checkpointable | None = (
+      resolve_dialect_capabilities(raw_src).checkpoint if raw_src is not None else None
+    )
+    self.target_adapter: Checkpointable | None = (
+      resolve_dialect_capabilities(raw_tgt).checkpoint if raw_tgt is not None else None
+    )
+
+  def validate_capabilities(
+    self,
+  ) -> Result[UnsupportedCapabilityError, tuple[Checkpointable, Checkpointable]]:
+    """Validate that both source and target dialects implement `Checkpointable`.
+
+    Returns:
+        `Ok((source_adapter, target_adapter))` if both support checkpointing,
+        else `Err(UnsupportedCapabilityError)`.
+    """
+    if self.source_adapter is None or self.target_adapter is None:
+      return Err(
+        UnsupportedCapabilityError(
+          f"Checkpointable capability unavailable for '{self.source_framework}' -> '{self.target_framework}'."
+        )
+      )
+    return Ok((self.source_adapter, self.target_adapter))
 
   def generate(self, source_path: Path, output_script: Path) -> bool:
     """Execute entry point to generate the migration script.
@@ -63,7 +92,8 @@ class WeightScriptGenerator:
         bool: True if generation was successful.
 
     """
-    if not self.source_adapter or not self.target_adapter:
+    cap_res = self.validate_capabilities()
+    if isinstance(cap_res, Err):
       log_error(f"Adapters not found for {self.source_framework} or {self.target_framework}")
       return False
 

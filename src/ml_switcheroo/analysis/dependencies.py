@@ -16,6 +16,7 @@ semantics (Import Map), it warns the user that the target environment
 might lack the equivalent library or that the mapping logic is missing.
 """
 
+import dataclasses
 import sys
 import typing
 
@@ -154,3 +155,34 @@ class DependencyScanner(cst.CSTVisitor):
 
     """
     return name in sys.stdlib_module_names or name in sys.builtin_module_names
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class DependencyReport:
+  """Immutable third-party dependency audit report.
+
+  Attributes:
+      unknown_imports: Sorted tuple of unmapped third-party package root names.
+  """
+
+  unknown_imports: tuple[str, ...] = ()
+
+
+def analyze_dependencies(
+  module: cst.Module,
+  semantics: SemanticsManager,
+  source_framework: str,
+) -> DependencyReport:
+  """Pure functional dependency scan returning an immutable `DependencyReport`.
+
+  Args:
+      module: Parsed LibCST `Module` to inspect.
+      semantics: `SemanticsManager` instance providing mapped import namespaces.
+      source_framework: Source framework root identifier to exclude.
+
+  Returns:
+      Frozen `DependencyReport` with sorted `unknown_imports`.
+  """
+  scanner = DependencyScanner(semantics=semantics, source_framework=source_framework)
+  module.visit(scanner)
+  return DependencyReport(unknown_imports=tuple(sorted(scanner.unknown_imports)))

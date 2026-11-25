@@ -16,8 +16,9 @@ import typing
 import hypothesis.extra.numpy as npst
 import hypothesis.strategies as st
 import numpy as np
+from typing_extensions import assert_never
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.testing.fuzzer.generators import NumpyScalar
 from ml_switcheroo.testing.fuzzer.type_parser import (
   AnyType,
@@ -26,7 +27,7 @@ from ml_switcheroo.testing.fuzzer.type_parser import (
   ListType,
   NoneType,
   OptionalType,
-  ParsedType,
+  ParsedTypeExpr,
   PrimitiveType,
   TensorType,
   TupleType,
@@ -67,8 +68,8 @@ def _get_dtype_strategy(dtype_str: str | None) -> type | np.dtype[NumpyScalar]:
 
 def _primitive_strategy(
   type_str: PrimitiveType,
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
-) -> st.SearchStrategy[RuntimeTensorOrValue] | None:
+  constraints: typing.Mapping[str, LiveRuntimeValue],
+) -> st.SearchStrategy[LiveRuntimeValue] | None:
   """Build a Hypothesis strategy for recognized scalar/dtype ``PrimitiveType`` hints.
 
   Args:
@@ -106,7 +107,7 @@ def _primitive_strategy(
   return None
 
 
-def _callable_strategy() -> st.SearchStrategy[RuntimeTensorOrValue]:
+def _callable_strategy() -> st.SearchStrategy[LiveRuntimeValue]:
   """Build a Hypothesis strategy yielding a deterministic identity callable.
 
   Returns:
@@ -114,10 +115,10 @@ def _callable_strategy() -> st.SearchStrategy[RuntimeTensorOrValue]:
   """
 
   def _identity_fn(
-    x: RuntimeTensorOrValue = None,
-    *_args: RuntimeTensorOrValue,
-    **_kwargs: RuntimeTensorOrValue,
-  ) -> RuntimeTensorOrValue:
+    x: LiveRuntimeValue = None,
+    *_args: LiveRuntimeValue,
+    **_kwargs: LiveRuntimeValue,
+  ) -> LiveRuntimeValue:
     """Return the first input argument unchanged.
 
     Args:
@@ -135,9 +136,9 @@ def _callable_strategy() -> st.SearchStrategy[RuntimeTensorOrValue]:
 
 def _tuple_strategy(
   type_str: TupleType,
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
+  constraints: typing.Mapping[str, LiveRuntimeValue],
   shared_dims: dict[str, st.SearchStrategy[int]] | None,
-) -> st.SearchStrategy[RuntimeTensorOrValue]:
+) -> st.SearchStrategy[LiveRuntimeValue]:
   """Build a Hypothesis strategy for fixed or variadic ``TupleType`` nodes.
 
   Args:
@@ -157,9 +158,9 @@ def _tuple_strategy(
 
 def _dict_strategy(
   type_str: DictType,
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
+  constraints: typing.Mapping[str, LiveRuntimeValue],
   shared_dims: dict[str, st.SearchStrategy[int]] | None,
-) -> st.SearchStrategy[RuntimeTensorOrValue]:
+) -> st.SearchStrategy[LiveRuntimeValue]:
   """Build a Hypothesis strategy for string-keyed ``DictType`` nodes.
 
   Args:
@@ -180,83 +181,80 @@ def _dict_strategy(
   return st.dictionaries(keys=str_key_strat, values=val_strat, min_size=1, max_size=3)
 
 
-def _container_strategy(
-  type_str: ParsedType,
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
+def _fallback_default_or_array_strategy(
+  constrs: typing.Mapping[str, LiveRuntimeValue],
   shared_dims: dict[str, st.SearchStrategy[int]] | None,
-) -> st.SearchStrategy[RuntimeTensorOrValue] | None:
-  """Build a Hypothesis strategy for ``NoneType``, ``OptionalType``, ``ListType``, ``TupleType``, or ``DictType``.
+) -> st.SearchStrategy[LiveRuntimeValue]:
+  """Return a literal ``default`` strategy when present, otherwise a fallback array strategy.
 
   Args:
-      type_str: Parsed type AST node.
-      constraints: Semantic constraints dictionary.
+      constrs: Semantic constraints dictionary.
       shared_dims: Shared symbolic dimension strategies.
 
   Returns:
-      Matching container ``SearchStrategy`` if applicable, otherwise ``None``.
+      Strategy producing ``constrs['default']`` or a fallback NumPy array.
   """
-  if isinstance(type_str, NoneType):
-    return st.none()
-  if isinstance(type_str, OptionalType):
-    return st.one_of(st.none(), strategies_from_spec(type_str.inner, constraints, shared_dims))
-  if isinstance(type_str, ListType):
-    return st.lists(strategies_from_spec(type_str.inner, constraints, shared_dims), min_size=1, max_size=4)
-  if isinstance(type_str, TupleType):
-    return _tuple_strategy(type_str, constraints, shared_dims)
-  if isinstance(type_str, DictType):
-    return _dict_strategy(type_str, constraints, shared_dims)
-  return None
+  if "default" in constrs:
+    return st.just(constrs["default"])
+  return _array_strategy(TensorType(dims=None), constrs, shared_dims)
 
 
 def strategies_from_spec(
-  type_str: str | ParsedType,
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None,
+  type_str: str | ParsedTypeExpr,
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None,
   shared_dims: dict[str, st.SearchStrategy[int]] | None = None,
-) -> st.SearchStrategy[RuntimeTensorOrValue]:
-  """Construct a Hypothesis strategy from a type string and constraints.
+) -> st.SearchStrategy[LiveRuntimeValue]:
+  """Construct a Hypothesis strategy from a type string or ``ParsedTypeExpr`` and constraints.
 
   Recursively parses complex types (e.g., ``List[int]``) and delegates
   array creation to `_array_strategy`.
 
   Args:
-      type_str: The ODL type hint (e.g. "int", "Array['N']").
+      type_str: The ODL type hint (e.g. ``"int"``, ``"Array['N']"``) or ``ParsedTypeExpr``.
       constraints: Dictionary of constraints (min, max, options).
       shared_dims: Mutable dictionary mapping symbol names to shared integer strategies.
 
   Returns:
       A valid Hypothesis SearchStrategy.
-
   """
   constrs = constraints or {}
   raw_opts = constrs.get("options")
   if isinstance(raw_opts, (list, tuple)) and raw_opts:
     return st.sampled_from(raw_opts)
 
-  parsed = parse_type_annotation(type_str) if isinstance(type_str, str) else type_str
+  parsed: ParsedTypeExpr = parse_type_annotation(type_str) if isinstance(type_str, str) else type_str
 
-  if isinstance(parsed, UnionType):
-    return st.one_of(*[strategies_from_spec(p, constrs, shared_dims) for p in parsed.types])
-  if isinstance(parsed, TensorType):
-    return _array_strategy(parsed, constrs, shared_dims)
-  if isinstance(parsed, PrimitiveType):
-    prim_strat = _primitive_strategy(parsed, constrs)
-    if prim_strat is not None:
-      return prim_strat
-  if isinstance(parsed, CallableType):
-    return _callable_strategy()
-
-  cont_strat = _container_strategy(parsed, constrs, shared_dims)
-  if cont_strat is not None:
-    return cont_strat
-
-  if "default" in constrs:
-    return st.just(constrs["default"])
-  return _array_strategy(TensorType(dims=None), constrs, shared_dims)
+  match parsed:
+    case UnionType(types=members):
+      return st.one_of(*[strategies_from_spec(p, constrs, shared_dims) for p in members])
+    case TensorType():
+      return _array_strategy(parsed, constrs, shared_dims)
+    case PrimitiveType():
+      prim_strat = _primitive_strategy(parsed, constrs)
+      if prim_strat is not None:
+        return prim_strat
+      return _fallback_default_or_array_strategy(constrs, shared_dims)
+    case CallableType():
+      return _callable_strategy()
+    case NoneType():
+      return st.none()
+    case OptionalType(inner=inner):
+      return st.one_of(st.none(), strategies_from_spec(inner, constrs, shared_dims))
+    case ListType(inner=inner):
+      return st.lists(strategies_from_spec(inner, constrs, shared_dims), min_size=1, max_size=4)
+    case TupleType():
+      return _tuple_strategy(parsed, constrs, shared_dims)
+    case DictType():
+      return _dict_strategy(parsed, constrs, shared_dims)
+    case AnyType():
+      return _fallback_default_or_array_strategy(constrs, shared_dims)
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
 
 
 def _array_strategy(
-  type_str: "TensorType | ParsedType",
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
+  type_str: TensorType | ParsedTypeExpr,
+  constraints: typing.Mapping[str, LiveRuntimeValue],
   shared_dims: dict[str, st.SearchStrategy[int]] | None,
 ) -> st.SearchStrategy[np.ndarray[tuple[int, ...], np.dtype[NumpyScalar]]]:
   """Construct a NumPy array strategy based on rank, symbolic shape, and element constraints.

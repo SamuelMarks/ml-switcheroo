@@ -9,8 +9,8 @@ variants:
   jax:
     api: jax.numpy.bitwise_right_shift
     args:
-      x: x1
-      y: x2
+      x: x
+      y: y
   keras:
     api: keras.ops.bitwise_right_shift
     args:

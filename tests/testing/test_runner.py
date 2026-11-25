@@ -61,7 +61,9 @@ def test_equivalence_flow_and_adapter_normalization(mock_frameworks: dict[str, M
   assert ok is True
   assert "Verified" in msg
 
-  mock_adapter = MagicMock()
+  from ml_switcheroo.frameworks.typeclasses import HarnessExecutable
+
+  mock_adapter = MagicMock(spec=HarnessExecutable)
   mock_adapter.convert.return_value = np.array(5.0)
   with patch("ml_switcheroo.testing.runner.get_adapter", return_value=mock_adapter) as mock_get:
     runner.verify({"torch": {"api": "torch.sum"}}, params=["x"])

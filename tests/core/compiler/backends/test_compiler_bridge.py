@@ -6,7 +6,7 @@ import types
 from unittest import mock
 
 import pytest
-from ml_switcheroo_ir import DType, LogicalEdge, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import DType, LogicalGraph, LogicalNode
 
 from ml_switcheroo.core.compiler.backends.compiler_bridge import (
   BRIDGED_COMPILER_TARGETS,
@@ -26,7 +26,7 @@ def _sample_graph() -> LogicalGraph:
   g = LogicalGraph(name="BridgeNet")
   g.nodes["x"] = LogicalNode(id="x", op_type="Input", shape_metadata=(2, 4), dtype=DType.float32)
   g.nodes["y"] = LogicalNode(id="y", op_type="Relu", shape_metadata=(2, 4), dtype=DType.float32)
-  g.edges.append(LogicalEdge(source="x", target="y"))
+  g.add_edge("x", "y")
   g.inputs = ["x"]
   g.outputs = ["y"]
   return g
@@ -119,3 +119,28 @@ def test_compiler_graph_backend_adapter_and_registry() -> None:
   compiled = adapter.compile(g)
   assert isinstance(compiled, str)
   assert len(compiled) > 0
+
+  import types
+  from unittest.mock import patch
+
+  from ml_switcheroo.core.compiler.backends import compiler_bridge as cb_mod
+
+  with patch(
+    "ml_switcheroo.core.compiler.backends.compiler_bridge.importlib.import_module",
+    return_value=types.ModuleType("empty_errors"),
+  ):
+    assert ImportError in cb_mod._recoverable_compiler_exceptions()
+
+  class _StubCompilerError(RuntimeError):
+    """Stub CompilerError class."""
+
+  err_mod_with_cls = types.ModuleType("ml_switcheroo_compiler.core.errors")
+  with (
+    patch.object(err_mod_with_cls, "CompilerError", _StubCompilerError, create=True),
+    patch(
+      "ml_switcheroo.core.compiler.backends.compiler_bridge.importlib.import_module",
+      return_value=err_mod_with_cls,
+    ),
+  ):
+    rec = cb_mod._recoverable_compiler_exceptions()
+    assert _StubCompilerError in rec

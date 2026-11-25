@@ -50,15 +50,18 @@ def test_ir_frontend_parse_valid_json() -> None:
   assert graph.name == "ConvNet"
   assert len(graph.nodes) == 2
   assert len(graph.edges) == 1
-  assert graph.mesh is not None
+  from ml_switcheroo.core.compiler.ir import LogicalMesh, PartitionSpec
+
+  assert isinstance(graph.mesh, LogicalMesh)
   assert graph.mesh.shape == {"data": 2, "model": 4}
 
   node_map = dict(graph.nodes)
   assert "in1" in node_map
   assert "conv1" in node_map
   assert node_map["conv1"].op_type == "Conv"
-  assert node_map["in1"].sharding is not None
-  assert node_map["in1"].sharding.axes == ("data", None)
+  in1_sharding = node_map["in1"].sharding
+  assert isinstance(in1_sharding, PartitionSpec)
+  assert in1_sharding.axes == ("data", None)
 
 
 def test_ir_frontend_parse_json_dict_nodes() -> None:

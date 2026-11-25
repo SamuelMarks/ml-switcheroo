@@ -1,20 +1,55 @@
 """Verified Pipeline Ingestion Module.
 
 Implements the "Verified Pipeline" (Unstructured Code -> cdd-python -> Structured APIs -> Griffe Analysis -> ml-switcheroo -> ODL match)
-as claimed in the Futureproofing Machine Learning paper.
+returning explicit ``Result[VerifiedIngestionError, VerifiedIngestionSummary]`` outcomes.
 """
 
+from __future__ import annotations
+
 import ast
+import dataclasses
 import typing
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo_ir import Err, Ok, Result
+
+from ml_switcheroo.enums import InspectedSymbol
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class VerifiedIngestionSummary:
+  """Immutable summary of a successful verified ingestion pass.
+
+  Attributes:
+      ast_nodes: Count of top-level Python AST statements parsed.
+      griffe_analysis: Whether Griffe semantic module inspection succeeded or produced fallback metadata.
+      structural_normalized: Whether structural ``cdd`` AST normalization succeeded.
+      griffe_note: Optional diagnostic note when Griffe was unavailable or reported a parse warning.
+  """
+
+  ast_nodes: int
+  griffe_analysis: bool
+  structural_normalized: bool = True
+  griffe_note: str | None = None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class VerifiedIngestionError:
+  """Immutable error describing why the verified ingestion pipeline failed.
+
+  Attributes:
+      kind: Short error category (``'missing_dependency'`` or ``'syntax_error'``).
+      message: Human-readable failure description.
+  """
+
+  kind: str
+  message: str
 
 
 @typing.runtime_checkable
 class _GriffeModuleProtocol(typing.Protocol):
-  """Protocol for the `griffe` module exposing `parse_module`."""
+  """Protocol for the ``griffe`` module exposing ``parse_module``."""
 
-  def parse_module(self, code: str) -> RuntimeTensorOrValue:
+  def parse_module(self, code: str) -> InspectedSymbol | dict[str, str]:
     """Parse Python module source using Griffe.
 
     Args:
@@ -23,29 +58,48 @@ class _GriffeModuleProtocol(typing.Protocol):
     Returns:
         Parsed Griffe module representation.
     """
+    ...
 
 
-def run_verified_pipeline(source_code: str) -> dict[str, str | int | bool]:
+class VerifiedPipeline:
+  """Namespace/service wrapper executing :func:`run_verified_pipeline`."""
+
+  @staticmethod
+  def run(source_code: str) -> Result[VerifiedIngestionError, VerifiedIngestionSummary]:
+    """Execute the verified ingestion pipeline on ``source_code``.
+
+    Args:
+        source_code: Raw unstructured Python source code.
+
+    Returns:
+        ``Ok(VerifiedIngestionSummary)`` on valid Python source, or ``Err(VerifiedIngestionError)``.
+    """
+    return run_verified_pipeline(source_code)
+
+
+def run_verified_pipeline(
+  source_code: str,
+) -> Result[VerifiedIngestionError, VerifiedIngestionSummary]:
   """Run the verified pipeline on raw Python source code.
 
   Args:
       source_code: The raw unstructured Python source code.
 
   Returns:
-      A dictionary mapping the normalized structures.
+      ``Ok(VerifiedIngestionSummary)`` on success, or ``Err(VerifiedIngestionError)`` on failure.
   """
-  # 1. cdd-python AST Normalization (Structural Compiler)
   try:
     import cdd
 
     _ = cdd
   except ImportError:
-    # Fallback if not available, though it should be since it's a core requirement
-    return {"error": "cdd-python not installed"}
+    return Err(VerifiedIngestionError(kind="missing_dependency", message="cdd-python not installed"))
 
-  parsed_ast = ast.parse(source_code)
+  try:
+    parsed_ast = ast.parse(source_code)
+  except SyntaxError as exc:
+    return Err(VerifiedIngestionError(kind="syntax_error", message=str(exc)))
 
-  # 2. Griffe Analysis (Semantic Analysis)
   griffe_mod: _GriffeModuleProtocol | None = None
   try:
     import griffe
@@ -54,18 +108,30 @@ def run_verified_pipeline(source_code: str) -> dict[str, str | int | bool]:
   except ImportError:
     griffe_mod = None
 
+  griffe_note: str | None = None
+  griffe_ok = False
   if griffe_mod is not None:
     try:
-      griffe_data: RuntimeTensorOrValue = griffe_mod.parse_module(source_code)
-    except (SyntaxError, ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError) as e:
-      griffe_data = f"Griffe parsing error: {e}"
+      griffe_data = griffe_mod.parse_module(source_code)
+      griffe_ok = griffe_data is not None
+    except (SyntaxError, ValueError, TypeError, KeyError, AttributeError, OSError, RuntimeError) as exc:
+      griffe_note = f"Griffe parsing error: {exc}"
   else:
-    griffe_data = "Griffe not available (expected in WebAssembly context unless in dev mode)"
+    griffe_note = "Griffe not available (expected in WebAssembly context unless in dev mode)"
 
-  # 3. Mapped Logical structure
-  return {
-    "status": "success",
-    "ast_nodes": len(parsed_ast.body),
-    "griffe_analysis": griffe_data is not None,
-    "structural_normalized": True,
-  }
+  return Ok(
+    VerifiedIngestionSummary(
+      ast_nodes=len(parsed_ast.body),
+      griffe_analysis=griffe_ok,
+      structural_normalized=True,
+      griffe_note=griffe_note,
+    )
+  )
+
+
+__all__ = [
+  "VerifiedIngestionError",
+  "VerifiedIngestionSummary",
+  "VerifiedPipeline",
+  "run_verified_pipeline",
+]

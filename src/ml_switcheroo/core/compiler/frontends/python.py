@@ -6,13 +6,21 @@ for ingesting Python code into the Logical Graph IR.
 
 import libcst as cst
 
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import (
+  Err,
+  LogicalGraph,
+  Ok,
+  ProvenGraph,
+  Result,
+  SchemaValidPhase,
+)
+from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
 from ml_switcheroo.core.graph import GraphExtractor
-from ml_switcheroo.exceptions import GraphExtractionError, SyntaxParseError
+from ml_switcheroo.exceptions import FrontendError, GraphExtractionError, SyntaxParseError
 
 
 class PythonFrontend:
-  """Ingest Python source code into a LogicalGraph.
+  """Ingest Python source code into a LogicalGraph or ProvenGraph[SchemaValidPhase].
 
   This class acts as the frontend interface for converting Python source code
   into a Logical Graph intermediate representation (IR) by utilizing a LibCST
@@ -47,3 +55,24 @@ class PythonFrontend:
     extractor = GraphExtractor()
     tree.visit(extractor)
     return extractor.graph
+
+  def lift_to_proven_graph(self) -> Result[FrontendError, ProvenGraph[SchemaValidPhase]]:
+    """Parse Python source code and lift into a ``ProvenGraph[SchemaValidPhase]``.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid Python syntax and schema, or ``Err(FrontendError)``.
+    """
+    if not self.code.strip():
+      return Ok(ProvenGraph(graph=LogicalGraph(), ordered_nodes=()))
+
+    try:
+      tree = cst.parse_module(self.code)
+      extractor = GraphExtractor()
+      tree.visit(extractor)
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, SyntaxParseError, GraphExtractionError) as exc:
+      return Err(FrontendError(f"PythonFrontend failed to parse source: {exc}"))
+
+    schema_res = lift_schema_valid(extractor.graph)
+    if isinstance(schema_res, Ok):
+      return Ok(schema_res.value)
+    return Err(FrontendError(f"PythonFrontend produced invalid graph schema: {schema_res.error.message}"))

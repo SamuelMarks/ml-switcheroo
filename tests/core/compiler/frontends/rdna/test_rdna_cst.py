@@ -40,7 +40,7 @@ def test_rdna_cst_repr() -> None:
 
   d = DummyRdna()
   assert "Dummy" in repr(d)
-  d.leading_trivia = [Trivia(text=" ")]
+  d = d.model_copy(update={"leading_trivia": [Trivia(text=" ")]})
   assert "leading_trivia" in repr(d)
 
 
@@ -64,14 +64,10 @@ def test_rdna_cst_render() -> None:
   from ml_switcheroo.core.compiler.frontends.rdna.cst import c_SGPR, c_VGPR
   from ml_switcheroo.core.cst.base import Trivia
 
-  label = RdnaLabelRef(name="label")
-  label.leading_trivia = [Trivia(text=" ")]
-  label.trailing_trivia = [Trivia(text=" ")]
+  label = RdnaLabelRef(name="label", leading_trivia=[Trivia(text=" ")], trailing_trivia=[Trivia(text=" ")])
   assert label.to_text() == " label "
 
-  m = RdnaModifier(name="mod")
-  m.leading_trivia = [Trivia(text=" ")]
-  m.trailing_trivia = [Trivia(text=" ")]
+  m = RdnaModifier(name="mod", leading_trivia=[Trivia(text=" ")], trailing_trivia=[Trivia(text=" ")])
   assert m.to_text() == " mod "
 
   s_reg = c_SGPR(1)
@@ -107,8 +103,7 @@ def test_rdna_instruction_trivia() -> None:
   from ml_switcheroo.core.compiler.frontends.rdna.cst import RdnaModule
   from ml_switcheroo.core.cst.base import Trivia
 
-  op = RdnaImmediate(value=0)
-  op.leading_trivia = [Trivia(text=" /* trivia */ ")]
+  op = RdnaImmediate(value=0, leading_trivia=[Trivia(text=" /* trivia */ ")])
   i = RdnaInstruction(opcode="nop", operands=[op])
   assert "/* trivia */" in i.to_text()
 

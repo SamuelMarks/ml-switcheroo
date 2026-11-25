@@ -14,6 +14,8 @@ Consolidates transformation logic for:
    - Extracting/stripping seed and key arguments when translating from JAX to eager frameworks.
 """
 
+import dataclasses
+
 import libcst as cst
 
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -83,8 +85,43 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
         context: The shared rewriter context.
     """
     self.context = context
-    self._stochastic_call_count = 0
-    self._has_rng_param = False
+    self._stochastic_count_stack: list[int] = [0]
+
+  @property
+  def _stochastic_call_count(self) -> int:
+    """Return stochastic call count for the innermost function frame.
+
+    Returns:
+        Stochastic call count integer.
+    """
+    return self._stochastic_count_stack[-1]
+
+  @_stochastic_call_count.setter
+  def _stochastic_call_count(self, value: int) -> None:
+    """Update stochastic call count on the innermost function frame.
+
+    Args:
+        value: Updated stochastic call count.
+    """
+    self._stochastic_count_stack[-1] = value
+
+  @property
+  def _has_rng_param(self) -> bool:
+    """Return whether the innermost lexical function frame declares an explicit RNG parameter.
+
+    Returns:
+        Boolean `has_rng_param` flag from `self.context.lexical_env`.
+    """
+    return self.context.lexical_env.has_rng_param
+
+  @_has_rng_param.setter
+  def _has_rng_param(self, value: bool) -> None:
+    """Update `has_rng_param` on the innermost lexical frame.
+
+    Args:
+        value: Updated boolean `has_rng_param` value.
+    """
+    self.context._lexical_env_stack[-1] = dataclasses.replace(self.context.lexical_env, has_rng_param=value)
 
   def _is_functional_target(self) -> bool:
     """Check if the target framework requires purely functional state/mutations.
@@ -137,7 +174,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     return base_expr, slice_elements, method_name, val_expr
 
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
-    """Inspect function definition for existing RNG parameters and reset counts.
+    """Push lexical RNG parameter state and stochastic call counter for `node`.
 
     Args:
         node: The CST FunctionDef node being visited.
@@ -145,18 +182,13 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     Returns:
         True to continue visiting child nodes.
     """
-    self._stochastic_call_count = 0
-    self._has_rng_param = False
-
-    for param in node.params.params:
-      if param.name.value in ("rng", "key", "rngs"):
-        self._has_rng_param = True
-        break
-
+    has_rng = any(param.name.value in ("rng", "key", "rngs") for param in node.params.params)
+    self._stochastic_count_stack.append(0)
+    self.context.push_lexical_env(lambda env: dataclasses.replace(env, has_rng_param=has_rng))
     return True
 
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-    """Inject PRNGKey initialization if stochastic calls were made without RNG param.
+    """Pop lexical RNG state and inject `PRNGKey` initialization if stochastic calls lacked an RNG param.
 
     Args:
         original_node: The original CST FunctionDef node.
@@ -165,7 +197,9 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     Returns:
         The updated CST FunctionDef node.
     """
-    if self._requires_explicit_rng() and self._stochastic_call_count > 0 and not self._has_rng_param:
+    fn_stochastic_count = self._stochastic_count_stack.pop()
+    popped_env = self.context.pop_lexical_env()
+    if self._requires_explicit_rng() and fn_stochastic_count > 0 and not popped_env.has_rng_param:
       from ml_switcheroo.frameworks.base import get_adapter
 
       tgt_adapter = get_adapter(self.context.target_framework)
@@ -354,13 +388,12 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     Returns:
         Rewritten eager RNG ``cst.Call`` node.
     """
-    from ml_switcheroo.frameworks.base import get_adapter
+    from ml_switcheroo.frameworks.base import StructuralTraitsBearing, get_adapter
 
     tgt_adapter = get_adapter(self.context.target_framework)
-    try:
-      seed_fn = tgt_adapter.structural_traits.rng_seed_function if tgt_adapter else None
-    except AttributeError:
-      seed_fn = None
+    seed_fn = (
+      tgt_adapter.structural_traits.rng_seed_function if isinstance(tgt_adapter, StructuralTraitsBearing) else None
+    )
 
     is_prng_key = fn_name.endswith(".random.PRNGKey") or fn_name == "PRNGKey"
     fn_root = fn_name.split(".")[0] if "." in fn_name else self.context.source_framework

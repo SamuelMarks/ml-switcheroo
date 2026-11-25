@@ -1,6 +1,7 @@
 """Type stubs for ``praxis.base_layer``."""
 
 from typing import Protocol
+
 import jax.numpy as jnp
 
 class HParamsProtocol(Protocol):

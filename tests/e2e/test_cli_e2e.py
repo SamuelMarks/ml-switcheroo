@@ -158,23 +158,31 @@ def test_cli_e2e_harvest(tmp_path: Path) -> None:
 
 def test_cli_e2e_verified_pipeline_success() -> None:
   """Verify `main` handles CLI e2e verified pipeline success as expected."""
+  from ml_switcheroo_ir import Ok
+
+  from ml_switcheroo.ingestion.verified_pipeline import VerifiedIngestionSummary
+
   with (
     patch("builtins.open", mock_open(read_data="x = 1")),
     patch("ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline") as mock_pipeline,
     patch("sys.stdout"),
   ):
-    mock_pipeline.return_value = {"status": "success"}
+    mock_pipeline.return_value = Ok(VerifiedIngestionSummary(ast_nodes=1, griffe_analysis=False))
     assert main(["verified-pipeline", "some_path.py"]) == 0
 
 
 def test_cli_e2e_verified_pipeline_failure() -> None:
   """Verify `main` handles CLI e2e verified pipeline failure as expected."""
+  from ml_switcheroo_ir import Err
+
+  from ml_switcheroo.ingestion.verified_pipeline import VerifiedIngestionError
+
   with (
     patch("builtins.open", mock_open(read_data="x = 1")),
     patch("ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline") as mock_pipeline,
     patch("sys.stdout"),
   ):
-    mock_pipeline.return_value = {"status": "error"}
+    mock_pipeline.return_value = Err(VerifiedIngestionError(kind="syntax_error", message="failed"))
     assert main(["verified-pipeline", "some_path.py"]) == 1
 
 

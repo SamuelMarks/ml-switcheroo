@@ -1,78 +1,178 @@
-"""Graph-Level Rewriter for Pattern Fusion.
+"""Pure Provenance-Emitting Graph-Level Rewriter for Pattern Fusion.
 
-This module implements the `GraphOptimizer`, which performs fusion on
-the `LogicalGraph` intermediate representation. It scans the graph for
-topological sequences that match predefined patterns (e.g., Conv -> BN -> ReLU)
-and replaces them with fused macro nodes.
-
-Algorithm:
-    1.  Build an adjacency map for efficient traversal.
-    2.  Iterate through all nodes in the graph in topological order.
-    3.  For each node, check if it starts a sequence matching any known PatternDef.
-    4.  If a match is found (A -> B -> C):
-        a. Create a new Fused Node (Kind=Replacement).
-        b. Merge metadata from A, B, C into Fused Node.
-        c. Rewire input edges: Source(A) -> Fused.
-        d. Rewire output edges: Fused -> Target(C).
-        e. Mark A, B, C for removal.
-        f. Continue scan after C.
-    5.  Reconstruct graph with fused nodes and updated edges.
+Implements `GraphOptimizer`, performing subgraph pattern fusion over
+`LogicalGraph` / `ProvenGraph[AcyclicSortedPhase]` as a pure `Writer` over
+typed `PatchAction` provenance records:
+- Zero in-place `LogicalNode` mutation.
+- Zero implicit `"fused_"` node ID prefix conventions.
+- Explicit statefulness metadata resolved from `OperationDef.op_type == OpType.CLASS`
+  when a `SemanticsManager` catalog is provided.
 """
 
-import copy
+from __future__ import annotations
+
+import re
+import typing
 from collections import defaultdict
+from collections.abc import Sequence
 
-from ml_switcheroo_ir import AttributeValue
+from ml_switcheroo_ir import AcyclicSortedPhase, AttributeValue, ProvenGraph
 
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode, topological_sort
-from ml_switcheroo.core.dsl import PatternDef
+from ml_switcheroo.core.compiler.ir import (
+  LogicalEdge,
+  LogicalGraph,
+  LogicalNode,
+  clone_logical_graph,
+  topological_sort,
+)
+from ml_switcheroo.core.dsl import OpType, PatternDef
+from ml_switcheroo.core.rewriter.patcher import DeleteAction, PatchAction, ReplaceAction
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+def is_stateful_op(op_type: str, semantics: SemanticsManager | None = None) -> bool:
+  """Resolve whether `op_type` denotes a stateful layer (`OpType.CLASS`) rather than a pure function.
+
+  Consults `semantics.operations[op_type].op_type == OpType.CLASS` first when `semantics`
+  contains `op_type`, falling back to explicit namespace/identifier structure for synthetic
+  fusion macro names not registered in the ODL catalog.
+
+  Args:
+      op_type: Operation or layer kind string.
+      semantics: Optional `SemanticsManager` providing canonical `OperationDef` records.
+
+  Returns:
+      `True` if `op_type` is stateful (`OpType.CLASS`), `False` otherwise.
+  """
+  if op_type in ("Input", "Output", ""):
+    return False
+  if semantics is not None:
+    op_def = semantics.operations.get(op_type)
+    if op_def is not None:
+      return op_def.op_type == OpType.CLASS
+  if op_type.startswith("func_"):
+    return False
+  leaf = op_type.split(".")[-1]
+  return bool(leaf and ("Fused" in op_type or leaf[0].isupper()))
+
+
+def _make_pattern_node_id(pattern: PatternDef, anchor_id: str, reserved_ids: set[str]) -> str:
+  """Synthesize a collision-free Python identifier for a fused pattern node without `'fused_'` prefixes.
+
+  Args:
+      pattern: Matched `PatternDef` specification.
+      anchor_id: Identifier of the head anchor node in the matched chain.
+      reserved_ids: Set of already-allocated node identifiers in the graph.
+
+  Returns:
+      Collision-free valid identifier string.
+  """
+  sanitized = re.sub(r"[^0-9a-zA-Z_]", "_", pattern.name).strip("_").lower()
+  if not sanitized or sanitized == "fused" or sanitized.startswith("fused_"):
+    sanitized = "macro"
+  if sanitized[0].isdigit():
+    sanitized = f"p_{sanitized}"
+  base = f"{sanitized}_{anchor_id}"
+  candidate = base
+  suffix = 2
+  while candidate in reserved_ids:
+    candidate = f"{base}_{suffix}"
+    suffix += 1
+  return candidate
+
+
+def _copy_node_without_inputs(node: LogicalNode) -> LogicalNode:
+  """Construct a fresh `LogicalNode` copy with cleared `inputs` and copied `attributes`.
+
+  Args:
+      node: Source `LogicalNode`.
+
+  Returns:
+      Fresh `LogicalNode` instance with `inputs=[]`.
+  """
+  return LogicalNode(
+    id=node.id,
+    op_type=node.op_type,
+    shape_metadata=node.shape_metadata,
+    dtype=node.dtype,
+    attributes=dict(node.attributes),
+    sharding=node.sharding,
+    inputs=[],
+  )
 
 
 class GraphOptimizer:
-  """Optimize a LogicalGraph by fusing subgraphs based on defined patterns."""
+  """Optimize a `LogicalGraph` by fusing subgraphs while emitting `PatchAction` provenance.
 
-  def __init__(self, patterns: list[PatternDef]):
-    """Initialize with a list of fusion patterns.
+  Attributes:
+      patterns: Sequence of `PatternDef` rules defining subgraph sequences to fuse.
+      semantics: Optional `SemanticsManager` for explicit `OpType.CLASS` statefulness lookup.
+  """
+
+  def __init__(
+    self,
+    patterns: Sequence[PatternDef],
+    semantics: SemanticsManager | None = None,
+  ) -> None:
+    """Initialize with fusion patterns and optional semantics catalog.
 
     Args:
-        patterns: List of `PatternDef` objects defining the sequences to fuse.
-
+        patterns: Sequence of `PatternDef` objects defining sequences to fuse.
+        semantics: Optional `SemanticsManager` for `OpType.CLASS` lookup.
     """
-    self.patterns = patterns
+    self.patterns: list[PatternDef] = list(patterns)
+    self.semantics: SemanticsManager | None = semantics
 
   def optimize(self, graph: LogicalGraph) -> LogicalGraph:
-    """Run the fusion pass on the graph.
+    """Run the fusion pass and return the optimized `LogicalGraph`.
 
     Args:
-        graph: The input `LogicalGraph`.
+        graph: Input `LogicalGraph`.
 
     Returns:
-        A new `LogicalGraph` with fusion applied.
-
+        Optimized `LogicalGraph` (or `graph` unchanged when `self.patterns` is empty).
     """
     if not self.patterns:
       return graph
+    proven_out, _actions = self.optimize_with_provenance(graph)
+    return proven_out.graph
 
-    # Work on a copy to avoid mutating source in place if retrying
-    current_graph = copy.deepcopy(graph)
+  def optimize_with_provenance(
+    self,
+    graph: ProvenGraph[AcyclicSortedPhase] | LogicalGraph,
+  ) -> tuple[ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...]]:
+    """Fuse matching subgraphs purely and emit `(ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...])`.
 
-    return self._apply_fusion_pass(current_graph)
+    Args:
+        graph: Input `ProvenGraph[AcyclicSortedPhase]` or `LogicalGraph`.
+
+    Returns:
+        Pair of `(proven_optimized_graph, emitted_patch_actions)`.
+    """
+    raw_graph = graph.graph if isinstance(graph, ProvenGraph) else graph
+    cloned = clone_logical_graph(raw_graph)
+    if not self.patterns:
+      ordered = tuple(topological_sort(cloned))
+      return ProvenGraph(graph=cloned, ordered_nodes=ordered), ()
+    return self._apply_fusion_pass_with_provenance(cloned)
 
   @staticmethod
   def _reroute_fused_edges(
-    edges: list[LogicalEdge],
+    edges: Sequence[LogicalEdge],
     node_to_fused_id: dict[str, str],
     fusion_map: dict[str, dict[str, str]],
   ) -> list[LogicalEdge]:
-    """Rewrite ``edges`` around newly fused pattern head/tail endpoints.
+    """Rewrite `edges` around newly fused pattern head/tail endpoints.
 
     Args:
         edges: Original graph edges prior to fusion.
         node_to_fused_id: Mapping from absorbed node IDs to their fused node ID.
-        fusion_map: Mapping from fused node ID to ``{'head': id, 'tail': id}``.
+        fusion_map: Mapping from fused node ID to `{'head': id, 'tail': id}`.
 
     Returns:
-        Rewritten list of external ``LogicalEdge`` connections.
+        Rewritten list of external `LogicalEdge` connections.
     """
     final_edges: list[LogicalEdge] = []
     for e in edges:
@@ -86,112 +186,155 @@ class GraphOptimizer:
         final_edges.append(LogicalEdge(source=final_src, target=final_tgt))
     return final_edges
 
-  def _apply_fusion_pass(self, graph: LogicalGraph) -> LogicalGraph:
-    """Execute a single pass of greedy pattern matching.
+  def _apply_fusion_pass_with_provenance(
+    self,
+    graph: LogicalGraph,
+  ) -> tuple[ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...]]:
+    """Execute greedy topological pattern fusion while recording `PatchAction` provenance.
 
     Args:
-        graph: The input graph.
+        graph: Cloned `LogicalGraph` to inspect.
 
     Returns:
-        The optimized graph.
-
+        Tuple `(ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...])`.
     """
-    node_map = {n.id: n for n in graph.nodes.values()}
+    node_map = dict(graph.nodes)
     out_edges: dict[str, list[str]] = defaultdict(list)
     for e in graph.edges:
       out_edges[e.source].append(e.target)
 
     sorted_nodes = topological_sort(graph)
+    visited_ids: set[str] = set()
+    reserved_ids: set[str] = set(node_map.keys())
+    new_nodes: list[LogicalNode] = []
     node_to_fused_id: dict[str, str] = {}
     fusion_map: dict[str, dict[str, str]] = {}
-    processed_ids: set[str] = set()
-    new_nodes: list[LogicalNode] = []
+    fused_specs: list[tuple[LogicalNode, list[str]]] = []
 
     for node in sorted_nodes:
-      if node.id in processed_ids:
+      if node.id in visited_ids:
         continue
 
-      matched_pattern = None
-      matched_ids: list[str] = []
-      for pattern in self.patterns:
-        ids = self._match_sequence(node, pattern.sequence, node_map, out_edges, processed_ids)
-        if ids:
-          matched_pattern = pattern
-          matched_ids = ids
+      matched_pattern: PatternDef | None = None
+      matched_chain: list[LogicalNode] = []
+
+      for pat in self.patterns:
+        chain = self._match_sequence(node, pat.sequence, node_map, out_edges, visited_ids)
+        if chain:
+          matched_pattern = pat
+          matched_chain = chain
           break
 
-      if matched_pattern and matched_ids:
-        match_root, match_tail = matched_ids[0], matched_ids[-1]
-        fused_id = f"fused_{match_root}"
+      if matched_pattern is not None and matched_chain:
+        matched_ids = [n.id for n in matched_chain]
+        visited_ids.update(matched_ids)
+        anchor_id = matched_chain[0].id
+        fused_id = _make_pattern_node_id(matched_pattern, anchor_id, reserved_ids)
+        reserved_ids.add(fused_id)
+
         merged_meta: dict[str, AttributeValue] = {}
+        for idx, member in enumerate(matched_chain):
+          op_prefix = matched_pattern.sequence[idx].lower()
+          for k, v in member.attributes.items():
+            merged_meta[f"{op_prefix}_{k}" if k in merged_meta else k] = v
+
+        fused_node = LogicalNode(
+          id=fused_id,
+          op_type=matched_pattern.replace_with,
+          attributes=merged_meta,
+          inputs=[],
+        )
+        new_nodes.append(fused_node)
         for mid in matched_ids:
-          merged_meta.update(node_map[mid].attributes)
-        new_nodes.append(LogicalNode(id=fused_id, op_type=matched_pattern.replace_with, attributes=merged_meta))
-        fusion_map[fused_id] = {"head": match_root, "tail": match_tail}
-        for mid in matched_ids:
-          processed_ids.add(mid)
           node_to_fused_id[mid] = fused_id
+        fusion_map[fused_id] = {"head": anchor_id, "tail": matched_chain[-1].id}
+        fused_specs.append((fused_node, matched_ids))
       else:
-        new_nodes.append(node)
+        new_nodes.append(_copy_node_without_inputs(node))
 
     final_edges = self._reroute_fused_edges(graph.edges, node_to_fused_id, fusion_map)
-    for n in new_nodes:
-      n.inputs = []
 
-    return LogicalGraph(nodes={n.id: n for n in new_nodes}, edges=final_edges)
+    actions: list[PatchAction] = []
+    for fused_node, matched_ids in fused_specs:
+      anchor_id = matched_ids[0]
+      input_vars = [e.source for e in final_edges if e.target == fused_node.id]
+      stateful = is_stateful_op(fused_node.op_type, self.semantics)
+      if stateful:
+        actions.append(
+          ReplaceAction(
+            node_id=anchor_id,
+            new_node=fused_node,
+            input_vars=[],
+            output_var="",
+            is_init=True,
+            is_stateful=True,
+          )
+        )
+      actions.append(
+        ReplaceAction(
+          node_id=anchor_id,
+          new_node=fused_node,
+          input_vars=input_vars,
+          output_var=fused_node.id,
+          is_init=False,
+          is_stateful=stateful,
+        )
+      )
+      actions.extend(DeleteAction(node_id=absorbed_id) for absorbed_id in matched_ids[1:])
+
+    optimized_graph = LogicalGraph(
+      name=graph.name,
+      nodes={n.id: n for n in new_nodes},
+      edges=final_edges,
+      inputs=list(graph.inputs),
+      outputs=list(graph.outputs),
+      mesh=graph.mesh,
+    )
+    ordered_out = tuple(topological_sort(optimized_graph))
+    return ProvenGraph(graph=optimized_graph, ordered_nodes=ordered_out), tuple(actions)
 
   def _match_sequence(
     self,
     start_node: LogicalNode,
-    sequence: list[str],
+    sequence_kinds: list[str],
     node_map: dict[str, LogicalNode],
     out_edges: dict[str, list[str]],
-    processed_ids: set[str],
-  ) -> list[str] | None:
-    """Check if a sequence of Op Kinds exists starting from `start_node`.
-
-    Enforces linear chain constraint (A->B->C).
+    visited: set[str],
+  ) -> list[LogicalNode] | None:
+    """Attempt to match a linear sequence of `op_type`s starting at `start_node`.
 
     Args:
-        start_node: The node to start matching from.
-        sequence: List of operation kinds (strings).
-        node_map: ID to Node lookup.
-        out_edges: Adjacency map.
-        processed_ids: Set of already consumed nodes (prevent re-consumption).
+        start_node: Candidate chain head node.
+        sequence_kinds: Ordered list of expected `op_type` strings.
+        node_map: Graph node lookup dictionary.
+        out_edges: Forward adjacency map.
+        visited: Set of already-consumed node IDs.
 
     Returns:
-        List of node IDs forming access sequence, or None.
-
+        Matched list of `LogicalNode`s, or `None` if no valid linear chain matches.
     """
-    if not sequence:
+    if not sequence_kinds or start_node.op_type != sequence_kinds[0]:
       return None
 
-    # Check first node type
-    if start_node.op_type != sequence[0]:
-      return None
+    chain = [start_node]
+    curr = start_node
 
-    matched_ids = [start_node.id]
-    current_id = start_node.id
-
-    # Iterate remaining sequence
-    for kind in sequence[1:]:
-      # Get neighbors
-      targets = out_edges[current_id]
-
-      # Find a neighbor that matches the Kind
-      candidate_id = None
-      for tgt in targets:
-        if tgt in processed_ids:
+    for expected_kind in sequence_kinds[1:]:
+      targets = out_edges.get(curr.id, [])
+      matched_next: LogicalNode | None = None
+      for next_id in targets:
+        if next_id in visited:
           continue
-        tgt_node = node_map.get(tgt)
-        if tgt_node and tgt_node.op_type == kind:
-          candidate_id = tgt
+        next_node = node_map.get(next_id)
+        if next_node is not None and next_node.op_type == expected_kind:
+          matched_next = next_node
           break
-
-      if candidate_id:
-        matched_ids.append(candidate_id)
-        current_id = candidate_id
-      else:
+      if matched_next is None:
         return None
+      chain.append(matched_next)
+      curr = matched_next
 
-    return matched_ids
+    return chain
+
+
+__all__ = ["GraphOptimizer", "is_stateful_op"]

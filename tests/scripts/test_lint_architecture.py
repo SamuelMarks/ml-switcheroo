@@ -277,7 +277,7 @@ def test_bootstrap_snapshot_resolution_and_rng_seeding(
       Returns:
           LogicalGraph: Cloned VJP graph.
       """
-      return graph.model_copy(deep=True)
+      return graph.clone()
 
   from ml_switcheroo.config import LossReduction
 

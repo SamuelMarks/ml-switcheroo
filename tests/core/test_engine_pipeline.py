@@ -501,3 +501,105 @@ def test_engine_run_compiler_pipeline_ingest_fallback(
     res: ConversionResult = engine._run_compiler_pipeline("code", MagicMock())
     assert res.success is True
     assert res.code == "compiled_python"
+
+
+def test_pipeline_strategy_base_and_engine_safety_fallbacks() -> None:
+  """Verify `PipelineStrategy` abstract hooks, `StaticSafetyScanner` fallbacks, and empty-graph opt skip."""
+  from ml_switcheroo.core.strategies import PipelineStrategy, make_compile_env
+  from ml_switcheroo.core.tracer import TraceLogger
+
+  base_strategy = PipelineStrategy()
+  eng = ASTEngine.from_options(source="torch", target="jax")
+  with pytest.raises(NotImplementedError):
+    base_strategy.can_handle(eng)
+  with pytest.raises(NotImplementedError):
+    base_strategy.execute_monadic("x = 1")
+  with pytest.raises(NotImplementedError):
+    base_strategy.execute(eng, "x = 1", TraceLogger())
+
+  # Also test make_compile_env on an EngineHost without hook_registry attribute
+  bare_host = MagicMock(
+    spec=["source", "target", "config", "semantics", "run_compiler_pipeline", "run_rewriter_pipeline"]
+  )
+  env = make_compile_env(bare_host, TraceLogger())
+  assert env.engine is bare_host
+
+  # Empty graph with enable_graph_optimization=True takes the False branch of `if original_graph.nodes:`
+  opt_eng = ASTEngine(
+    config=RuntimeConfig(source_framework="torch", target_framework="jax", enable_graph_optimization=True)
+  )
+  empty_opt_res = opt_eng.run("x = 1\n")
+  assert empty_opt_res.success is True
+
+  # StaticSafetyScanner raising RuntimeError is gracefully caught in both compiler and rewriter pipelines
+  with patch("ml_switcheroo.analysis.static_safety.StaticSafetyScanner.scan", side_effect=RuntimeError("scan err")):
+    comp_eng = ASTEngine.from_options(source="nvidia_sass", target="rdna")
+    assert comp_eng.run("FADD R0, R1, R2;").success is True
+    assert eng.run("x = 1\n").success is True
+
+
+def test_multi_hop_stablehlo_and_ir_preserve_hop1_warnings_and_traces() -> None:
+  """Verify Hop-1 warnings and trace events are preserved across StableHLO and IR multi-hop pipelines."""
+  from ml_switcheroo.core.tracer import TraceEvent, TraceEventType
+
+  # 1. Source -> StableHLO -> Target preserves static safety warning from Hop 1 (x[x > 0] is dynamic shape!)
+  shlo_cfg = RuntimeConfig(source_framework="torch", target_framework="jax", intermediate="stablehlo")
+  shlo_eng = ASTEngine(config=shlo_cfg)
+  shlo_res = shlo_eng.run("def f(x):\n    return x[x > 0]\n")
+  assert shlo_res.success is True
+  assert any("DYNAMIC_SHAPE" in w for w in shlo_res.warnings)
+  assert len(shlo_res.trace_events) > 0
+
+  # 2. Source -> ml_switcheroo_ir -> Target preserves Hop-1 warnings and trace events on both Ok and Err
+  hop1_evt = TraceEvent(
+    id="hop1-trace-id", type=TraceEventType.INSPECTION, timestamp=1.0, description="hop1"
+  ).model_dump()
+  hop2_evt = TraceEvent(
+    id="hop2-trace-id", type=TraceEventType.INSPECTION, timestamp=2.0, description="hop2"
+  ).model_dump()
+
+  hop1_ok = ConversionResult(
+    code='{"name": "M", "nodes": [], "edges": []}',
+    success=True,
+    warnings=["[HOP1_WARN] dynamic hazard"],
+    trace_events=[hop1_evt],
+  )
+  hop2_ok = ConversionResult(
+    code="import jax.numpy as jnp\n",
+    success=True,
+    warnings=["[HOP2_WARN] purity advisory"],
+    trace_events=[hop2_evt],
+  )
+  hop2_err = ConversionResult(
+    code="",
+    success=False,
+    errors=["hop2 lowering failed"],
+    warnings=[],
+    trace_events=[hop2_evt],
+  )
+
+  ir_cfg = RuntimeConfig(source_framework="torch", target_framework="jax", intermediate="ir")
+  ir_eng = ASTEngine(config=ir_cfg)
+
+  with patch.object(ASTEngine, "from_options") as mock_from_opts:
+    sub1 = MagicMock()
+    sub1.run.return_value = hop1_ok
+    sub2 = MagicMock()
+    sub2.run.return_value = hop2_ok
+    mock_from_opts.side_effect = [sub1, sub2]
+    merged_ok = ir_eng.run("x = 1")
+    assert merged_ok.success is True
+    assert merged_ok.warnings == ["[HOP1_WARN] dynamic hazard", "[HOP2_WARN] purity advisory"]
+    trace_ids = {e.get("id") for e in merged_ok.trace_events}
+    assert {"hop1-trace-id", "hop2-trace-id"}.issubset(trace_ids)
+
+  with patch.object(ASTEngine, "from_options") as mock_from_opts_err:
+    sub1_e = MagicMock()
+    sub1_e.run.return_value = hop1_ok
+    sub2_e = MagicMock()
+    sub2_e.run.return_value = hop2_err
+    mock_from_opts_err.side_effect = [sub1_e, sub2_e]
+    merged_err = ir_eng.run("x = 1")
+    assert merged_err.success is False
+    assert merged_err.errors == ["hop2 lowering failed"]
+    assert merged_err.warnings == ["[HOP1_WARN] dynamic hazard"]

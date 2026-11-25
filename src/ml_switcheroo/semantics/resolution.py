@@ -10,6 +10,7 @@ import pydantic
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
 from ml_switcheroo.exceptions import SemanticsResolutionError
 from ml_switcheroo.semantics.schema import FrameworkAlias, FrameworkTraits, PluginTraits, StructuralTraits
+from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -94,6 +95,99 @@ class _LegacyFrameworkConfigProtocol(typing.Protocol):
     Returns:
         Raw framework configuration dictionary, ``FrameworkTraits``, or ``None``.
     """
+
+
+@typing.runtime_checkable
+class _VariantCacheAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``_variant_cache``.
+
+  Attributes:
+      _variant_cache: Raw variant lookup cache dictionary.
+  """
+
+  _variant_cache: dict[tuple[str, str], dict[str, pydantic.JsonValue] | None]
+
+
+@typing.runtime_checkable
+class _ReverseIndexAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``_reverse_index``.
+
+  Attributes:
+      _reverse_index: Raw API reverse index dictionary.
+  """
+
+  _reverse_index: dict[str, tuple[str, dict[str, pydantic.JsonValue]]]
+
+
+@typing.runtime_checkable
+class _OperationsAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``operations``.
+
+  Attributes:
+      operations: Typed operations dictionary.
+  """
+
+  operations: dict[str, OperationDef]
+
+
+@typing.runtime_checkable
+class _TypedReverseIndexAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``_typed_reverse_index``.
+
+  Attributes:
+      _typed_reverse_index: Typed reverse index dictionary.
+  """
+
+  _typed_reverse_index: dict[str, tuple[str, OperationDef]]
+
+
+@typing.runtime_checkable
+class _TypedVariantCacheAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``_typed_variant_cache``.
+
+  Attributes:
+      _typed_variant_cache: Typed variant cache dictionary.
+  """
+
+  _typed_variant_cache: dict[tuple[str, str], FrameworkVariant | None]
+
+
+@typing.runtime_checkable
+class _FrameworkTraitsAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``framework_traits``.
+
+  Attributes:
+      framework_traits: Typed framework traits dictionary.
+  """
+
+  framework_traits: dict[str, FrameworkTraits]
+
+
+@typing.runtime_checkable
+class _SyncedIdsAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``_synced_data_ids`` and ``_synced_rev_ids``.
+
+  Attributes:
+      _synced_data_ids: Mapping from operation ID to synced raw dictionary ``id()``.
+      _synced_rev_ids: Mapping from API string to synced reverse-index dictionary ``id()``.
+  """
+
+  _synced_data_ids: dict[str, int]
+  _synced_rev_ids: dict[str, int]
+
+
+@typing.runtime_checkable
+class _FrameworkConfigsAttrProtocol(typing.Protocol):
+  """Protocol for managers exposing ``framework_configs``."""
+
+  @property
+  def framework_configs(self) -> typing.Mapping[str, dict[str, pydantic.JsonValue]]:
+    """Return raw framework configs dictionary.
+
+    Returns:
+        Framework configs mapping.
+    """
+    ...
 
 
 class ResolutionContext(pydantic.BaseModel):
@@ -205,9 +299,12 @@ class SemanticResolver:
 class ResolutionEngine:
   """Modular resolution engine handling inheritance-aware variant lookup and reverse-index queries."""
 
-  @staticmethod
+  @classmethod
   def resolve_variant(
-    manager: SemanticsManager, abstract_id: str, target_framework: str
+    cls,
+    manager: SemanticsManager,
+    abstract_id: str,
+    target_framework: str,
   ) -> dict[str, pydantic.JsonValue] | None:
     """Resolve the implementation variant dictionary for ``abstract_id`` in ``target_framework``.
 
@@ -223,12 +320,23 @@ class ResolutionEngine:
         Variant mapping dictionary if resolved, else None.
     """
     cache_key = (abstract_id, target_framework)
-    try:
-      _ = manager._variant_cache
-    except AttributeError:
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    if not isinstance(mgr_cand, _VariantCacheAttrProtocol):
       manager._variant_cache = {}
     if cache_key in manager._variant_cache:
       return manager._variant_cache[cache_key]
+
+    if (
+      isinstance(mgr_cand, _OperationsAttrProtocol)
+      and abstract_id in mgr_cand.operations
+      and abstract_id not in manager.data
+    ):
+      found, typed_var = cls._lookup_variant_in_op(manager, mgr_cand.operations[abstract_id], target_framework)
+      projected: dict[str, pydantic.JsonValue] | None = (
+        typed_var.model_dump(by_alias=True, exclude_none=True) if (found and typed_var is not None) else None
+      )
+      manager._variant_cache[cache_key] = projected
+      return projected
 
     defn = manager.data.get(abstract_id)
     if not defn and isinstance(abstract_id, str):
@@ -285,9 +393,8 @@ class ResolutionEngine:
     Returns:
         Tuple of `(abstract_id, operation_details_dict)` if found, else None.
     """
-    try:
-      _ = manager._reverse_index
-    except AttributeError:
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    if not isinstance(mgr_cand, _ReverseIndexAttrProtocol):
       manager._reverse_index = {}
     res: tuple[str, dict[str, pydantic.JsonValue]] | None = manager._reverse_index.get(api_name)
     if res:
@@ -302,6 +409,13 @@ class ResolutionEngine:
     for candidate in [api_name, lower_name, cap_name]:
       if candidate in manager.data:
         return (candidate, manager.data[candidate])
+
+    if isinstance(mgr_cand, _OperationsAttrProtocol):
+      for candidate in (api_name, lower_name, cap_name):
+        if candidate in mgr_cand.operations:
+          projected = mgr_cand.operations[candidate].model_dump(by_alias=True, exclude_none=True)
+          manager.data[candidate] = projected
+          return (candidate, projected)
 
     return None
 
@@ -341,31 +455,125 @@ class ResolutionEngine:
     Returns:
         4-tuple ``(operations, _typed_reverse_index, _typed_variant_cache, framework_traits)``.
     """
-    try:
-      ops = manager.operations
-    except AttributeError:
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    if isinstance(mgr_cand, _OperationsAttrProtocol):
+      ops = mgr_cand.operations
+    else:
       ops = {}
       manager.operations = ops
 
-    try:
-      rev = manager._typed_reverse_index
-    except AttributeError:
+    if isinstance(mgr_cand, _TypedReverseIndexAttrProtocol):
+      rev = mgr_cand._typed_reverse_index
+    else:
       rev = {}
       manager._typed_reverse_index = rev
 
-    try:
-      vcache = manager._typed_variant_cache
-    except AttributeError:
+    if isinstance(mgr_cand, _TypedVariantCacheAttrProtocol):
+      vcache = mgr_cand._typed_variant_cache
+    else:
       vcache = {}
       manager._typed_variant_cache = vcache
 
-    try:
-      ftraits = manager.framework_traits
-    except AttributeError:
+    if isinstance(mgr_cand, _FrameworkTraitsAttrProtocol):
+      ftraits = mgr_cand.framework_traits
+    else:
       ftraits = {}
       manager.framework_traits = ftraits
 
     return ops, rev, vcache, ftraits
+
+  @classmethod
+  def _get_synced_op(
+    cls,
+    manager: SemanticsManager,
+    op_name: str,
+    ops: dict[str, OperationDef],
+    typed_vcache: dict[tuple[str, str], FrameworkVariant | None],
+  ) -> OperationDef | None:
+    """Return ``ops[op_name]`` while re-coercing if ``manager.data[op_name]`` was mutated in tests.
+
+    Args:
+        manager: Target ``SemanticsManager`` instance.
+        op_name: Abstract operation identifier.
+        ops: Canonical ``operations`` dictionary.
+        typed_vcache: Typed variant lookup cache.
+
+    Returns:
+        Up-to-date ``OperationDef`` if valid, else ``None``.
+    """
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    synced_data = mgr_cand._synced_data_ids if isinstance(mgr_cand, _SyncedIdsAttrProtocol) else {}
+    if op_name in synced_data:
+      if op_name not in manager.data:
+        ops.pop(op_name, None)
+        for ck in [k for k in typed_vcache if k[0] == op_name]:
+          typed_vcache.pop(ck, None)
+        return None
+      if id(manager.data[op_name]) != synced_data[op_name]:
+        for ck in [k for k in typed_vcache if k[0] == op_name]:
+          typed_vcache.pop(ck, None)
+        coerced = cls._coerce_operation_def(op_name, manager.data[op_name])
+        if coerced is not None:
+          ops[op_name] = coerced
+          synced_data[op_name] = id(manager.data[op_name])
+          return coerced
+        ops.pop(op_name, None)
+        return None
+    elif op_name in manager.data and op_name not in ops:
+      coerced = cls._coerce_operation_def(op_name, manager.data[op_name])
+      if coerced is not None:
+        ops[op_name] = coerced
+        if isinstance(mgr_cand, _SyncedIdsAttrProtocol):
+          mgr_cand._synced_data_ids[op_name] = id(manager.data[op_name])
+        return coerced
+    return ops.get(op_name)
+
+  @classmethod
+  def _lookup_synced_reverse(
+    cls,
+    manager: SemanticsManager,
+    api_name: str,
+    ops: dict[str, OperationDef],
+    typed_rev: dict[str, tuple[str, OperationDef]],
+    typed_vcache: dict[tuple[str, str], FrameworkVariant | None],
+  ) -> tuple[str, OperationDef] | None:
+    """Resolve ``api_name`` from ``typed_rev`` while honoring test mutations to ``_reverse_index``.
+
+    Args:
+        manager: Target ``SemanticsManager`` instance.
+        api_name: Concrete API path string.
+        ops: Canonical ``operations`` dictionary.
+        typed_rev: Typed reverse index dictionary.
+        typed_vcache: Typed variant lookup cache.
+
+    Returns:
+        ``(abstract_id, OperationDef)`` if resolved, else ``None``.
+    """
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    synced_rev = mgr_cand._synced_rev_ids if isinstance(mgr_cand, _SyncedIdsAttrProtocol) else {}
+    if api_name in manager._reverse_index:
+      rev_id, rev_dict = manager._reverse_index[api_name]
+      t_hit = typed_rev.get(api_name)
+      if t_hit is not None and t_hit[0] == rev_id and rev_id in ops and synced_rev.get(api_name) == id(rev_dict):
+        return t_hit
+      for ck in [k for k in typed_vcache if k[0] == rev_id]:
+        typed_vcache.pop(ck, None)
+      coerced = cls._coerce_operation_def(rev_id, rev_dict)
+      if coerced is not None:
+        ops[rev_id] = coerced
+        typed_rev[api_name] = (rev_id, coerced)
+        if isinstance(mgr_cand, _SyncedIdsAttrProtocol):
+          mgr_cand._synced_rev_ids[api_name] = id(rev_dict)
+          if rev_id in manager.data and manager.data[rev_id] is rev_dict:
+            mgr_cand._synced_data_ids[rev_id] = id(rev_dict)
+        return (rev_id, coerced)
+      return None
+
+    if api_name in synced_rev:
+      typed_rev.pop(api_name, None)
+      return None
+
+    return typed_rev.get(api_name)
 
   @classmethod
   def get_operation(cls, manager: SemanticsManager, op_name: str) -> OperationDef | None:
@@ -387,33 +595,20 @@ class ResolutionEngine:
         return cls._coerce_operation_def(op_name, overridden)
       return None
 
-    ops, typed_rev, _, _ = cls._ensure_typed_stores(manager)
-    if op_name in ops:
-      return ops[op_name]
+    ops, typed_rev, typed_vcache, _ = cls._ensure_typed_stores(manager)
+    direct = cls._get_synced_op(manager, op_name, ops, typed_vcache)
+    if direct is not None:
+      return direct
 
-    rev = typed_rev.get(op_name)
+    rev = cls._lookup_synced_reverse(manager, op_name, ops, typed_rev, typed_vcache)
     if rev is not None:
       return rev[1]
 
     for candidate in (op_name.lower(), op_name.capitalize()):
-      if candidate in ops:
-        return ops[candidate]
-
-    raw_entry = manager.data.get(op_name)
-    if raw_entry is None:
-      raw_def = cls.get_definition(manager, op_name)
-      if raw_def is not None:
-        resolved_id, raw_entry = raw_def
-        coerced = cls._coerce_operation_def(resolved_id, raw_entry)
-        if coerced is not None:
-          ops[resolved_id] = coerced
-        return coerced
-      return None
-
-    coerced = cls._coerce_operation_def(op_name, raw_entry)
-    if coerced is not None:
-      ops[op_name] = coerced
-    return coerced
+      cand_op = cls._get_synced_op(manager, candidate, ops, typed_vcache)
+      if cand_op is not None:
+        return cand_op
+    return None
 
   @classmethod
   def resolve_operation(cls, manager: SemanticsManager, api_name: str) -> tuple[str, OperationDef] | None:
@@ -437,26 +632,19 @@ class ResolutionEngine:
       coerced = cls._coerce_operation_def(abs_id, raw_details)
       return (abs_id, coerced) if coerced is not None else None
 
-    ops, typed_rev, _, _ = cls._ensure_typed_stores(manager)
-    rev = typed_rev.get(api_name)
+    ops, typed_rev, typed_vcache, _ = cls._ensure_typed_stores(manager)
+    rev = cls._lookup_synced_reverse(manager, api_name, ops, typed_rev, typed_vcache)
     if rev is not None:
       return rev
 
     for candidate in (api_name, api_name.lower(), api_name.capitalize()):
-      if candidate in ops and ops[candidate].variants:
-        return (candidate, ops[candidate])
+      cand_op = cls._get_synced_op(manager, candidate, ops, typed_vcache)
+      if cand_op is not None and cand_op.variants:
+        return (candidate, cand_op)
     for candidate in (api_name, api_name.lower(), api_name.capitalize()):
-      if candidate in ops:
-        return (candidate, ops[candidate])
-
-    raw_res = cls.get_definition(manager, api_name)
-    if raw_res is None:
-      return None
-    abs_id, raw_details = raw_res
-    coerced = cls._coerce_operation_def(abs_id, raw_details)
-    if coerced is not None:
-      ops[abs_id] = coerced
-      return (abs_id, coerced)
+      cand_op = cls._get_synced_op(manager, candidate, ops, typed_vcache)
+      if cand_op is not None:
+        return (candidate, cand_op)
     return None
 
   @classmethod
@@ -514,18 +702,22 @@ class ResolutionEngine:
         return None
 
     ops, _, typed_vcache, _ = cls._ensure_typed_stores(manager)
+    op_def = (
+      cls._get_synced_op(manager, op_name, ops, typed_vcache)
+      or cls._get_synced_op(manager, op_name.lower(), ops, typed_vcache)
+      or cls._get_synced_op(manager, op_name.capitalize(), ops, typed_vcache)
+    )
     cache_key = (op_name, target_framework)
     if cache_key in typed_vcache:
       return typed_vcache[cache_key]
 
-    op_def = ops.get(op_name) or ops.get(op_name.lower()) or ops.get(op_name.capitalize())
     if op_def is not None:
       found, variant = cls._lookup_variant_in_op(manager, op_def, target_framework)
       if found:
         typed_vcache[cache_key] = variant
         return variant
       for alt_id in (op_name.lower(), op_name.capitalize()):
-        alt_op = ops.get(alt_id)
+        alt_op = cls._get_synced_op(manager, alt_id, ops, typed_vcache)
         if alt_id != op_name and alt_op is not None and target_framework in alt_op.variants:
           alt_var = alt_op.variants[target_framework]
           typed_vcache[cache_key] = alt_var
@@ -587,8 +779,8 @@ class ResolutionEngine:
         raw_alias
         if isinstance(raw_alias, FrameworkAlias)
         else (
-          FrameworkAlias.model_validate(raw_alias)
-          if isinstance(raw_alias, dict) and "module" in raw_alias and "name" in raw_alias
+          FrameworkAlias(module=str(raw_alias["module"]), name=str(raw_alias.get("name", "")))
+          if isinstance(raw_alias, dict) and isinstance(raw_alias.get("module"), str)
           else None
         )
       )
@@ -623,10 +815,8 @@ class ResolutionEngine:
 
     _, _, _, ftraits = cls._ensure_typed_stores(manager)
     stored = ftraits.get(framework)
-    try:
-      raw_conf = manager.framework_configs.get(framework)
-    except AttributeError:
-      raw_conf = None
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    raw_conf = mgr_cand.framework_configs.get(framework) if isinstance(mgr_cand, _FrameworkConfigsAttrProtocol) else None
     if raw_conf is not None:
       coerced = cls._coerce_framework_traits(raw_conf)
       ftraits[framework] = coerced
@@ -636,26 +826,75 @@ class ResolutionEngine:
 
 def _is_real_semantics_manager(
   obj: SemanticsManager
+  | PartialProtocol
   | _DefinitionByIdProtocol
   | _LegacyGetDefinitionProtocol
   | _LegacyResolveVariantProtocol
   | _LegacyFrameworkConfigProtocol,
 ) -> typing.TypeGuard[SemanticsManager]:
-  """Check whether ``obj`` is a genuine ``SemanticsManager`` (excluding ``MagicMock(spec=SemanticsManager)``).
+  """Check whether ``obj`` is an initialized ``SemanticsManager`` (excluding bare subclass mocks).
 
   Args:
       obj: Candidate semantics object.
 
   Returns:
-      ``True`` if ``type(obj)`` is ``SemanticsManager`` or a concrete subclass thereof.
+      ``True`` if ``obj`` is a ``SemanticsManager`` with initialized canonical ``operations`` store.
   """
   from ml_switcheroo.semantics.manager import SemanticsManager as _MgrCls
 
-  return issubclass(type(obj), _MgrCls)
+  return issubclass(type(obj), _MgrCls) and isinstance(obj, _OperationsAttrProtocol)
+
+
+def _has_def_by_id(obj: PartialProtocol) -> typing.TypeGuard[_DefinitionByIdProtocol]:
+  """Return whether ``obj`` exposes ``get_definition_by_id``.
+
+  Args:
+      obj: Candidate semantics stub.
+
+  Returns:
+      ``True`` if ``get_definition_by_id`` is available.
+  """
+  return isinstance(obj, _DefinitionByIdProtocol) or is_mock_with_attr(obj, "get_definition_by_id")
+
+
+def _has_legacy_get_def(obj: PartialProtocol) -> typing.TypeGuard[_LegacyGetDefinitionProtocol]:
+  """Return whether ``obj`` exposes ``get_definition``.
+
+  Args:
+      obj: Candidate semantics stub.
+
+  Returns:
+      ``True`` if ``get_definition`` is available.
+  """
+  return isinstance(obj, _LegacyGetDefinitionProtocol) or is_mock_with_attr(obj, "get_definition")
+
+
+def _has_legacy_resolve_variant(obj: PartialProtocol) -> typing.TypeGuard[_LegacyResolveVariantProtocol]:
+  """Return whether ``obj`` exposes ``resolve_variant``.
+
+  Args:
+      obj: Candidate semantics stub.
+
+  Returns:
+      ``True`` if ``resolve_variant`` is available.
+  """
+  return isinstance(obj, _LegacyResolveVariantProtocol) or is_mock_with_attr(obj, "resolve_variant")
+
+
+def _has_legacy_fw_config(obj: PartialProtocol) -> typing.TypeGuard[_LegacyFrameworkConfigProtocol]:
+  """Return whether ``obj`` exposes ``get_framework_config``.
+
+  Args:
+      obj: Candidate semantics stub.
+
+  Returns:
+      ``True`` if ``get_framework_config`` is available.
+  """
+  return isinstance(obj, _LegacyFrameworkConfigProtocol) or is_mock_with_attr(obj, "get_framework_config")
 
 
 def query_operation(
-  semantics: SemanticsManager | _DefinitionByIdProtocol | None,
+  semantics: SemanticsManager | _DefinitionByIdProtocol | PartialProtocol | None,
   op_name: str,
 ) -> OperationDef | None:
   """Polymorphically query a typed ``OperationDef`` from ``SemanticsManager`` or a test protocol stub.
@@ -671,10 +910,9 @@ def query_operation(
     return None
   if _is_real_semantics_manager(semantics):
     return semantics.get_operation(op_name)
-  try:
-    raw = semantics.get_definition_by_id(op_name)
-  except AttributeError:
+  if not _has_def_by_id(semantics):
     return None
+  raw = semantics.get_definition_by_id(op_name)
   if isinstance(raw, OperationDef):
     return raw
   if isinstance(raw, dict):
@@ -683,7 +921,7 @@ def query_operation(
 
 
 def query_resolve_operation(
-  semantics: SemanticsManager | _LegacyGetDefinitionProtocol | None,
+  semantics: SemanticsManager | _LegacyGetDefinitionProtocol | PartialProtocol | None,
   api_name: str,
 ) -> tuple[str, OperationDef] | None:
   """Resolve ``api_name`` to ``(abstract_id, OperationDef)`` across ``SemanticsManager`` and test mocks.
@@ -699,10 +937,9 @@ def query_resolve_operation(
     return None
   if _is_real_semantics_manager(semantics):
     return semantics.resolve_operation(api_name)
-  try:
-    raw_pair = semantics.get_definition(api_name)
-  except AttributeError:
+  if not _has_legacy_get_def(semantics):
     return None
+  raw_pair = semantics.get_definition(api_name)
   if isinstance(raw_pair, tuple):
     abs_id, raw_details = raw_pair
     coerced = ResolutionEngine._coerce_operation_def(abs_id, raw_details)
@@ -712,7 +949,7 @@ def query_resolve_operation(
 
 
 def query_variant(
-  semantics: SemanticsManager | _LegacyResolveVariantProtocol | None,
+  semantics: SemanticsManager | _LegacyResolveVariantProtocol | PartialProtocol | None,
   op_name: str,
   framework: str,
 ) -> FrameworkVariant | None:
@@ -730,10 +967,9 @@ def query_variant(
     return None
   if _is_real_semantics_manager(semantics):
     return semantics.get_variant(op_name, framework)
-  try:
-    raw = semantics.resolve_variant(op_name, framework)
-  except AttributeError:
+  if not _has_legacy_resolve_variant(semantics):
     return None
+  raw = semantics.resolve_variant(op_name, framework)
   if isinstance(raw, FrameworkVariant):
     return raw
   if isinstance(raw, dict):
@@ -745,7 +981,7 @@ def query_variant(
 
 
 def query_framework_traits(
-  semantics: SemanticsManager | _LegacyFrameworkConfigProtocol | None,
+  semantics: SemanticsManager | _LegacyFrameworkConfigProtocol | PartialProtocol | None,
   framework: str,
 ) -> FrameworkTraits:
   """Polymorphically query typed ``FrameworkTraits`` from ``SemanticsManager`` or a test protocol stub.
@@ -761,10 +997,9 @@ def query_framework_traits(
     return FrameworkTraits()
   if _is_real_semantics_manager(semantics):
     return semantics.get_framework_traits(framework)
-  try:
-    raw = semantics.get_framework_config(framework)
-  except AttributeError:
+  if not _has_legacy_fw_config(semantics):
     return FrameworkTraits()
+  raw = semantics.get_framework_config(framework)
   if isinstance(raw, FrameworkTraits):
     return raw
   if isinstance(raw, dict):

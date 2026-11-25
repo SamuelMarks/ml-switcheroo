@@ -24,7 +24,7 @@ class Trivia(pydantic.BaseModel):
       kind (str): Optional classification of trivia ("whitespace", "comment", "newline").
   """
 
-  model_config = pydantic.ConfigDict(extra="forbid")
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
   text: str = ""
   kind: str = "whitespace"
@@ -76,15 +76,25 @@ class Trivia(pydantic.BaseModel):
 
 @typing.runtime_checkable
 class _TriviaLikeProtocol(typing.Protocol):
-  """Protocol for markup or dialect trivia objects exposing ``content`` and ``kind``.
+  """Protocol for markup or dialect trivia objects exposing ``content`` and ``kind``."""
 
-  Attributes:
-      content: Literal trivia string content.
-      kind: Trivia category identifier.
-  """
+  @property
+  def content(self) -> str:
+    """Return literal trivia string content.
 
-  content: str
-  kind: str
+    Returns:
+        str: Literal trivia string.
+    """
+    ...
+
+  @property
+  def kind(self) -> str:
+    """Return trivia category identifier.
+
+    Returns:
+        str: Trivia category name.
+    """
+    ...
 
 
 TriviaInput: typing.TypeAlias = typing.Sequence[Trivia | _TriviaLikeProtocol | str] | str | None
@@ -107,7 +117,7 @@ class CSTNode(pydantic.BaseModel):
       trailing_trivia (List[Trivia]): Trivia immediately following this node.
   """
 
-  model_config = pydantic.ConfigDict(extra="forbid", arbitrary_types_allowed=True)
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True, arbitrary_types_allowed=True)
 
   leading_trivia: list[Trivia] = pydantic.Field(default_factory=list)
   trailing_trivia: list[Trivia] = pydantic.Field(default_factory=list)

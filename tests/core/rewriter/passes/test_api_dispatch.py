@@ -332,9 +332,9 @@ def test_api_helpers_and_attribute_rewrite_handler_edge_cases() -> None:
     mp.setattr(sem, "is_verified", lambda _op_id: False)
     assert t._get_mapping("torch.abs", silent=False) is None
 
-  # `AttributeRewriteHandler` host whose `source_traits` raises `AttributeError`
+  # `AttributeRewriteHandler` host lacking `source_traits`
   class _NoTraitsHost:
-    """Minimal `AttributeRewriteHost` raising `AttributeError` on `source_traits`."""
+    """Minimal `AttributeRewriteHandler` host lacking `source_traits`."""
 
     def __init__(self) -> None:
       """Initialize context with two scope frames."""
@@ -342,18 +342,6 @@ def test_api_helpers_and_attribute_rewrite_handler_edge_cases() -> None:
       self.context.scope_stack = [set(), set()]
       self.semantics = SemanticsManager(load_defaults=False)
       self.target_framework = "jax"
-
-    @property
-    def source_traits(self) -> StructuralTraits:
-      """Simulate missing `source_traits` property.
-
-      Returns:
-          Never returns; raises `AttributeError`.
-
-      Raises:
-          AttributeError: Always raised.
-      """
-      raise AttributeError("missing source_traits")
 
     def _get_qualified_name(self, _node: cst.BaseExpression) -> str | None:
       """Return fixed qualified name.

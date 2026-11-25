@@ -170,8 +170,7 @@ def test_nvidia_sass_cst_printing_errors_and_transformer_helpers() -> None:
   guard_pred = NvidiaSassPredicate(name="PT", is_guard=True)
   assert "@PT MOV;" in str(NvidiaSassInstruction(opcode="MOV", operands=[], predicate=guard_pred))
   op1 = NvidiaSassImmediate(value=1, is_hex=False)
-  op2 = NvidiaSassImmediate(value=2, is_hex=False)
-  op2.leading_trivia = [Trivia(" ")]
+  op2 = NvidiaSassImmediate(value=2, is_hex=False, leading_trivia=[Trivia(" ")])
   assert "MOV 1 2;" in str(NvidiaSassInstruction(opcode="MOV", operands=[op1, op2]))
   assert ".text a, b" in str(NvidiaSassDirective(name="text", params=["a", "b"]))
 

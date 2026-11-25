@@ -11,6 +11,7 @@ from collections import defaultdict
 
 from ml_switcheroo.config import get_framework_priority_order
 from ml_switcheroo.frameworks import available_frameworks, get_adapter
+from ml_switcheroo.frameworks.base import RegisteredAdapterObject, SupportedTiersBearing
 from ml_switcheroo.sphinx_ext.types import HierarchyMap
 
 if typing.TYPE_CHECKING:
@@ -138,7 +139,7 @@ s_cbranch_scc1 L_GEMM_fc1
   }
 
 
-def _extract_adapter_tiers(adapter: "FrameworkAdapter") -> list[str]:
+def _extract_adapter_tiers(adapter: "FrameworkAdapter | RegisteredAdapterObject") -> list[str]:
   """Return supported semantic tier names for ``adapter``, falling back to all standard tiers.
 
   Args:
@@ -147,10 +148,7 @@ def _extract_adapter_tiers(adapter: "FrameworkAdapter") -> list[str]:
   Returns:
       List of supported tier identifier strings.
   """
-  try:
-    supp_tiers = adapter.supported_tiers
-  except AttributeError:
-    supp_tiers = []
+  supp_tiers = adapter.supported_tiers if isinstance(adapter, SupportedTiersBearing) else []
   return [t.value for t in supp_tiers] if supp_tiers else ["array", "neural", "extras"]
 
 

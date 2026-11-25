@@ -332,9 +332,9 @@ Complex multi-node mutations are handled by registered plugin hooks:
 
 ---
 
-## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.6)
+## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.8)
 
-`ml-switcheroo` integrates with `ml_ecosystem_snapshots` v0.0.6 to prevent hallucinated operations, validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
+`ml-switcheroo` integrates with `ml_ecosystem_snapshots` v0.0.8 and `ml_switcheroo_ir` v0.0.8 (`ProvenGraph`, `ProvenSnapshot`, and `Result`/`Validation` ADTs) to prevent hallucinated operations, validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
 
 ### Snapshot Discovery & Resolution Hierarchy
 
@@ -357,6 +357,46 @@ sequenceDiagram
     GE->>CS: score_compliance(ast, signature)
     CS-->>AST: GroundingReport(is_grounded, diagnostics)
 ```
+
+---
+
+## 🧬 7. Typeclass Matrix, `ProvenGraph` State Machine & `CompileM` Dataflow
+
+`ml-switcheroo` decomposes dialect capabilities, IR invariants, and compiler effects into orthogonal algebraic structures backed by `ml_switcheroo_ir` v0.0.8:
+
+### Orthogonal Dialect Typeclass Matrix (`frameworks/typeclasses.py`)
+
+Rather than forcing non-executable dialects (TikZ, HTML, LaTeX, MLIR, StableHLO, RDNA, SASS) to implement dummy runtime stubs, each adapter exposes an immutable `DialectCapabilities` witness dictionary over independent static `Protocol`s:
+
+| Typeclass / Protocol | Core Members | Runtime Frameworks (`torch`, `jax`, `mlx`, `keras`, `tf`, `numpy`) | IR / ISA / Visual Dialects (`ir`, `mlir`, `stablehlo`, `rdna`, `sass`, `tikz`, `html`, `latex_dsl`) |
+|:---|:---|:---:|:---:|
+| **`DialectIdentity`** | `display_name`, `ui_priority`, `supported_tiers`, `inherits_from` | Required | Required |
+| **`SemanticSpecProvider`** | `definitions`, `specifications`, `structural_traits`, `plugin_traits` | Required | Required |
+| **`PythonImportable`** | `import_alias`, `import_namespaces`, `declared_magic_args` | Optional Witness | `None` |
+| **`ExplicitRng`** | `rng_seed_methods`, `get_rng_split_syntax` | Optional Witness (`jax`, `flax_nnx`) | `None` |
+| **`DevicePlaceable`** | `get_device_syntax`, `get_device_check_syntax` | Optional Witness | `None` |
+| **`Checkpointable`** | `get_weight_load_code`, `get_weight_save_code`, serialization helpers | Optional Witness | `None` |
+| **`HarnessExecutable`** | `test_config`, `harness_imports`, `convert`, `get_to_numpy_code` | Optional Witness | `None` |
+| **`Pretty[A]` / `Eq[A]` / `Ord[A]`** | `PRETTY_CST_NODE`, `PRETTY_MLIR_TYPE`, `ORD_SEMANTIC_TIER` | Lawful Witnesses | Lawful Witnesses |
+
+### `ProvenGraph[Phase]` Phantom State Machine (`core/compiler/proven_pipeline.py`)
+
+Every compiler frontend lifts raw source into `Result[FrontendError, ProvenGraph[SchemaValidPhase]]`, and every compiler backend statically requires `ProvenGraph[AcyclicSortedPhase]`—making code emission from unvalidated or cyclic graphs unrepresentable under `mypy --strict`:
+
+```text
+LogicalGraph
+  └─► lift_schema_valid(...)      ──► Result[SchemaValidationError, ProvenGraph[SchemaValidPhase]]
+        └─► lift_acyclic_sorted(...) ──► Result[TopologicalSortError, ProvenGraph[AcyclicSortedPhase]]
+              ├─► lift_sharding_valid(...)   ──► Result[ShardingError, ProvenGraph[ShardingValidPhase]]
+              └─► lift_snapshot_grounded(...) ──► Result[SnapshotGroundingError, ProvenGraph[GroundedPhase]]
+```
+
+### Pure Compiler Monad (`CompileM[CompileEnv, T, CompileError]`)
+
+Pipeline strategies (`core/strategies.py`), CST Kleisli pipelines (`RewriterPipeline.to_kleisli`), and multi-hop IR/StableHLO routes execute inside `CompileM` (`ReaderT CompileEnv (WriterT DiagnosticLog (Result CompileError))`):
+* **`Reader` (`CompileEnv` / `LexicalRewriteEnv`):** Threads `ASTEngine`, `TraceLogger`, `HookRegistry`, and lexical class scopes (`Reader.local`) without scope-clobbering mutation on nested classes.
+* **`Writer` (`DIAGNOSTIC_LOG_MONOID`):** Monoidally concatenates `Diagnostic`s, `TraceEvent`s, and `ImportReq`s across multi-hop conversions (`Source -> IR/StableHLO -> Target`) on both `Ok` and `Err` outcomes.
+* **`Result` & Applicative `Validation`:** Short-circuits fatal pipeline errors cleanly via `Result` while accumulating complete schema, snapshot, and call-argument violation sets via `Validation`.
 
 ---
 

@@ -32,28 +32,27 @@ def test_html_nodes_emission_and_attributes() -> None:
 
   tag = TagNode(name="div")
   assert tag.emit() == "<div></div>"
-  tag.set_attribute("class", "box")
+  tag = tag.set_attribute("class", "box")
   assert tag.get_attribute("class") == "box"
-  tag.set_attribute("class", "box2")
+  tag = tag.set_attribute("class", "box2")
   assert tag.get_attribute("class") == "box2"
   assert tag.get_attribute("missing") is None
-  tag.remove_attribute("class")
+  tag = tag.remove_attribute("class")
   assert tag.get_attribute("class") is None
-  tag.remove_attribute("missing")
+  tag = tag.remove_attribute("missing")
 
   child = TextNode(content="hi")
-  tag.append_child(child)
+  tag = tag.append_child(child)
   assert tag.emit() == "<div>hi</div>"
-  tag.remove_child(child)
+  tag = tag.remove_child(child)
   assert tag.emit() == "<div></div>"
   with pytest.raises(ValueError, match="not in list"):
     tag.remove_child(child)
 
-  tag.self_closing = True
-  tag.set_attribute("class", "x")
-  tag.attributes[0].leading_trivia = [Trivia(" ")]
+  tag = tag.model_copy(update={"self_closing": True}).set_attribute("class", "x")
+  tag = tag.model_copy(update={"attributes": [tag.attributes[0].model_copy(update={"leading_trivia": [Trivia(" ")]})]})
   assert tag.emit() == '<div class="x"/>'
-  tag.attributes[0].leading_trivia = []
+  tag = tag.model_copy(update={"attributes": [tag.attributes[0].model_copy(update={"leading_trivia": []})]})
   assert tag.emit() == '<div class="x"/>'
 
   arrow = SvgArrow(x1=0, y1=1, x2=2, y2=3, style_class="s-blue", marker_end="url(#m)", parent_style="display:none")
@@ -73,9 +72,9 @@ def test_html_nodes_emission_and_attributes() -> None:
   doc = HtmlDocument(model_name="TestModel")
   assert "TestModel" in doc.emit()
   assert "<!DOCTYPE html>" in doc.emit()
-  doc.children = [GridBox(row=2, css_class="box")]
+  doc = doc.model_copy(update={"children": [GridBox(row=2, css_class="box")]})
   assert "grid-template-rows: 30px repeat(1, 80px);" in doc.emit()
-  doc.children = [TagNode(name="br", self_closing=True)]
+  doc = HtmlDocument(children=[TagNode(name="br", self_closing=True)])
   assert "<br/>" in doc.emit()
 
 

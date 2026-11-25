@@ -8,12 +8,12 @@ import pytest
 from pydantic import JsonValue
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
-from ml_switcheroo.analysis.symbol_types import SymbolType, TensorType
+from ml_switcheroo.analysis.symbol_types import TensorSymbolType, UnknownSymbolType
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.nvidia_sass.backend import NvidiaSassBackend
 from ml_switcheroo.core.compiler.backends.rdna.synthesizer import RdnaBackend
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.core.hooks_registry import clear_hooks, register_hook
 from ml_switcheroo.core.rewriter.calls.pre import handle_pre_checks, resolve_implicit_method
@@ -25,15 +25,16 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 class _NoOpBackend(CompilerBackend):
   """Minimal concrete ``CompilerBackend`` used to verify default ``configure_emission``."""
 
-  def compile(self, graph: LogicalGraph) -> str:
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Return an empty artifact string.
 
     Args:
-        graph: Input logical graph.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
         Empty string.
     """
+    _ = proven
     return ""
 
 
@@ -314,20 +315,20 @@ def test_resolve_implicit_method_all_branches() -> None:
     # 1. SymbolTable non-Tensor symbol hit
     x_call = _parse_call("x.custom_op()")
     assert isinstance(x_call.func, cst.Attribute)
-    with patch.object(sym_table, "get_type", return_value=SymbolType(name="CustomType")):
+    with patch.object(sym_table, "get_type", return_value=UnknownSymbolType(name="CustomType")):
       assert resolve_implicit_method(rewriter, x_call, "x.custom_op") == "CustomType.custom_op"
 
     # SymbolTable hit where mapping is missing falls back to implicit_method_roots
     y_view = _parse_call("y.view(4)")
-    with patch.object(sym_table, "get_type", return_value=SymbolType(name="UnmappedType")):
+    with patch.object(sym_table, "get_type", return_value=UnknownSymbolType(name="UnmappedType")):
       assert resolve_implicit_method(rewriter, y_view, "y.view") == "torch.Tensor.view"
 
-    # SymbolTable TensorType with framework prefix
-    with patch.object(sym_table, "get_type", return_value=TensorType(name="Tensor", framework="torch")):
+    # SymbolTable TensorSymbolType with framework prefix
+    with patch.object(sym_table, "get_type", return_value=TensorSymbolType(framework="torch")):
       assert resolve_implicit_method(rewriter, y_view, "y.view") == "torch.Tensor.view"
 
-    # SymbolTable TensorType with empty framework falls back to Tensor.<method>
-    with patch.object(sym_table, "get_type", return_value=TensorType(name="Tensor", framework="")):
+    # SymbolTable TensorSymbolType with empty framework falls back to Tensor.<method>
+    with patch.object(sym_table, "get_type", return_value=TensorSymbolType(framework="")):
       assert resolve_implicit_method(rewriter, _parse_call("y.unmapped()"), "y.unmapped") is None
 
     # SymbolTable returns None -> implicit roots fallback

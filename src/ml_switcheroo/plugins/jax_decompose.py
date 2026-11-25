@@ -5,12 +5,58 @@ functional Array-API IR namespace discovered dynamically from ``FrameworkAdapter
 traits and ``HookContext.current_variant`` (with zero hardcoded framework paths).
 """
 
+import typing
+
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.enums import SemanticTier
-from ml_switcheroo.frameworks.base import ImportConfig, available_frameworks, get_adapter
+from ml_switcheroo.frameworks.base import (
+  FrameworkAdapter,
+  ImportConfig,
+  InheritanceBearing,
+  RegisteredAdapterObject,
+  available_frameworks,
+  get_adapter,
+  resolve_dialect_capabilities,
+)
 from ml_switcheroo.plugins.utils import create_dotted_name, is_valid_dotted_api, resolve_variant_api
+
+
+@typing.runtime_checkable
+class _ArrayNamespaceBearing(typing.Protocol):
+  """Atomic protocol for adapters exposing `plugin_traits`, `import_namespaces`, and `import_alias`."""
+
+  @property
+  def plugin_traits(self) -> "PluginTraits":
+    """Return dialect `PluginTraits`.
+
+    Returns:
+        `PluginTraits` configuration.
+    """
+    ...
+
+  @property
+  def import_namespaces(self) -> typing.Mapping[str, dict[str, str] | ImportConfig]:
+    """Return namespace configuration mapping.
+
+    Returns:
+        Namespace mapping.
+    """
+    ...
+
+  @property
+  def import_alias(self) -> tuple[str, str]:
+    """Return `(package_path, recommended_alias)` tuple.
+
+    Returns:
+        Import alias tuple.
+    """
+    ...
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.semantics.schema import PluginTraits
 
 
 def _discover_array_ir_namespace(ctx: HookContext) -> str | None:
@@ -27,16 +73,14 @@ def _discover_array_ir_namespace(ctx: HookContext) -> str | None:
     return configured
 
   for fw_name in sorted(available_frameworks()):
-    adapter = get_adapter(fw_name)
-    if adapter is None:
+    adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(fw_name)
+    if adapter is None or not isinstance(adapter, _ArrayNamespaceBearing):
       continue
-    try:
-      traits = adapter.plugin_traits
-      inherits_from = adapter.inherits_from
-      namespaces = adapter.import_namespaces
-      alias_mod = adapter.import_alias[0]
-    except AttributeError:
-      continue
+    caps = resolve_dialect_capabilities(adapter)
+    traits = adapter.plugin_traits
+    inherits_from = adapter.inherits_from if isinstance(adapter, InheritanceBearing) else None
+    namespaces = caps.python_imports.import_namespaces if caps.python_imports is not None else adapter.import_namespaces
+    alias_mod = caps.python_imports.import_alias[0] if caps.python_imports is not None else adapter.import_alias[0]
     if traits.has_numpy_compatible_arrays and traits.requires_explicit_rng and inherits_from is None:
       for ns_path, ns_cfg in namespaces.items():
         is_array_tier = (

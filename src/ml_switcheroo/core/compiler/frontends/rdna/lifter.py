@@ -7,8 +7,19 @@ emitted during compilation to reconstruct the control flow and layer definitions
 
 from ml_switcheroo.core.compiler.frontends.rdna.analysis import RdnaAnalyzer
 from ml_switcheroo.core.compiler.frontends.rdna.cst import RdnaComment, RdnaInstruction, RdnaNode
+from ml_switcheroo.core.compiler.frontends.rdna.parser import RdnaParser
+from ml_switcheroo.core.compiler.ir import (
+  Err,
+  LogicalGraph,
+  Ok,
+  ProvenGraph,
+  Result,
+  SchemaValidPhase,
+)
 from ml_switcheroo.core.compiler.isa.analysis import IsaAnalyzer
 from ml_switcheroo.core.compiler.isa.lifter import IsaLifter
+from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
+from ml_switcheroo.exceptions import FrontendError, MLSwitcherooError
 
 
 class RdnaLifter(IsaLifter[RdnaNode, RdnaInstruction, RdnaComment]):
@@ -27,3 +38,44 @@ class RdnaLifter(IsaLifter[RdnaNode, RdnaInstruction, RdnaComment]):
   INSTRUCTION_TYPE: type[RdnaInstruction] = RdnaInstruction
   ANALYZER_CLS: type[IsaAnalyzer] = RdnaAnalyzer
   ORPHAN_PREFIX: str = "rdna"
+
+
+class RdnaFrontend:
+  """Frontend parsing AMD RDNA assembly text and lifting into ``ProvenGraph[SchemaValidPhase]``.
+
+  Attributes:
+      code: Raw RDNA assembly text.
+  """
+
+  def __init__(self, code: str) -> None:
+    """Initialize ``RdnaFrontend`` with ``code``.
+
+    Args:
+        code: Raw RDNA assembly string.
+    """
+    self.code: str = code
+
+  def parse_to_graph(self) -> LogicalGraph:
+    """Parse RDNA assembly statements and lift into an unverified ``LogicalGraph``.
+
+    Returns:
+        Lifted ``LogicalGraph``.
+    """
+    parsed = RdnaParser(self.code).parse()
+    return RdnaLifter().lift(parsed.statements)
+
+  def lift_to_proven_graph(self) -> Result[FrontendError, ProvenGraph[SchemaValidPhase]]:
+    """Parse RDNA assembly text and mint a ``ProvenGraph[SchemaValidPhase]``.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid assembly and graph schema, or ``Err(FrontendError)``.
+    """
+    try:
+      graph = self.parse_to_graph()
+    except (ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(FrontendError(f"RdnaFrontend failed to parse/lift RDNA source: {exc}"))
+
+    schema_res = lift_schema_valid(graph)
+    if isinstance(schema_res, Ok):
+      return Ok(schema_res.value)
+    return Err(FrontendError(f"RdnaFrontend produced invalid graph schema: {schema_res.error.message}"))

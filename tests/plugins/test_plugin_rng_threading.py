@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import libcst as cst
 
+from ml_switcheroo.frameworks.typeclasses import ExplicitRng
 from ml_switcheroo.plugins.rng_threading import _remove_generator_arg, inject_prng_threading
 
 
@@ -31,7 +32,7 @@ def test_inject_prng_threading_enabled(mock_get_adapter: MagicMock) -> None:
   Args:
       mock_get_adapter: Mock object for get adapter.
   """
-  mock_adapter: MagicMock = MagicMock()
+  mock_adapter: MagicMock = MagicMock(spec=ExplicitRng)
   mock_adapter.get_rng_split_syntax.return_value = "rng, key = jax.random.split(rng)"
   mock_get_adapter.return_value = mock_adapter
 
@@ -89,7 +90,7 @@ def test_inject_prng_threading_no_adapter_or_split(mock_get_adapter: MagicMock) 
   assert cst.Module([]).code_for_node(res_no_adapter) == "dropout(x, key=key)"
 
   # Test split is None or "pass"
-  mock_adapter: MagicMock = MagicMock()
+  mock_adapter: MagicMock = MagicMock(spec=ExplicitRng)
   mock_adapter.get_rng_split_syntax.return_value = "pass"
   mock_get_adapter.return_value = mock_adapter
 

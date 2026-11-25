@@ -279,3 +279,7 @@ def test_harness_injector_leave_if_with_injection() -> None:
   module = cst.parse_module(module_code)
   updated_module = module.visit(injector)
   assert "tgt_inputs[tp] = 42" in updated_module.code
+
+  from ml_switcheroo.testing.harness_generator import HarnessGenerator
+
+  assert HarnessGenerator()._build_dynamic_init("tikz") == ("", "", "pass")

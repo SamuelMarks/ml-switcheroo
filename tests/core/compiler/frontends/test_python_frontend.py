@@ -28,5 +28,5 @@ def test_python_frontend_empty() -> None:
   frontend = PythonFrontend("")
   graph: LogicalGraph = frontend.parse_to_graph()
   assert isinstance(graph, LogicalGraph)
-  assert graph.nodes == {}
-  assert graph.edges == []
+  assert dict(graph.nodes) == {}
+  assert list(graph.edges) == []

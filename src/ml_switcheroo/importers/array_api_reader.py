@@ -18,9 +18,21 @@ from pydantic import JsonValue
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.exceptions import SnapshotLoadError
 from ml_switcheroo.semantics.paths import resolve_snapshots_dir
+from ml_switcheroo.types import PartialProtocol
 from ml_switcheroo.utils.console import log_info, log_warning
 
 ArrayApiOpDef = dict[str, str | list[tuple[str, str]] | list[str] | dict[str, JsonValue]]
+
+
+@typing.runtime_checkable
+class _SliceSubscriptProtocol(typing.Protocol):
+  """Protocol for AST ``Subscript`` nodes exposing ``slice``.
+
+  Attributes:
+      slice: Subscript slice AST expression.
+  """
+
+  slice: ast.AST
 
 
 class ArrayApiSpecImporter:
@@ -346,12 +358,9 @@ class ArrayApiSpecImporter:
     if isinstance(annotation, ast.Subscript):
       # e.g. Optional[int] or Tuple[int, int]
       val = self._parse_annotation(annotation.value)
-      try:
-        slice_node: ast.AST | None = annotation.slice
-      except AttributeError:
-        slice_node = None
+      sub_cand: ast.Subscript | PartialProtocol = annotation
+      slice_node = sub_cand.slice if isinstance(sub_cand, _SliceSubscriptProtocol) else None
       if slice_node is not None:
-        # Handle Tuples
         if isinstance(slice_node, ast.Tuple):
           dims = [self._parse_annotation(e) for e in slice_node.elts]
           inner = ", ".join(dims)

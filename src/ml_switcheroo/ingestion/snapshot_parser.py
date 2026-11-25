@@ -1,16 +1,32 @@
-"""Parser for ml-ecosystem-snapshots Ghost Protocol v2 JSON formats.
+"""Parser for ml-ecosystem-snapshots Ghost Protocol v2 and ProvenSnapshot formats.
 
 This module provides Pydantic models to strictly define the schema of
-`ml-ecosystem-snapshots` Ghost Protocol v2 GhostRefs and v0.0.6 SnapshotEnvelopes
-(including module hierarchy, classes, fields, functions, function arguments with
-types and defaults, and docstrings) and functions to load them into memory.
+`ml-ecosystem-snapshots` Ghost Protocol v2 GhostRefs and v0.0.8 SnapshotEnvelopes /
+ProvenSnapshots (including module hierarchy, classes, fields, functions, function
+arguments with types and defaults, and docstrings) and functions to load them into memory.
 """
 
 import json
 import typing
 from pathlib import Path
 
+from ml_switcheroo_ir import Invalid, Semigroup, Valid, Validation
+from ml_switcheroo_ir.schema.ghost import SnapshotEnvelope
+from ml_switcheroo_ir.typeclasses import traverse_validation
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+
+
+@typing.runtime_checkable
+class WireSerializableSnapshotProtocol(typing.Protocol):
+  """Structural protocol for verified ``ProvenSnapshot`` instances exposing ``to_wire_dict``."""
+
+  def to_wire_dict(self) -> dict[str, JsonValue]:
+    """Serialize verified snapshot payload into a JSON-compatible wire dictionary.
+
+    Returns:
+        JSON-serializable snapshot dictionary.
+    """
+    ...
 
 
 class SnapshotArgument(BaseModel):
@@ -237,3 +253,58 @@ def parse_snapshot_string(json_data: str) -> FrameworkSnapshot:
     return FrameworkSnapshot(**data)
   except ValidationError as e:
     raise ValueError(f"Snapshot data does not match expected schema: {e}") from e
+
+
+def parse_proven_snapshot(snapshot: WireSerializableSnapshotProtocol | SnapshotEnvelope) -> FrameworkSnapshot:
+  """Convert a v0.0.8 ``ProvenSnapshot`` or ``SnapshotEnvelope`` into a ``FrameworkSnapshot``.
+
+  Args:
+      snapshot: ``ProvenSnapshot`` (``WireSerializableSnapshotProtocol``) or ``SnapshotEnvelope`` model.
+
+  Returns:
+      Hydrated ``FrameworkSnapshot`` model.
+
+  Raises:
+      ValueError: If serialized wire data fails ``FrameworkSnapshot`` schema validation.
+  """
+  if isinstance(snapshot, WireSerializableSnapshotProtocol):
+    wire_data: dict[str, JsonValue] = snapshot.to_wire_dict()
+  else:
+    wire_data = snapshot.model_dump(mode="json", exclude_none=True)
+  try:
+    return FrameworkSnapshot.model_validate(wire_data)
+  except ValidationError as e:
+    raise ValueError(f"ProvenSnapshot data does not match expected schema: {e}") from e
+
+
+_GHOST_REF_ERRORS_SEMIGROUP: Semigroup[tuple[str, ...]] = Semigroup(combine=lambda lhs, rhs: lhs + rhs)
+
+
+def validate_ghost_refs(
+  raw_refs: typing.Sequence[typing.Mapping[str, JsonValue]],
+) -> Validation[tuple[str, ...], tuple[SnapshotOperation, ...]]:
+  """Validate a sequence of raw `GhostRef` dictionaries, accumulating all malformed entries via `Validation`.
+
+  Args:
+      raw_refs: Sequence of raw `GhostRef` / operation dictionaries.
+
+  Returns:
+      `Valid(tuple_of_SnapshotOperation)` if all entries conform, or `Invalid(all_errors)`.
+  """
+
+  def _check_one(item: tuple[int, typing.Mapping[str, JsonValue]]) -> Validation[tuple[str, ...], SnapshotOperation]:
+    """Validate a single indexed `GhostRef` dictionary.
+
+    Args:
+        item: `(index, raw_mapping)` pair.
+
+    Returns:
+        `Valid(SnapshotOperation)` or `Invalid` error tuple.
+    """
+    idx, payload = item
+    try:
+      return Valid(SnapshotOperation.model_validate(dict(payload)))
+    except ValidationError as exc:
+      return Invalid((f"GhostRef[{idx}] invalid: {exc}",))
+
+  return traverse_validation(_GHOST_REF_ERRORS_SEMIGROUP, enumerate(raw_refs), _check_one)

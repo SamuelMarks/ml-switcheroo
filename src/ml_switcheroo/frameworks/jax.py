@@ -16,8 +16,9 @@ from types import ModuleType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   GhostRef,
   ImportConfig,
@@ -63,6 +64,15 @@ class JaxCoreAdapter(JAXStackMixin):
   inherits_from: str | None = None
   ui_priority: int = 10
 
+  @property
+  def supported_tiers(self) -> list[SemanticTier]:
+    """Return unrestricted tier filter (`[]`) so JAX accepts array, neural-flavour, and extras tiers.
+
+    Returns:
+        Empty list indicating all standard tiers are eligible.
+    """
+    return []
+
   def __init__(self) -> None:
     """Initialize the JAX adapter.
 
@@ -76,6 +86,23 @@ class JaxCoreAdapter(JAXStackMixin):
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for JAX.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   @property
   def import_alias(self) -> tuple[str, str]:
@@ -286,7 +313,7 @@ class JaxCoreAdapter(JAXStackMixin):
       results.extend(self._scan_jax_activations())
     return results
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input data to a JAX array for verification.
 
     Args:
@@ -304,7 +331,7 @@ class JaxCoreAdapter(JAXStackMixin):
 
     if isinstance(data, (ArrayInterfaceProtocol, list, tuple)):
       try:
-        res: RuntimeTensorOrValue = jnp.array(data)
+        res: LiveRuntimeValue = jnp.array(data)
         return res
       except (TypeError, ValueError, AttributeError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("jnp.array conversion failed: %s", exc)

@@ -12,11 +12,20 @@ The `SymbolTableAnalyzer` visitor populates a `SymbolTable` by tracking:
 4.  **Control Flow**: Handling type ambiguity in branches (Phi nodes) via Union types.
 """
 
+import dataclasses
 import typing
 
 import libcst as cst
 
-from ml_switcheroo.analysis.symbol_types import ModuleType, Scope, SymbolType, TensorType, UnionType
+from ml_switcheroo.analysis.symbol_types import (
+  FunctionSymbolType,
+  ModuleSymbolType,
+  Scope,
+  SymbolType,
+  TensorSymbolType,
+  resolve_tensor_framework,
+  union_symbol_types,
+)
 from ml_switcheroo.core.scanners import get_full_name
 from ml_switcheroo.enums import SemanticTier
 from ml_switcheroo.exceptions import CSTValidationError
@@ -107,7 +116,7 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
     self.current_scope = Scope(parent=self.current_scope, name=f"func_{node.name.value}")
 
   def leave_FunctionDef(self, node: cst.FunctionDef) -> None:
-    """Exit the function scope, restoring the parent scope.
+    """Exit the function scope, restoring the parent scope and recording ``FunctionSymbolType``.
 
     Args:
         node: The FunctionDef CST node representing the function definition.
@@ -118,6 +127,9 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
     if self.current_scope.parent is None:
       raise CSTValidationError("Cannot exit FunctionDef scope: already at root scope.")
     self.current_scope = self.current_scope.parent
+    prefix = self.current_scope.name
+    qual_name = f"{prefix.removeprefix('class_')}.{node.name.value}" if prefix.startswith("class_") else node.name.value
+    self.table.record_type(node, FunctionSymbolType(qualified_name=qual_name))
 
   # --- Control Flow Support ---
 
@@ -266,51 +278,21 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
     return merged
 
   def _make_union(self, t1: SymbolType, t2: SymbolType) -> SymbolType:
-    """Create a deduplicated, flattened UnionType from two given SymbolTypes.
+    """Create a deduplicated, flattened union ``SymbolType`` from two given ``SymbolType``s.
 
     Args:
-        t1: The first SymbolType.
-        t2: The second SymbolType.
+        t1: The first ``SymbolType``.
+        t2: The second ``SymbolType``.
 
     Returns:
-        A UnionType containing the deduplicated and flattened types of both inputs,
-        or a single SymbolType if the types are equivalent.
+        Canonical ``SymbolType`` merged via :func:`union_symbol_types`.
     """
-    if t1 == t2:
-      return t1
-
-    types = []
-
-    def collect(t: SymbolType) -> None:
-      """Recursively extracts and flattens types from nested UnionType instances into a list.
-
-      Args:
-          t: The SymbolType to inspect and collect components from.
-
-      """
-      if isinstance(t, UnionType):
-        types.extend(t.types)
-      else:
-        types.append(t)
-
-    collect(t1)
-    collect(t2)
-
-    # Deduplicate by actual equality, not string representation
-    unique = []
-    for t in types:
-      if t not in unique:
-        unique.append(t)
-
-    if len(unique) == 1:
-      return unique[0]
-
-    return UnionType(unique)
+    return union_symbol_types((t1, t2))
 
   # --- Definition Tracking ---
 
   def leave_Import(self, node: cst.Import) -> None:
-    """Track imported modules and binds their alias names to ModuleType instances in the current scope.
+    """Track imported modules and binds their alias names to ModuleSymbolType instances in the current scope.
 
     Args:
         node: The Import CST node representing the import statement.
@@ -323,7 +305,7 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
         if alias.asname
         else full_path.split(".")[0]
       )
-      self.current_scope.set(bind_name, ModuleType(name="Module", path=full_path))
+      self.current_scope.set(bind_name, ModuleSymbolType(path=full_path))
 
   def leave_ImportFrom(self, node: cst.ImportFrom) -> None:
     """Track relative/from imports and binds imported names in the current scope.
@@ -345,7 +327,7 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
         (alias.asname.name.value if isinstance(alias.asname.name, cst.Name) else "") if alias.asname else import_name
       )
       full_path = f"{base_mod}.{import_name}"
-      self.current_scope.set(bind_name, ModuleType(name="Module", path=full_path))
+      self.current_scope.set(bind_name, ModuleSymbolType(path=full_path))
 
   def leave_Assign(self, node: cst.Assign) -> None:
     """Propagate and binds the inferred type from the right-hand side of an assignment to the targets.
@@ -391,41 +373,36 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
 
     """
     base_type = self.table.get_type(node.value)
-    if isinstance(base_type, ModuleType):
+    if isinstance(base_type, ModuleSymbolType):
       new_path = f"{base_type.path}.{node.attr.value}"
-      self.table.record_type(node, ModuleType(name="Module", path=new_path))
+      self.table.record_type(node, ModuleSymbolType(path=new_path))
 
   def leave_Call(self, node: cst.Call) -> None:
     """Infer and records the return type of a call expression using semantics definitions.
 
-    It handles function calls on modules as well as methods invoked on tensors or union of tensors.
+    It handles function calls on modules/callables as well as methods invoked on tensors or unions of tensors.
 
     Args:
         node: The Call CST node representing the function or method call.
 
     """
-    api_path = None
+    api_path: str | None = None
 
-    # Case A: Called on a Module (e.g. torch.randn)
+    # Case A: Called on a Module or Function (e.g. torch.randn)
     func_type = self.table.get_type(node.func)
-    if isinstance(func_type, ModuleType):
-      api_path = func_type.path
-
-    # Case B: Called on a Tensor (e.g. x.view()) -> Implicit API 'torch.Tensor.view'
-    elif isinstance(node.func, cst.Attribute):
-      receiver_type = self.table.get_type(node.func.value)
-      if isinstance(receiver_type, TensorType):
-        method = node.func.attr.value
-        api_path = f"{receiver_type.framework}.Tensor.{method}"
-      # Handle Unions where ALL branches are Tensors
-      elif isinstance(receiver_type, UnionType):
-        # Heuristic: If ANY option in the union is a Tensor, we treat it as a potential Tensor call.
-        # This helps with weak inference (e.g. Tensor OR None).
-        # We pick the first TensorType to drive API lookup prefix.
-        tensor_opt = next((t for t in receiver_type.types if isinstance(t, TensorType)), None)
-        if tensor_opt is not None:
-          method = node.func.attr.value
-          api_path = f"{tensor_opt.framework}.Tensor.{method}"
+    match func_type:
+      case ModuleSymbolType(path=path):
+        api_path = path
+      case FunctionSymbolType(qualified_name=qualified_name):
+        api_path = qualified_name
+      case _:
+        if isinstance(node.func, cst.Attribute):
+          receiver_type = self.table.get_type(node.func.value)
+          if receiver_type is not None:
+            fw = resolve_tensor_framework(receiver_type)
+            if fw is not None:
+              method = node.func.attr.value
+              api_path = f"{fw}.Tensor.{method}"
 
     if api_path:
       definition = self.semantics.get_definition(api_path)
@@ -450,4 +427,47 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
         }
         if ret_type in ["Tensor", "Array"] or tier_val in tensor_tiers:
           fw_hint = api_path.split(".")[0]
-          self.table.record_type(node, TensorType(name="Tensor", framework=fw_hint))
+          self.table.record_type(node, TensorSymbolType(framework=fw_hint))
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FrozenSymbolTable:
+  """Immutable snapshot of CST-node-to-`SymbolType` bindings produced by `analyze_symbol_table`.
+
+  Attributes:
+      bindings: Immutable tuple of `(cst_node, symbol_type)` bindings.
+  """
+
+  bindings: tuple[tuple[cst.CSTNode, SymbolType], ...] = ()
+
+  def get_type(self, node: cst.CSTNode) -> SymbolType | None:
+    """Look up the `SymbolType` recorded for `node` by object identity or structural equality.
+
+    Args:
+        node: Target LibCST node.
+
+    Returns:
+        Inferred `SymbolType` if present, else `None`.
+    """
+    for bound_node, sym_type in self.bindings:
+      if bound_node is node or bound_node.deep_equals(node):
+        return sym_type
+    return None
+
+
+def analyze_symbol_table(
+  module: cst.Module,
+  semantics: "SemanticsManager",
+) -> FrozenSymbolTable:
+  """Pure functional symbol table inference returning a frozen `FrozenSymbolTable`.
+
+  Args:
+      module: Parsed LibCST `Module` to analyze.
+      semantics: `SemanticsManager` catalog for API return-type inference.
+
+  Returns:
+      Immutable `FrozenSymbolTable`.
+  """
+  analyzer = SymbolTableAnalyzer(semantics)
+  module.visit(analyzer)
+  return FrozenSymbolTable(bindings=tuple(analyzer.table._node_types.items()))

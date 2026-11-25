@@ -9,6 +9,7 @@ Enforces zero usage of:
 - Dynamic ``def __getattr__`` / ``async def __getattr__`` definitions
 - ``typing.Any``, ``typing_extensions.Any``, ``typing.Hashable``, ``collections.abc.Hashable``
 - ``typing.cast``, ``typing_extensions.cast``
+- Standalone ``except AttributeError:`` and ``contextlib.suppress(AttributeError)`` duck-typing probes
 - Module or symbol import aliases attempting to disguise any of the above
 - ``# type: ignore`` comments
 """
@@ -95,6 +96,8 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
       violations: Accumulated formatted lint violation strings.
       module_aliases: Mapping from local alias identifier to canonical imported module path.
       forbidden_aliases: Set of local identifiers bound to forbidden imported symbols.
+      attr_error_aliases: Set of local identifiers bound to ``AttributeError``.
+      suppress_aliases: Set of local identifiers bound to ``contextlib.suppress``.
   """
 
   def __init__(self, file_path: Path) -> None:
@@ -108,6 +111,8 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     self.violations: list[str] = []
     self.module_aliases: dict[str, str] = {}
     self.forbidden_aliases: set[str] = set()
+    self.attr_error_aliases: set[str] = {"AttributeError"}
+    self.suppress_aliases: set[str] = set()
 
   def _record(self, lineno: int, col_offset: int, message: str) -> None:
     """Record a lint violation.
@@ -212,10 +217,50 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
           self.module_aliases[alias.asname or "abc"] = "collections.abc"
     elif module == "builtins":
       self._record_forbidden_aliases(node, "builtins", _FORBIDDEN_BUILTIN_CALLS)
+      for alias in node.names:
+        if alias.name == "AttributeError":
+          self.attr_error_aliases.add(alias.asname or "AttributeError")
+    elif module == "contextlib":
+      for alias in node.names:
+        if alias.name == "suppress":
+          self.suppress_aliases.add(alias.asname or "suppress")
     elif module in _OPERATOR_MODULES:
       self._record_forbidden_aliases(node, module, _FORBIDDEN_OPERATOR_NAMES)
     elif module == "inspect":
       self._record_forbidden_aliases(node, "inspect", frozenset({"getattr_static"}))
+    self.generic_visit(node)
+
+  def _is_attribute_error_expr(self, expr: ast.expr) -> bool:
+    """Return whether ``expr`` references ``AttributeError`` directly or via ``builtins``.
+
+    Args:
+        expr: Candidate AST exception type expression.
+
+    Returns:
+        ``True`` if ``expr`` denotes ``AttributeError``.
+    """
+    if isinstance(expr, ast.Name):
+      return expr.id in self.attr_error_aliases
+    if isinstance(expr, ast.Attribute):
+      return self._resolve_module_expr(expr.value) == "builtins" and expr.attr == "AttributeError"
+    return False
+
+  def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+    """Ban standalone ``except AttributeError:`` blocks used as ``hasattr`` substitutes.
+
+    Args:
+        node: ``ExceptHandler`` AST node.
+    """
+    if node.type is not None:
+      is_single_attr_err = self._is_attribute_error_expr(node.type) or (
+        isinstance(node.type, ast.Tuple) and len(node.type.elts) == 1 and self._is_attribute_error_expr(node.type.elts[0])
+      )
+      if is_single_attr_err:
+        self._record(
+          node.lineno,
+          node.col_offset,
+          "Forbidden 'except AttributeError:' duck-typing fallback; use typing.Protocol or ADT match",
+        )
     self.generic_visit(node)
 
   def _resolve_module_expr(self, expr: ast.expr) -> str | None:
@@ -267,7 +312,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     self.generic_visit(node)
 
   def visit_Call(self, node: ast.Call) -> None:
-    """Check direct calls to forbidden builtins, operator helpers, and direct dunder method invocations.
+    """Check direct calls to forbidden builtins, operator helpers, dunder invocations, and ``suppress(AttributeError)``.
 
     Args:
         node: Call AST node.
@@ -279,9 +324,26 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         or node.func.id in self.forbidden_aliases
       ):
         self._record(node.lineno, node.col_offset, f"Forbidden reflection/cast call '{node.func.id}()'")
+      elif node.func.id in self.suppress_aliases and len(node.args) == 1 and self._is_attribute_error_expr(node.args[0]):
+        self._record(
+          node.lineno,
+          node.col_offset,
+          "Forbidden 'suppress(AttributeError)' duck-typing fallback; use typing.Protocol or ADT match",
+        )
     elif isinstance(node.func, ast.Attribute):
       attr = node.func.attr
-      if len(attr) > 4 and attr.startswith("__") and attr.endswith("__"):
+      if (
+        attr == "suppress"
+        and self._resolve_module_expr(node.func.value) == "contextlib"
+        and len(node.args) == 1
+        and self._is_attribute_error_expr(node.args[0])
+      ):
+        self._record(
+          node.lineno,
+          node.col_offset,
+          "Forbidden 'suppress(AttributeError)' duck-typing fallback; use typing.Protocol or ADT match",
+        )
+      elif len(attr) > 4 and attr.startswith("__") and attr.endswith("__"):
         is_super = (
           isinstance(node.func.value, ast.Call)
           and isinstance(node.func.value.func, ast.Name)

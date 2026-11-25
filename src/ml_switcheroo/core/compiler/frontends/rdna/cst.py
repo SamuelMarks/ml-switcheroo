@@ -328,11 +328,11 @@ class RdnaMemory(IsaMemory, RdnaOperand):
         trailing_trivia: Optional trailing trivia.
     """
     super().__init__(
+      base=base if base is not None else c_VGPR(0),
+      offset=offset,
       leading_trivia=leading_trivia if leading_trivia is not None else [],
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
-    self.base = base if base is not None else c_VGPR(0)
-    self.offset = offset
 
   def to_text(self) -> str:
     """Render the memory operand.

@@ -16,7 +16,15 @@ import pytest
 from pydantic import JsonValue
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable, SymbolTableAnalyzer
-from ml_switcheroo.analysis.symbol_types import ModuleType, Scope, SymbolType, TensorType, UnionType
+from ml_switcheroo.analysis.symbol_types import (
+  FunctionSymbolType,
+  ModuleType,
+  Scope,
+  SymbolType,
+  TensorType,
+  UnionType,
+  UnknownSymbolType,
+)
 from ml_switcheroo.semantics.manager import SemanticsManager
 
 
@@ -58,10 +66,10 @@ nn.Conv2d(1, 1, 1)
   tree.visit(analyzer)
 
   scope: Scope = analyzer.current_scope
-  assert scope.get("torch") == ModuleType(path="torch", name="Module")
-  assert scope.get("nn") == ModuleType(path="torch.nn", name="Module")
-  assert scope.get("jnp") == ModuleType(path="jax.numpy", name="Module")
-  assert scope.get("lax") == ModuleType(path="jax.lax", name="Module")
+  assert scope.get("torch") == ModuleType(path="torch")
+  assert scope.get("nn") == ModuleType(path="torch.nn")
+  assert scope.get("jnp") == ModuleType(path="jax.numpy")
+  assert scope.get("lax") == ModuleType(path="jax.lax")
 
 
 def test_symbol_table_analyzer_assignments() -> None:
@@ -363,7 +371,7 @@ def test_symbol_table_analyzer_union_call() -> None:
         func = call_val.func
         if isinstance(func, cst.Attribute):
           x_node: cst.BaseExpression = func.value
-          u: UnionType = UnionType(types=[TensorType(framework="torch"), ModuleType(path="sys")])
+          u: UnionType = UnionType(members=frozenset({TensorType(framework="torch"), ModuleType(path="sys")}))
           analyzer.table.record_type(x_node, u)
 
   tree.visit(analyzer)
@@ -420,7 +428,7 @@ def test_make_union_len_one() -> None:
   """
   analyzer: SymbolTableAnalyzer = SymbolTableAnalyzer(SemanticsManager())
   t1: TensorType = TensorType(framework="torch")
-  u2: UnionType = UnionType([t1])
+  u2: UnionType = UnionType(frozenset({t1}))
   res: SymbolType = analyzer._make_union(t1, u2)
   assert isinstance(res, TensorType)
   assert res == t1
@@ -569,11 +577,11 @@ y.conjugate()
 def test_symbol_table_412() -> None:
   """Test the non-Tensor call branch in detail.
 
-  Manually injects an empty base `SymbolType` and verifies the analyzer handles
+  Manually injects an empty base `UnknownSymbolType` and verifies the analyzer handles
   calling a method (`x.conjugate()`) on it without throwing an attribute error.
   """
   analyzer = SymbolTableAnalyzer(SemanticsManager())
-  analyzer.current_scope.symbols["x"] = SymbolType()
+  analyzer.current_scope.symbols["x"] = UnknownSymbolType()
   node = cst.ensure_type(cst.parse_expression("x.conjugate()"), cst.Call)
   analyzer.visit_Call(node)
   assert analyzer.table.get_type(node) is None
@@ -643,8 +651,8 @@ else:
   sym: SymbolType | None = analyzer.current_scope.get("x")
   assert isinstance(sym, UnionType)
   assert len(sym.types) == 2
-  assert ModuleType(name="Module", path="torch.nn") in sym.types
-  assert TensorType(name="Tensor", framework="torch") in sym.types
+  assert ModuleType(path="torch.nn") in sym.types
+  assert TensorType(framework="torch") in sym.types
 
 
 def test_while_loop(analyzer: SymbolTableAnalyzer) -> None:
@@ -663,8 +671,8 @@ while True:
   sym: SymbolType | None = analyzer.current_scope.get("x")
   assert isinstance(sym, UnionType)
   assert len(sym.types) == 2
-  assert ModuleType(name="Module", path="torch.nn") in sym.types
-  assert TensorType(name="Tensor", framework="torch") in sym.types
+  assert ModuleType(path="torch.nn") in sym.types
+  assert TensorType(framework="torch") in sym.types
 
 
 def test_while_loop_else(analyzer: SymbolTableAnalyzer) -> None:
@@ -685,8 +693,8 @@ else:
   sym: SymbolType | None = analyzer.current_scope.get("x")
   assert isinstance(sym, UnionType)
   assert len(sym.types) == 2
-  assert ModuleType(name="Module", path="torch.nn") in sym.types
-  assert TensorType(name="Tensor", framework="torch") in sym.types
+  assert ModuleType(path="torch.nn") in sym.types
+  assert TensorType(framework="torch") in sym.types
 
 
 def test_ifexp_partial(analyzer: SymbolTableAnalyzer) -> None:
@@ -734,7 +742,7 @@ def test_make_union_same(analyzer: SymbolTableAnalyzer) -> None:
   Args:
       analyzer (SymbolTableAnalyzer): The mocked analyzer fixture.
   """
-  t1: TensorType = TensorType("Tensor", "torch")
+  t1: TensorType = TensorType("torch")
   res: SymbolType = analyzer._make_union(t1, t1)
   assert res == t1
 
@@ -745,9 +753,9 @@ def test_make_union_nested(analyzer: SymbolTableAnalyzer) -> None:
   Args:
       analyzer (SymbolTableAnalyzer): The mocked analyzer fixture.
   """
-  t1: TensorType = TensorType("Tensor", "torch")
-  m1: ModuleType = ModuleType("Module", "torch.nn")
-  u1: UnionType = UnionType([t1, m1])
+  t1: TensorType = TensorType("torch")
+  m1: ModuleType = ModuleType("torch.nn")
+  u1: UnionType = UnionType(frozenset({t1, m1}))
   res: SymbolType = analyzer._make_union(u1, t1)
   assert isinstance(res, UnionType)
   assert len(res.types) == 2
@@ -759,9 +767,9 @@ def test_make_union_dedup_single(analyzer: SymbolTableAnalyzer) -> None:
   Args:
       analyzer (SymbolTableAnalyzer): The mocked analyzer fixture.
   """
-  t1: TensorType = TensorType("Tensor", "torch")
-  t2: TensorType = TensorType("Tensor", "torch")
-  u1: UnionType = UnionType([t1])
+  t1: TensorType = TensorType("torch")
+  t2: TensorType = TensorType("torch")
+  u1: UnionType = UnionType(frozenset({t1}))
   res: SymbolType = analyzer._make_union(u1, t2)
   assert isinstance(res, TensorType)
   assert res.framework == "torch"
@@ -912,11 +920,30 @@ def test_union_no_tensor(analyzer: SymbolTableAnalyzer) -> None:
       analyzer (SymbolTableAnalyzer): The mocked analyzer fixture.
   """
   x_node: cst.BaseExpression = cst.parse_expression("x")
-  u_type: UnionType = UnionType([ModuleType("Module", "torch.nn")])
+  u_type: UnionType = UnionType(frozenset({ModuleType("torch.nn")}))
   analyzer.table.record_type(x_node, u_type)
   call_node: cst.Call = cst.Call(func=cst.Attribute(value=x_node, attr=cst.Name("view")))
   analyzer.leave_Call(call_node)
   assert analyzer.table.get_type(call_node) is None
+
+
+def test_call_on_function_symbol_type(analyzer: SymbolTableAnalyzer) -> None:
+  """Test call return-type inference when the callee is recorded as ``FunctionSymbolType``.
+
+  Args:
+      analyzer (SymbolTableAnalyzer): The mocked analyzer fixture.
+  """
+  fn_node: cst.BaseExpression = cst.Name("randn_fn")
+  analyzer.table.record_type(fn_node, FunctionSymbolType(qualified_name="torch.randn"))
+  call_node: cst.Call = cst.Call(func=fn_node)
+  analyzer.leave_Call(call_node)
+  assert analyzer.table.get_type(call_node) == TensorType(framework="torch")
+
+  fn_empty: cst.BaseExpression = cst.Name("anon_fn")
+  analyzer.table.record_type(fn_empty, FunctionSymbolType(qualified_name=""))
+  call_empty: cst.Call = cst.Call(func=fn_empty)
+  analyzer.leave_Call(call_empty)
+  assert analyzer.table.get_type(call_empty) is None
 
 
 def test_call_on_non_tensor_non_union(analyzer: SymbolTableAnalyzer) -> None:
@@ -931,3 +958,7 @@ def test_call_on_non_tensor_non_union(analyzer: SymbolTableAnalyzer) -> None:
   call_node: cst.Call = cst.Call(func=cst.Attribute(value=x_node, attr=cst.Name("some_method")))
   analyzer.leave_Call(call_node)
   assert analyzer.table.get_type(call_node) is None
+
+  untracked_call: cst.Call = cst.Call(func=cst.Attribute(value=cst.Name("untracked"), attr=cst.Name("some_method")))
+  analyzer.leave_Call(untracked_call)
+  assert analyzer.table.get_type(untracked_call) is None

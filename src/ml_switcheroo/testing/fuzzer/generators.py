@@ -13,14 +13,14 @@ import typing
 import numpy as np
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 
 
-def generate_scalar_int(constraints: typing.Mapping[str, RuntimeTensorOrValue]) -> int:
+def generate_scalar_int(constraints: typing.Mapping[str, LiveRuntimeValue]) -> int:
   """Generate a random integer within constrained bounds.
 
   Args:
-      constraints (Mapping[str, RuntimeTensorOrValue]): Dictionary containing optional 'min' and 'max'.
+      constraints (Mapping[str, LiveRuntimeValue]): Dictionary containing optional 'min' and 'max'.
 
   Returns:
       int: A random integer.
@@ -34,11 +34,11 @@ def generate_scalar_int(constraints: typing.Mapping[str, RuntimeTensorOrValue]) 
   return random.randint(min_v, max_v)
 
 
-def generate_scalar_float(constraints: typing.Mapping[str, RuntimeTensorOrValue]) -> float:
+def generate_scalar_float(constraints: typing.Mapping[str, LiveRuntimeValue]) -> float:
   """Generate a random float within constrained bounds.
 
   Args:
-      constraints (Mapping[str, RuntimeTensorOrValue]): Dictionary containing optional 'min' and 'max'.
+      constraints (Mapping[str, LiveRuntimeValue]): Dictionary containing optional 'min' and 'max'.
 
   Returns:
       float: A random float.
@@ -79,14 +79,14 @@ NumpyScalar: typing.TypeAlias = (
 def generate_array(
   type_lbl: str,
   shape: tuple[int, ...],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue],
+  constraints: typing.Mapping[str, LiveRuntimeValue],
 ) -> np.ndarray[tuple[int, ...], np.dtype[NumpyScalar]]:
   """Generate a random NumPy array bounded by constraints.
 
   Args:
       type_lbl (str): General type category ('float', 'int', 'bool').
       shape (Tuple[int, ...]): The shape of the array.
-      constraints (Mapping[str, RuntimeTensorOrValue]): Constraints like 'min', 'max', 'dtype'.
+      constraints (Mapping[str, LiveRuntimeValue]): Constraints like 'min', 'max', 'dtype'.
 
   Returns:
       np.ndarray: The generated array.
@@ -208,7 +208,7 @@ def make_broadcastable_shape(base_shape: tuple[int, ...], salt: int = 0) -> tupl
 
 
 def generate_symbolic_callable(
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None = None,
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None = None,
 ) -> typing.Callable[[JsonValue], JsonValue]:
   """Generate a symbolic callable conforming to constraints.
 

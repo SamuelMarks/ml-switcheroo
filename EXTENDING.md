@@ -145,6 +145,22 @@ class MyLibAdapter:
     return [SemanticTier.ARRAY_API, SemanticTier.NEURAL]
 ```
 
+### Composable Capability Typeclasses (`DialectCapabilities`)
+
+Adapters only need to implement the protocols relevant to their dialect (`src/ml_switcheroo/frameworks/typeclasses.py`):
+
+* **Required Core Typeclasses (all dialects, including IR/ISA/Visual):**
+  * `DialectIdentity`: `display_name`, `ui_priority`, `supported_tiers`, `inherits_from`.
+  * `SemanticSpecProvider`: `definitions`, `specifications`, `structural_traits`, `plugin_traits`, `get_tiered_examples`, `get_doc_url`.
+* **Optional Runtime Capability Witnesses (exposed via `capabilities: DialectCapabilities`):**
+  * `PythonImportable`: `import_alias`, `import_namespaces`, `declared_magic_args` (consumed by `ImportFixer`).
+  * `ExplicitRng`: `rng_seed_methods`, `get_rng_split_syntax` (consumed by `rng_threading`).
+  * `DevicePlaceable`: `get_device_syntax`, `get_device_check_syntax` (consumed by `device_allocator` and `device_checks`).
+  * `Checkpointable`: `get_serialization_imports`, `get_serialization_syntax`, `get_weight_conversion_imports`, `get_weight_load_code`, `get_weight_save_code` (consumed by `convert-weights` and `io_handler`).
+  * `HarnessExecutable`: `test_config`, `harness_imports`, `get_harness_init_code`, `get_to_numpy_code`, `get_tensor_to_numpy_expr`, `convert` (consumed by `verify` and `HarnessGenerator`).
+
+Non-runtime dialects (such as `TikzAdapter`, `MlirAdapter`, `StableHloAdapter`, `RdnaAdapter`, and `NvidiaSassAdapter`) implement `DialectIdentity` + `SemanticSpecProvider` with `DialectCapabilities()` (`None` for runtime slots)—eliminating dummy no-op stubs while enabling static capability checking via `get_checkpointable(fw)` and `get_harness_executable(fw)`.
+
 ---
 
 ## 🧠 3. Plugin System (Custom Code)

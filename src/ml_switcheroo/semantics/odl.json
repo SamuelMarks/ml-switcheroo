@@ -45908,8 +45908,8 @@
       "jax": {
         "api": "jax.numpy.divide",
         "args": {
-          "x1": "x1",
-          "x2": "x2"
+          "x1": "x",
+          "x2": "y"
         }
       },
       "paxml": {
@@ -55541,8 +55541,8 @@
       "jax": {
         "api": "jax.numpy.atan2",
         "args": {
-          "input": "x1",
-          "other": "x2"
+          "input": "x",
+          "other": "y"
         }
       },
       "keras": {
@@ -58151,8 +58151,8 @@
       "jax": {
         "api": "jax.numpy.bitwise_right_shift",
         "args": {
-          "x": "x1",
-          "y": "x2"
+          "x": "x",
+          "y": "y"
         }
       },
       "keras": {
@@ -63707,8 +63707,8 @@
       "jax": {
         "api": "jax.numpy.divide",
         "args": {
-          "input": "x1",
-          "other": "x2"
+          "input": "x",
+          "other": "y"
         }
       },
       "keras": {
@@ -76462,8 +76462,8 @@
       "jax": {
         "api": "jax.numpy.mod",
         "args": {
-          "x1": "x1",
-          "x2": "x2"
+          "x1": "x",
+          "x2": "y"
         }
       },
       "keras": {
@@ -81158,8 +81158,8 @@
       "jax": {
         "api": "jax.numpy.pow",
         "args": {
-          "x1": "x1",
-          "x2": "x2"
+          "x1": "x",
+          "x2": "y"
         }
       },
       "keras": {
@@ -82751,8 +82751,8 @@
       "jax": {
         "api": "jax.numpy.mod",
         "args": {
-          "input": "x1",
-          "other": "x2"
+          "input": "x",
+          "other": "y"
         }
       },
       "keras": {
@@ -89377,8 +89377,8 @@
       "jax": {
         "api": "jax.numpy.divide",
         "args": {
-          "input": "x1",
-          "other": "x2"
+          "input": "x",
+          "other": "y"
         }
       },
       "keras": {

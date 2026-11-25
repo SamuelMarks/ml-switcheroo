@@ -235,11 +235,11 @@ class NvidiaSassMemory(IsaMemory, NvidiaSassOperand):
         trailing_trivia: Optional trailing trivia.
     """
     super().__init__(
+      base=base,
+      offset=offset,
       leading_trivia=leading_trivia if leading_trivia is not None else [],
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
-    self.base = base
-    self.offset = offset
 
   def to_text(self) -> str:
     """Render the memory operand to its literal text.
@@ -301,10 +301,10 @@ class NvidiaSassInstruction(IsaInstruction, NvidiaSassNode):
     super().__init__(
       opcode=opcode,
       operands=list(operands) if operands is not None else [],
+      predicate=predicate,
       leading_trivia=leading_trivia if leading_trivia is not None else [],
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
-    self.predicate = predicate
 
   def _post_init(self) -> None:
     """Validate instruction post-initialization.

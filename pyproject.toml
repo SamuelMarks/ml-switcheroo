@@ -213,6 +213,8 @@ exclude_also = [
     "if __name__ == .__main__.:",
     "if typing.TYPE_CHECKING:",
     "if TYPE_CHECKING:",
+    "case _ as unreachable:",
+    "(?:typing\\.|typing_extensions\\.)?assert_never\\(",
 ]
 
 [tool.interrogate]
@@ -240,5 +242,6 @@ warn_untyped_fields = true
 [tool.uv]
 override-dependencies = [
     "cdd @ https://github.com/offscale/cdd-python/releases/download/v0.0.99rc46/cdd-0.0.99rc46-py3-none-any.whl",
-    "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.6/ml_switcheroo_ir-0.0.6-py3-none-any.whl",
+    "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.8/ml_switcheroo_ir-0.0.8-py3-none-any.whl",
+    "ml_ecosystem_snapshots @ https://github.com/SamuelMarks/ml-ecosystem-snapshots/releases/download/v0.0.8/ml_ecosystem_snapshots-0.0.8-py3-none-any.whl",
 ]

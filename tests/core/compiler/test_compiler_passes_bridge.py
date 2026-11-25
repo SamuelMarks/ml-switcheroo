@@ -42,16 +42,14 @@ def _build_sample_graph() -> LogicalGraph:
   g.nodes["add2"] = LogicalNode(id="add2", op_type="Add", shape_metadata=(2, 4), dtype=DType.float32)
   g.nodes["dead_node"] = LogicalNode(id="dead_node", op_type="Relu", shape_metadata=(2, 4))
   g.nodes["out"] = LogicalNode(id="out", op_type="Output", shape_metadata=(2, 4), dtype=DType.float32)
-  g.edges.extend(
-    [
-      LogicalEdge(source="in_x", target="add1"),
-      LogicalEdge(source="c1", target="add1"),
-      LogicalEdge(source="in_x", target="add2"),
-      LogicalEdge(source="c1", target="add2"),
-      LogicalEdge(source="add1", target="out"),
-      LogicalEdge(source="c2", target="dead_node"),
-    ]
-  )
+  g.edges = [
+    LogicalEdge(source="in_x", target="add1", target_idx=0),
+    LogicalEdge(source="c1", target="add1", target_idx=1),
+    LogicalEdge(source="in_x", target="add2", target_idx=0),
+    LogicalEdge(source="c1", target="add2", target_idx=1),
+    LogicalEdge(source="add1", target="out", target_idx=0),
+    LogicalEdge(source="c2", target="dead_node", target_idx=0),
+  ]
   g.inputs = ["in_x"]
   g.outputs = ["out"]
   return g
@@ -343,3 +341,39 @@ def compute(x):
     ),
   )
   assert "scale = 6" in optimized
+
+
+def test_build_optimization_endo_and_cyclic_fallback() -> None:
+  """Verify `build_optimization_endo` composes `Endo` passes and `_sync_graph_with_pure_pass` handles cycles."""
+  from ml_switcheroo_ir import Endo
+
+  from ml_switcheroo.core.compiler.compiler_passes import (
+    CONDITIONAL_DCE_PASS,
+    OPTIMIZATION_LEVEL_ENDO_TABLE,
+    build_optimization_endo,
+  )
+
+  base_endo = build_optimization_endo(OptimizationLevel.O2)
+  assert base_endo is OPTIMIZATION_LEVEL_ENDO_TABLE[OptimizationLevel.O2]
+
+  extra: Endo[LogicalGraph] = Endo(app=lambda g: g)
+  composed_endo = build_optimization_endo(OptimizationLevel.O1, extra_endos=(extra,))
+  sample = _build_sample_graph()
+  transformed = composed_endo.app(sample)
+  assert "dead_node" not in transformed.nodes
+
+  no_out_sample = _build_sample_graph()
+  no_out_sample.outputs = []
+  assert "dead_node" in CONDITIONAL_DCE_PASS.apply(no_out_sample).nodes
+  _, o1_no_out_passes = run_multi_pass_optimizer(no_out_sample, opt_level=OptimizationLevel.O1)
+  assert "eliminate_dead_nodes" not in o1_no_out_passes
+
+  # Cyclic graph triggers fallback inside _sync_graph_with_pure_pass
+  cyclic = LogicalGraph(
+    name="CyclicNet",
+    nodes={"a": LogicalNode("a", "Add"), "b": LogicalNode("b", "Add")},
+    edges=[LogicalEdge("a", "b"), LogicalEdge("b", "a")],
+    outputs=["b"],
+  )
+  opt_cyclic, _ = run_multi_pass_optimizer(cyclic, opt_level=OptimizationLevel.O1)
+  assert "a" in opt_cyclic.nodes

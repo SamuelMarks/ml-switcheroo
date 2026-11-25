@@ -64,3 +64,23 @@ def test_transform_checkpoint_keys_already_injected() -> None:
   transform_checkpoint_keys(node, ctx)
 
   assert preamble_injector.called is False
+
+
+def test_transform_checkpoint_keys_non_checkpointable_target() -> None:
+  """Verify `transform_checkpoint_keys` skips non-`Checkpointable` registered dialects."""
+  from ml_switcheroo.config import RuntimeConfig
+
+  node = cst.ensure_type(cst.parse_expression("model.load_state_dict(state)"), cst.Call)
+  preamble_injector = MagicMock()
+  cfg = RuntimeConfig(source_framework="torch", target_framework="tikz")
+  ctx = HookContext(semantics=MagicMock(), config=cfg, preamble_injector=preamble_injector)
+
+  res = transform_checkpoint_keys(node, ctx)
+  assert res is node
+  assert preamble_injector.called is False
+
+  jax_cfg = RuntimeConfig(source_framework="torch", target_framework="jax")
+  jax_ctx = HookContext(semantics=MagicMock(), config=jax_cfg, preamble_injector=preamble_injector)
+  jax_res = cst.ensure_type(transform_checkpoint_keys(node, jax_ctx), cst.Call)
+  assert jax_res is not node
+  assert preamble_injector.called is True

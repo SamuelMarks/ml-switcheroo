@@ -71,29 +71,45 @@ def test_html_backend_helpers_layout_and_compilation() -> None:
     nodes={"n1": LogicalNode("n1", "add"), "n2": LogicalNode("n2", "add")},
   )
 
-  class _GreenBox(GridBox):
-    """`GridBox` subclass mutating `'box b'` into `'box g'` upon initialization."""
+  import pydantic
 
-    def model_post_init(self, _ctx: None) -> None:
-      """Mutate `css_class` when `'box b'` is present.
+  class _GreenBox(GridBox):
+    """`GridBox` subclass overriding `'box b'` into `'box g'` upon validation."""
+
+    @pydantic.field_validator("css_class", mode="after")
+    @classmethod
+    def _override_blue_to_green(cls, v: str) -> str:
+      """Convert `'box b'` CSS classes into `'box g'`.
 
       Args:
-          _ctx: Pydantic post-init context.
+          v: Validated CSS class string.
+
+      Returns:
+          Overridden CSS class string.
       """
-      if "box b" in self.css_class:
-        self.css_class = "box g"
+      return "box g" if "box b" in v else v
 
   class _MismatchBox(GridBox):
-    """`GridBox` subclass mutating row-2 blue boxes to `row = 999`."""
+    """`GridBox` subclass overriding row-2 blue boxes to `row = 999`."""
 
-    def model_post_init(self, _ctx: None) -> None:
-      """Mutate `row` when `css_class == 'box b'` and `row == 2`.
+    @pydantic.model_validator(mode="before")
+    @classmethod
+    def _override_row_two(
+      cls,
+      data: dict[str, int | str | list[html_mod.SvgArrow] | None],
+    ) -> dict[str, int | str | list[html_mod.SvgArrow] | None]:
+      """Override row-2 `'box b'` entries to `row = 999`.
 
       Args:
-          _ctx: Pydantic post-init context.
+          data: Raw initialization mapping passed to `GridBox`.
+
+      Returns:
+          Updated initialization mapping.
       """
-      if self.css_class == "box b" and self.row == 2:
-        self.row = 999
+      out = dict(data)
+      if out.get("css_class") == "box b" and out.get("row") == 2:
+        out["row"] = 999
+      return out
 
   with patch.object(html_mod, "GridBox", _GreenBox):
     assert len(backend._layout_graph(two_add)) >= 2

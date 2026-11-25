@@ -40,8 +40,7 @@ class _RawSassOperand(NvidiaSassOperand):
     Args:
         raw: Raw operand text.
     """
-    super().__init__()
-    self.raw = raw
+    super().__init__(raw=raw)
 
   def to_text(self) -> str:
     """Return `self.raw`.

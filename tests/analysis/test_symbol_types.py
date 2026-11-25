@@ -1,116 +1,152 @@
-"""Test module for SymbolType data structures.
+"""Test module for sealed SymbolType algebraic data types, catamorphisms, and Scope."""
 
-This module validates the correctness of the symbol type classes (`SymbolType`, `TensorType`,
-`ModuleType`, `UnionType`, and `Scope`) used by the SymbolTableAnalyzer to track and compare
-type states during AST traversal.
-"""
+from __future__ import annotations
 
-from ml_switcheroo.analysis.symbol_types import ModuleType, Scope, SymbolType, TensorType, UnionType
+import dataclasses
+
+from ml_switcheroo.analysis.symbol_types import (
+  EQ_SYMBOL_TYPE,
+  PRETTY_SYMBOL_TYPE,
+  FunctionSymbolType,
+  ModuleSymbolType,
+  Scope,
+  SymbolType,
+  TensorSymbolType,
+  UnionSymbolType,
+  UnknownSymbolType,
+  contains_tensor_symbol,
+  fold_symbol_type,
+  render_symbol_type,
+  resolve_tensor_framework,
+  symbol_types_equal,
+  union_symbol_types,
+)
 
 
-def test_symbol_type() -> None:
-  """Test basic generic SymbolType behavior.
+def test_unknown_symbol_type_and_immutability() -> None:
+  """Verify ``UnknownSymbolType`` defaults, string rendering, equality, and immutability."""
+  sym1 = UnknownSymbolType()
+  sym2 = UnknownSymbolType(name="Unknown")
+  sym3 = UnknownSymbolType(name="int")
 
-  Verifies that base `SymbolType` instances with identical names compare as equal,
-  and differ from instances with other names or entirely different object types.
-  """
-  sym1: SymbolType = SymbolType()
-  sym1.name = "Unknown"
-
-  sym2: SymbolType = SymbolType()
-  sym2.name = "Unknown"
-
-  sym3: SymbolType = SymbolType()
-  sym3.name = "Other"
-
+  assert sym1.name == "Unknown"
   assert str(sym1) == "Unknown"
+  assert str(sym3) == "int"
   assert sym1 == sym2
   assert sym1 != sym3
-  non_sym: SymbolType | str = "Not a SymbolType"
-  assert sym1 != non_sym
+  assert symbol_types_equal(sym1, sym2) is True
+  assert symbol_types_equal(sym1, sym3) is False
+  assert EQ_SYMBOL_TYPE.eq(sym1, sym2) is True
+  assert PRETTY_SYMBOL_TYPE.render(sym3) == "int"
+  assert dataclasses.replace(sym1, name="ok") == UnknownSymbolType(name="ok")
+  assert hash(sym1) == hash(sym2)
 
 
-def test_tensor_type() -> None:
-  """Test framework-specific TensorType behavior.
+def test_tensor_module_and_function_symbol_types() -> None:
+  """Verify ``TensorSymbolType``, ``ModuleSymbolType``, and ``FunctionSymbolType`` invariants."""
+  t_torch = TensorSymbolType(framework="torch")
+  t_jax = TensorSymbolType(framework="jax")
+  t_empty = TensorSymbolType(framework="")
 
-  Verifies that `TensorType` correctly stores the framework name, automatically sets
-  its base name to "Tensor", and implements equality such that tensors from the
-  same framework are equal, but tensors from different frameworks are not.
-  """
-  t1: TensorType = TensorType(framework="torch")
-  t2: TensorType = TensorType(framework="torch")
-  t3: TensorType = TensorType(framework="jax")
+  assert t_torch.name == "Tensor"
+  assert str(t_torch) == "Tensor[torch]"
+  assert str(t_empty) == "Tensor"
+  assert t_torch != t_jax
 
-  assert t1.name == "Tensor"
-  assert t1 == t2
-  assert t1 != t3
-  non_tensor: SymbolType | str = "Not a TensorType"
-  assert t1 != non_tensor
+  m_nn = ModuleSymbolType(path="torch.nn")
+  m_empty = ModuleSymbolType(path="")
+  assert m_nn.name == "Module"
+  assert str(m_nn) == "Module[torch.nn]"
+  assert str(m_empty) == "Module"
 
-
-def test_module_type() -> None:
-  """Test ModuleType behavior for imported libraries.
-
-  Verifies that `ModuleType` correctly tracks the import path (e.g. `torch.nn`),
-  automatically sets its base name to "Module", and checks equality based on the path.
-  """
-  m1: ModuleType = ModuleType(path="torch.nn")
-  m2: ModuleType = ModuleType(path="torch.nn")
-  m3: ModuleType = ModuleType(path="jax.numpy")
-
-  assert m1.name == "Module"
-  assert m1 == m2
-  assert m1 != m3
-  non_mod: SymbolType | str = "Not a ModuleType"
-  assert m1 != non_mod
+  f_sin = FunctionSymbolType(qualified_name="torch.sin")
+  f_empty = FunctionSymbolType(qualified_name="")
+  assert f_sin.name == "Function"
+  assert str(f_sin) == "Function[torch.sin]"
+  assert str(f_empty) == "Function"
 
 
-def test_union_type() -> None:
-  """Test UnionType behavior for merged branch states.
+def test_union_symbol_types_semilattice_laws() -> None:
+  """Verify flattening, bottom absorption, deduplication, and singleton collapse."""
+  bot = UnknownSymbolType()
+  t_torch = TensorSymbolType(framework="torch")
+  t_jax = TensorSymbolType(framework="jax")
+  m_nn = ModuleSymbolType(path="torch.nn")
+  custom = UnknownSymbolType(name="int")
 
-  Verifies the string representation and equality logic of `UnionType`. Because
-  equality is currently based on the set of the string representations of its
-  member types, a Union of a PyTorch Tensor and a JAX Tensor (both stringifying
-  to "Tensor") evaluates as equal to a Union containing only one of them.
-  """
-  t_torch: TensorType = TensorType(framework="torch")
-  t_jax: TensorType = TensorType(framework="jax")
+  assert union_symbol_types(()) == bot
+  assert union_symbol_types((bot, bot)) == bot
+  assert union_symbol_types((bot, t_torch)) == t_torch
+  assert union_symbol_types((t_torch, bot)) == t_torch
+  assert union_symbol_types((t_torch, t_torch)) == t_torch
 
-  u1: UnionType = UnionType(types=[t_torch, t_jax])
-  u2: UnionType = UnionType(types=[t_jax, t_torch])
-  u3: UnionType = UnionType(types=[t_torch])
+  u_ab = union_symbol_types((t_torch, t_jax))
+  u_ba = union_symbol_types((t_jax, t_torch))
+  assert isinstance(u_ab, UnionSymbolType)
+  assert u_ab.name == "Union"
+  assert u_ab == u_ba
+  assert u_ab.types == (t_jax, t_torch)
+  assert str(u_ab) == "Union[Tensor[jax], Tensor[torch]]"
 
-  assert str(u1) == "Union[Tensor]"  # they both evaluate to "Tensor" string
-  assert u1 == u2  # they contain same string representations
-  assert u1 == u3  # Wait, is u1 == u3 because the string repr is just "Tensor"?
-  # Let's check the eq implementation: return set(str(t) for t in self.types) == set(str(t) for t in other.types)
-  # Yes, since both are "Tensor", the set is {"Tensor"}. So they are equal.
-
-  non_union: SymbolType | str = "Not a UnionType"
-  assert u1 != non_union
+  # Associativity & nested union flattening
+  u_left = union_symbol_types((union_symbol_types((t_torch, m_nn)), custom))
+  u_right = union_symbol_types((t_torch, union_symbol_types((m_nn, custom))))
+  assert u_left == u_right
+  assert isinstance(u_left, UnionSymbolType)
+  assert len(u_left.members) == 3
 
 
-def test_scope() -> None:
-  """Test hierarchical Scope resolution.
+def test_fold_contains_tensor_and_resolve_framework() -> None:
+  """Verify ``fold_symbol_type``, ``contains_tensor_symbol``, and ``resolve_tensor_framework``."""
+  t_torch = TensorSymbolType(framework="torch")
+  t_jax = TensorSymbolType(framework="jax")
+  t_empty = TensorSymbolType(framework="")
+  m_nn = ModuleSymbolType(path="torch.nn")
+  f_fn = FunctionSymbolType(qualified_name="pkg.fn")
+  u_no_tensor = union_symbol_types((m_nn, f_fn))
+  u_with_tensor = union_symbol_types((t_torch, t_jax, m_nn))
 
-  Verifies that a child `Scope` can correctly set and get its own local symbols,
-  and transparently fall back to its parent `Scope` when looking up symbols
-  that exist only in higher scopes. Also verifies that `snapshot()` only returns
-  the local symbols.
-  """
-  root: Scope = Scope(name="root")
-  root.set("x", TensorType(framework="torch"))
+  assert contains_tensor_symbol(UnknownSymbolType()) is False
+  assert contains_tensor_symbol(m_nn) is False
+  assert contains_tensor_symbol(f_fn) is False
+  assert contains_tensor_symbol(t_torch) is True
+  assert contains_tensor_symbol(u_no_tensor) is False
+  assert contains_tensor_symbol(u_with_tensor) is True
 
-  child: Scope = Scope(parent=root, name="child")
-  child.set("y", TensorType(framework="jax"))
+  assert resolve_tensor_framework(UnknownSymbolType()) is None
+  assert resolve_tensor_framework(t_empty) is None
+  assert resolve_tensor_framework(m_nn) is None
+  assert resolve_tensor_framework(f_fn) is None
+  assert resolve_tensor_framework(u_no_tensor) is None
+  assert resolve_tensor_framework(t_torch) == "torch"
+  assert resolve_tensor_framework(u_with_tensor) == "jax"
 
-  assert root.get("x") == TensorType(framework="torch")
+  depth = fold_symbol_type(
+    u_with_tensor,
+    on_unknown=lambda _u: 1,
+    on_tensor=lambda _t: 1,
+    on_module=lambda _m: 1,
+    on_function=lambda _f: 1,
+    on_union=lambda child_depths: 1 + max(child_depths),
+  )
+  assert depth == 2
+  assert render_symbol_type(f_fn) == "Function[pkg.fn]"
+
+
+def test_scope_hierarchy_and_snapshot() -> None:
+  """Verify lexical ``Scope`` lookup, parent delegation, and local ``snapshot()``."""
+  root = Scope(name="root")
+  root.set("x", TensorSymbolType(framework="torch"))
+
+  child = Scope(parent=root, name="child")
+  child.set("y", TensorSymbolType(framework="jax"))
+
+  assert root.get("x") == TensorSymbolType(framework="torch")
   assert root.get("y") is None
 
-  assert child.get("x") == TensorType(framework="torch")
-  assert child.get("y") == TensorType(framework="jax")
+  assert child.get("x") == TensorSymbolType(framework="torch")
+  assert child.get("y") == TensorSymbolType(framework="jax")
   assert child.get("z") is None
 
   snap: dict[str, SymbolType] = child.snapshot()
-  assert snap["y"] == TensorType(framework="jax")
-  assert "x" not in snap
+  assert snap == {"y": TensorSymbolType(framework="jax")}

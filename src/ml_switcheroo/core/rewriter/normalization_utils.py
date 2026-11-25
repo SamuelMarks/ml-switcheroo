@@ -11,9 +11,11 @@ import json
 import typing
 
 import libcst as cst
+from ml_switcheroo_ir import Invalid, Valid, Validation
+from ml_switcheroo_ir.typeclasses import collect_unit_validations, tuple_monoid
 from pydantic import JsonValue
 
-from ml_switcheroo.core.dsl import ParameterDef
+from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, ParameterDef
 from ml_switcheroo.enums import RuntimeTensorOrValue
 
 
@@ -133,7 +135,13 @@ def _extract_std_arg_specs(
   variadic_arg_name: str | None = None
 
   for item in std_args_raw:
-    if isinstance(item, dict):
+    if isinstance(item, ParameterDef):
+      std_args_order.append(item.name)
+      if item.is_variadic:
+        variadic_arg_name = item.name
+      if "default" in item.model_fields_set:
+        defaults_map[item.name] = item.default
+    elif isinstance(item, dict):
       name = item.get("name")
       if isinstance(name, str) and name:
         std_args_order.append(name)
@@ -335,27 +343,68 @@ class _NormalizationMaps:
   should_inject_defaults: bool
 
 
+def _extract_source_arg_map(
+  op_details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
+  source_framework: str,
+) -> dict[str, str]:
+  """Extract ``{std_arg: src_arg}`` mapping from typed ``OperationDef`` or raw details dictionary.
+
+  Args:
+      op_details: Typed ``OperationDef`` or standard operation mapping.
+      source_framework: Source framework identifier.
+
+  Returns:
+      Dictionary mapping canonical parameter names to source parameter names.
+  """
+  if isinstance(op_details, OperationDef):
+    src_var = op_details.variants.get(source_framework)
+    if src_var is not None and src_var.args:
+      return {str(k): str(v) for k, v in src_var.args.items() if v is not None}
+    return {}
+
+  raw_variants = op_details.get("variants", {})
+  source_variant = raw_variants.get(source_framework, {}) if isinstance(raw_variants, dict) else {}
+  raw_src_args = source_variant.get("args", {}) if isinstance(source_variant, dict) else {}
+  return {str(k): str(v) for k, v in raw_src_args.items() if v is not None} if isinstance(raw_src_args, dict) else {}
+
+
 def _build_normalization_maps(
-  op_details: typing.Mapping[str, RuntimeTensorOrValue],
-  target_impl: typing.Mapping[str, RuntimeTensorOrValue],
+  op_details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
+  target_impl: FrameworkVariant | typing.Mapping[str, RuntimeTensorOrValue],
   source_framework: str,
 ) -> _NormalizationMaps:
   """Extract typed argument mapping configurations from ``op_details`` and ``target_impl``.
 
   Args:
-      op_details: Standard operation definition mapping.
-      target_impl: Target framework variant configuration mapping.
+      op_details: Typed ``OperationDef`` or standard operation definition mapping.
+      target_impl: Typed ``FrameworkVariant`` or target framework variant mapping.
       source_framework: Source framework key.
 
   Returns:
       Populated ``_NormalizationMaps`` configuration bundle.
   """
-  raw_variants = op_details.get("variants", {})
-  source_variant = raw_variants.get(source_framework, {}) if isinstance(raw_variants, dict) else {}
-  raw_src_args = source_variant.get("args", {}) if isinstance(source_variant, dict) else {}
-  source_arg_map = (
-    {str(k): str(v) for k, v in raw_src_args.items() if v is not None} if isinstance(raw_src_args, dict) else {}
-  )
+  source_arg_map = _extract_source_arg_map(op_details, source_framework)
+  lib_to_std = {v: k for k, v in source_arg_map.items()}
+
+  if isinstance(target_impl, FrameworkVariant):
+    tgt_args: dict[str, str | None] = (
+      {str(k): (str(v) if v is not None else None) for k, v in target_impl.args.items()} if target_impl.args else {}
+    )
+    tgt_vals: dict[str, JsonValue] = (
+      {str(k): (dict(v) if isinstance(v, dict) else v) for k, v in target_impl.arg_values.items()}
+      if target_impl.arg_values
+      else {}
+    )
+    return _NormalizationMaps(
+      lib_to_std=lib_to_std,
+      target_arg_map=tgt_args,
+      target_val_map=tgt_vals,
+      pack_target_kw=target_impl.pack_to_tuple if target_impl.pack_to_tuple else None,
+      pack_as_type=target_impl.pack_as.value,
+      target_inject_map=dict(target_impl.inject_args) if target_impl.inject_args else {},
+      kwargs_map=dict(target_impl.kwargs_map) if target_impl.kwargs_map else {},
+      should_inject_defaults=bool(target_impl.inject_defaults),
+    )
 
   raw_tgt_args = target_impl.get("args", {})
   target_arg_map = (
@@ -370,7 +419,7 @@ def _build_normalization_maps(
   raw_kwargs_map = target_impl.get("kwargs_map", {})
 
   return _NormalizationMaps(
-    lib_to_std={v: k for k, v in source_arg_map.items()},
+    lib_to_std=lib_to_std,
     target_arg_map=target_arg_map,
     target_val_map=dict(raw_val_map) if isinstance(raw_val_map, dict) else {},
     pack_target_kw=str(raw_pack_kw) if isinstance(raw_pack_kw, str) and raw_pack_kw else None,
@@ -525,8 +574,8 @@ def _emit_ordered_target_args(
 def normalize_arguments(
   original_node: cst.Call,
   updated_node: cst.Call,
-  op_details: typing.Mapping[str, RuntimeTensorOrValue],
-  target_impl: typing.Mapping[str, RuntimeTensorOrValue],
+  op_details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
+  target_impl: FrameworkVariant | typing.Mapping[str, RuntimeTensorOrValue],
   source_framework: str,
   is_module_alias_fn: typing.Callable[[cst.BaseExpression], bool],
 ) -> list[cst.Arg]:
@@ -537,11 +586,8 @@ def normalize_arguments(
   Args:
       original_node: The original call node from the source AST.
       updated_node: The updated call node being processed.
-      op_details: A dictionary containing details of the standard operation, including
-          standard arguments (`std_args`) and variants (`variants`).
-      target_impl: A dictionary containing configuration details for the target
-          implementation, including argument mappings (`args`), default values (`arg_values`),
-          injected arguments (`inject_args`), and packing settings (`pack_to_tuple`).
+      op_details: Typed ``OperationDef`` or dictionary containing details of the standard operation.
+      target_impl: Typed ``FrameworkVariant`` or dictionary containing target implementation details.
       source_framework: The name of the source framework (e.g., 'pytorch', 'tensorflow', 'jax').
       is_module_alias_fn: A function or callable used to determine if a node represents
           a module alias or namespace.
@@ -550,9 +596,12 @@ def normalize_arguments(
       A list of LibCST Argument (`cst.Arg`) nodes aligned, named, and formatted
       for the target framework's implementation.
   """
-  raw_std_args = op_details.get("std_args", [])
-  std_args_seq = raw_std_args if isinstance(raw_std_args, (list, tuple)) else []
-  std_args_order, defaults_map, variadic_arg_name = _extract_std_arg_specs(std_args_seq)
+  if isinstance(op_details, OperationDef):
+    std_args_order, defaults_map, variadic_arg_name = _extract_std_arg_specs(op_details.std_args)
+  else:
+    raw_std_args = op_details.get("std_args", [])
+    std_args_seq = raw_std_args if isinstance(raw_std_args, (list, tuple)) else []
+    std_args_order, defaults_map, variadic_arg_name = _extract_std_arg_specs(std_args_seq)
   maps = _build_normalization_maps(op_details, target_impl, source_framework)
 
   found_args: dict[str, cst.Arg] = {}
@@ -597,3 +646,60 @@ def normalize_arguments(
     new_args_list[-1] = new_args_list[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
 
   return new_args_list
+
+
+def validate_call_arguments(
+  args: typing.Sequence[cst.Arg],
+  op_details: OperationDef,
+) -> Validation[tuple[str, ...], tuple[cst.Arg, ...]]:
+  """Validate call `args` against `op_details.std_args`, accumulating all errors via `Validation`.
+
+  Args:
+      args: Sequence of LibCST call arguments to validate.
+      op_details: Canonical `OperationDef` specification.
+
+  Returns:
+      `Valid(tuple_of_args)` when all arguments conform, or `Invalid(all_errors)`.
+  """
+  std_names: list[str] = []
+  has_variadic = False
+  for spec in op_details.std_args:
+    if isinstance(spec, ParameterDef):
+      std_names.append(spec.name)
+      if spec.is_variadic:
+        has_variadic = True
+    else:
+      std_names.append(spec)
+
+  known_set = frozenset(std_names)
+  seen_keywords: set[str] = set()
+  positional_count = 0
+  checks: list[Validation[tuple[str, ...], None]] = []
+
+  for idx, arg in enumerate(args):
+    if arg.star in ("*", "**"):
+      checks.append(Valid(None))
+      continue
+    if arg.keyword is not None:
+      kw = arg.keyword.value
+      if kw in seen_keywords:
+        checks.append(Invalid((f"Duplicate keyword argument '{kw}' at position {idx}.",)))
+      else:
+        seen_keywords.add(kw)
+        if known_set and kw not in known_set and not has_variadic:
+          checks.append(Invalid((f"Unknown keyword argument '{kw}' for '{op_details.operation}'.",)))
+        else:
+          checks.append(Valid(None))
+    else:
+      positional_count += 1
+      if not has_variadic and std_names and positional_count > len(std_names):
+        checks.append(
+          Invalid((f"Positional argument {idx} exceeds arity {len(std_names)} for '{op_details.operation}'.",))
+        )
+      else:
+        checks.append(Valid(None))
+
+  errors: tuple[str, ...] = collect_unit_validations(tuple_monoid(), checks)
+  if not errors:
+    return Valid(tuple(args))
+  return Invalid(errors)

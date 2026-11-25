@@ -16,15 +16,51 @@ import libcst as cst
 from pydantic import JsonValue
 
 from ml_switcheroo.config import RuntimeConfig
+from ml_switcheroo.core.dsl import FrameworkVariant, ImportReq, OperationDef, UnsupportedRewrite
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.core.rewriter.calls.utils import is_neural_on_math_backend
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.tracer import get_tracer
 from ml_switcheroo.enums import RuntimeTensorOrValue
-from ml_switcheroo.semantics.schema import StructuralTraits
+from ml_switcheroo.semantics.resolution import query_resolve_operation, query_variant
+from ml_switcheroo.semantics.schema import FrameworkTraits, StructuralTraits
+from ml_switcheroo.types import PartialProtocol
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+@typing.runtime_checkable
+class _FrameworkTraitsStoreProtocol(typing.Protocol):
+  """Protocol for semantics objects exposing canonical ``framework_traits``."""
+
+  @property
+  def framework_traits(self) -> typing.Mapping[str, FrameworkTraits]:
+    """Return canonical framework traits mapping.
+
+    Returns:
+        Mapping from framework ID to ``FrameworkTraits``.
+    """
+    ...
+
+
+def _is_non_empty_variant(variant: FrameworkVariant) -> bool:
+  """Return whether ``variant`` represents a concrete or custom-messaged rewrite rather than empty ``{}``.
+
+  Args:
+      variant: Validated ``FrameworkVariant`` instance.
+
+  Returns:
+      ``True`` unless ``variant`` is a bare ``UnsupportedRewrite(missing_message=None)`` with no metadata.
+  """
+  if not isinstance(variant.rewrite, UnsupportedRewrite):
+    return True
+  return (
+    variant.rewrite.missing_message is not None
+    or bool(variant.required_imports)
+    or variant.min_version is not None
+    or variant.max_version is not None
+  )
 
 
 @typing.runtime_checkable
@@ -186,6 +222,34 @@ class ApiPassState:
     return any(var_name in scope for scope in reversed(self.context.scope_stack))
 
 
+@typing.runtime_checkable
+class _FrameworkConfigsBearingProtocol(typing.Protocol):
+  """Protocol for semantics objects exposing ``framework_configs``."""
+
+  @property
+  def framework_configs(self) -> typing.Mapping[str, dict[str, JsonValue]]:
+    """Return per-framework configuration mappings.
+
+    Returns:
+        Mapping of framework keys to config dicts.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _KeyOriginsBearingProtocol(typing.Protocol):
+  """Protocol for semantics objects exposing ``_key_origins``."""
+
+  @property
+  def _key_origins(self) -> typing.Mapping[str, str]:
+    """Return operation-to-tier origin mapping.
+
+    Returns:
+        Tier origin mapping.
+    """
+    ...
+
+
 class MappingResolver:
   """Collaborator resolving CST expressions, aliases, semantic mappings, and signature injections.
 
@@ -310,10 +374,8 @@ class MappingResolver:
 
     sem = self.state.semantics
     if sem is not None:
-      try:
-        configs = sem.framework_configs
-      except AttributeError:
-        configs = {}
+      sem_cand: SemanticsManager | PartialProtocol = sem
+      configs = sem_cand.framework_configs if isinstance(sem_cand, _FrameworkConfigsBearingProtocol) else {}
       for fw_key, conf in configs.items():
         known_roots.add(fw_key)
         alias_conf = conf.get("alias")
@@ -402,6 +464,84 @@ class MappingResolver:
       return node.with_changes(body=cst.IndentedBlock(body=new_stmts))
     return node
 
+  def _report_missing_or_unmapped(
+    self,
+    name: str,
+    abstract_id: str | None,
+    *,
+    silent: bool,
+    reporter: typing.Callable[[str], None],
+  ) -> None:
+    """Emit strict-mode diagnostics when ``name`` is absent or lacks a target variant.
+
+    Args:
+        name: Source API name.
+        abstract_id: Resolved abstract operation ID, or ``None`` if absent from semantics.
+        silent: Whether diagnostics are suppressed.
+        reporter: Callback recording failure diagnostics.
+    """
+    if silent or not self.state.strict_mode:
+      return
+    if abstract_id is None:
+      root = name.split(".")[0]
+      if root == self.state.source_framework or (self.state.context.alias_map and root in self.state.context.alias_map):
+        reporter(f"API '{name}' not found in semantics.")
+      return
+
+    sem_cand_strict: SemanticsManager | PartialProtocol = self.state.semantics
+    origins = sem_cand_strict._key_origins if isinstance(sem_cand_strict, _KeyOriginsBearingProtocol) else {}
+    tier = origins.get(abstract_id)
+    if is_neural_on_math_backend(tier, self.state.target_framework):
+      reporter(
+        f"Cannot map neural network abstraction '{name}' directly to pure math backend "
+        f"'{self.state.target_framework}'. Use a framework like Flax or Keras."
+      )
+    else:
+      reporter(f"No mapping available for '{name}' -> '{self.state.target_framework}'")
+
+  def resolve_typed_mapping(
+    self,
+    name: str,
+    silent: bool = False,
+    *,
+    report_failure_fn: typing.Callable[[str], None] | None = None,
+  ) -> tuple[str, OperationDef, FrameworkVariant] | None:
+    """Resolve ``name`` directly to ``(abstract_id, OperationDef, FrameworkVariant)`` without dict round-tripping.
+
+    Args:
+        name: Fully qualified source API name.
+        silent: When ``True``, suppresses failure reporting on unmapped or unverified APIs.
+        report_failure_fn: Optional callback override used to record failure messages.
+
+    Returns:
+        Tuple of ``(abstract_id, op_def, target_variant)`` if resolved and verified, else ``None``.
+    """
+    reporter = report_failure_fn if report_failure_fn is not None else self.state.report_failure
+    sem = self.state.semantics
+    lookup = query_resolve_operation(sem, name)
+    if lookup is None:
+      self._report_missing_or_unmapped(name, None, silent=silent, reporter=reporter)
+      return None
+
+    abstract_id, op_def = lookup
+    if not sem.is_verified(abstract_id):
+      if not silent:
+        reporter(f"Skipped '{name}': Marked unsafe by verification report.")
+      return None
+
+    target_variant = query_variant(sem, abstract_id, self.state.target_framework)
+    if target_variant is not None and _is_non_empty_variant(target_variant):
+      target_api = target_variant.api if target_variant.api is not None else "Plugin Logic"
+      get_tracer().log_match(
+        source_api=name,
+        target_api=target_api,
+        abstract_op=abstract_id,
+      )
+      return (abstract_id, op_def, target_variant)
+
+    self._report_missing_or_unmapped(name, abstract_id, silent=silent, reporter=reporter)
+    return None
+
   def get_mapping(
     self,
     name: str,
@@ -423,13 +563,7 @@ class MappingResolver:
     sem = self.state.semantics
     lookup = sem.get_definition(name)
     if not lookup:
-      is_known_source_prefix = False
-      root = name.split(".")[0]
-      if root == self.state.source_framework or (self.state.context.alias_map and root in self.state.context.alias_map):
-        is_known_source_prefix = True
-
-      if self.state.strict_mode and is_known_source_prefix and not silent:
-        reporter(f"API '{name}' not found in semantics.")
+      self._report_missing_or_unmapped(name, None, silent=silent, reporter=reporter)
       return None
 
     abstract_id, _ = lookup
@@ -450,27 +584,30 @@ class MappingResolver:
       )
       return dict(target_impl)
 
-    if self.state.strict_mode and not silent:
-      try:
-        origins = sem._key_origins
-      except AttributeError:
-        origins = {}
-      tier = origins.get(abstract_id)
-      if is_neural_on_math_backend(tier, self.state.target_framework):
-        reporter(
-          f"Cannot map neural network abstraction '{name}' directly to pure math backend "
-          f"'{self.state.target_framework}'. Use a framework like Flax or Keras."
-        )
-      else:
-        reporter(f"No mapping available for '{name}' -> '{self.state.target_framework}'")
+    self._report_missing_or_unmapped(name, abstract_id, silent=silent, reporter=reporter)
     return None
 
-  def handle_variant_imports(self, variant: typing.Mapping[str, RuntimeTensorOrValue]) -> None:
+  def handle_variant_imports(
+    self,
+    variant: FrameworkVariant | typing.Mapping[str, RuntimeTensorOrValue],
+  ) -> None:
     """Inject ``required_imports`` declared on ``variant`` into the active ``HookContext``.
 
     Args:
-        variant: Target variant mapping dictionary.
+        variant: Validated ``FrameworkVariant`` or target variant mapping dictionary.
     """
+    if isinstance(variant, FrameworkVariant):
+      for req in variant.required_imports:
+        if isinstance(req, ImportReq):
+          stmt = f"import {req.module} as {req.alias}" if req.alias else f"import {req.module}"
+        else:
+          clean_req = req.strip()
+          if not clean_req:
+            continue
+          stmt = clean_req if clean_req.startswith(("import", "from")) else f"import {clean_req}"
+        self.state.context.hook_context.inject_preamble(stmt)
+      return
+
     raw_reqs = variant.get("required_imports", [])
     if not isinstance(raw_reqs, list):
       return
@@ -503,6 +640,11 @@ class MappingResolver:
     known_bases = self.state.known_module_bases
     if known_bases is None:
       known_bases = set()
+      sem_cand: SemanticsManager | PartialProtocol = self.state.semantics
+      if isinstance(sem_cand, _FrameworkTraitsStoreProtocol):
+        for traits_model in sem_cand.framework_traits.values():
+          if traits_model.traits is not None and traits_model.traits.module_base:
+            known_bases.add(traits_model.traits.module_base)
       for config in self.state.semantics.framework_configs.values():
         traits = config.get("traits")
         if traits:

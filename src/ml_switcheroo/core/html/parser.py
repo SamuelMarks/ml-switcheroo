@@ -34,8 +34,6 @@ class InternalHtmlParser(BaseHTMLParser):
       else:
         attributes.append(AttributeNode(name=k, value=v, quote_style='"'))
 
-    node = TagNode(name=tag, attributes=attributes, children=[])
-
     void_elements = {
       "area",
       "base",
@@ -52,8 +50,8 @@ class InternalHtmlParser(BaseHTMLParser):
       "track",
       "wbr",
     }
+    node = TagNode(name=tag, attributes=attributes, children=[], self_closing=tag in void_elements)
     if tag in void_elements:
-      node.self_closing = True
       self._append_node(node)
     else:
       self.stack.append(node)
@@ -70,8 +68,8 @@ class InternalHtmlParser(BaseHTMLParser):
         self.stack = self.stack[:i]
 
         node = closed_nodes[0]
-        for unclosed in closed_nodes[1:]:
-          node.children.append(unclosed)
+        if len(closed_nodes) > 1:
+          node = node.model_copy(update={"children": [*node.children, *closed_nodes[1:]]})
 
         self._append_node(node)
         break
@@ -125,7 +123,7 @@ class InternalHtmlParser(BaseHTMLParser):
             or directly to the root children if the stack is empty.
     """
     if self.stack:
-      self.stack[-1].children.append(node)
+      self.stack[-1] = self.stack[-1].append_child(node)
     else:
       self.root_children.append(node)
 

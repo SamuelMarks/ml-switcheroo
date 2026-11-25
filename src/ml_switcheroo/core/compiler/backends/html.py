@@ -13,7 +13,13 @@ import typing
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode, topological_sort
+from ml_switcheroo.core.compiler.ir import (
+  AcyclicSortedPhase,
+  LogicalGraph,
+  LogicalNode,
+  ProvenGraph,
+  topological_sort,
+)
 from ml_switcheroo.core.html.nodes import GridBox as GridBox
 from ml_switcheroo.core.html.nodes import HtmlDocument as HtmlDocument
 from ml_switcheroo.core.html.nodes import SvgArrow as SvgArrow
@@ -23,7 +29,13 @@ if typing.TYPE_CHECKING:
 
 
 class HtmlBackend(CompilerBackend):
-  """Orchestrate the conversion of Logical Graphs to the HTML visual DSL."""
+  """Orchestrate the conversion of Logical Graphs to the HTML visual DSL.
+
+  Attributes:
+      ALLOW_CYCLE_FALLBACK: Permits cycle-resilient layout ordering on visual diagrams.
+  """
+
+  ALLOW_CYCLE_FALLBACK: bool = True
 
   # Layout Constants
   ROW_HEIGHT = 80
@@ -36,18 +48,19 @@ class HtmlBackend(CompilerBackend):
         semantics: Unused semantics manager (for protocol compatibility).
 
     """
+    super().__init__(semantics=semantics)
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the graph into an HTML string document.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into an HTML string document.
 
     Args:
-        graph: The logical graph.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
         HTML string.
-
     """
-    children = self._layout_graph(graph)
+    children = self._layout_nodes(proven.ordered_nodes)
+    graph = proven.graph
     model_name = graph.name if graph.name and graph.name != "GeneratedNet" else "ConvNet"
     doc = HtmlDocument(model_name=model_name, children=children)
     return doc.to_html()
@@ -161,7 +174,7 @@ class HtmlBackend(CompilerBackend):
     return SvgArrow(x1=0, y1=0, x2=0, y2=0)
 
   def _layout_graph(self, graph: LogicalGraph) -> list[GridBox]:
-    """Calculate grid positions for nodes.
+    """Calculate grid positions for nodes in ``graph``.
 
     Args:
         graph: The logical graph.
@@ -169,8 +182,18 @@ class HtmlBackend(CompilerBackend):
     Returns:
         A list of GridBox elements representing the layout.
     """
+    return self._layout_nodes(topological_sort(graph))
+
+  def _layout_nodes(self, ordered: typing.Sequence[LogicalNode]) -> list[GridBox]:
+    """Calculate grid positions for topologically ordered ``LogicalNode`` entries.
+
+    Args:
+        ordered: Topologically ordered sequence of ``LogicalNode`` items.
+
+    Returns:
+        A list of GridBox elements representing the layout.
+    """
     boxes = []
-    ordered = topological_sort(graph)
     current_row = 2  # Row 1 is Headers
     last_blue_row = -1  # Track last operation box
 

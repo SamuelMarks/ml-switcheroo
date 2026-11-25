@@ -4,7 +4,15 @@ import libcst as cst
 
 from ml_switcheroo.core.dsl import Rule as _Rule
 from ml_switcheroo.core.rewriter.calls.dispatch import evaluate_dispatch_rules
-from ml_switcheroo.enums import LogicOp, SemanticTier
+from ml_switcheroo.discovery.inspector import is_inspection_object
+from ml_switcheroo.enums import (
+  InspectedSymbol,
+  LiveRuntimeValue,
+  LogicOp,
+  OdlSpecValue,
+  SemanticTier,
+  ShapeProtocol,
+)
 from ml_switcheroo.semantics.merging import TIER_PRECEDENCE, infer_tier_from_priority
 
 
@@ -59,3 +67,31 @@ def test_enums_member_access_and_behavioral_dispatch() -> None:
 
   call_list = cst.ensure_type(cst.parse_expression("fn([1, 2])"), cst.Call)
   assert evaluate_dispatch_rules(rewriter, call_list, [rules[8]], {"std_args": ["shape"]}) == "api.list_shape"
+
+
+class _ShapedDummy:
+  """Minimal runtime object satisfying `ShapeProtocol`."""
+
+  @property
+  def shape(self) -> tuple[int, ...]:
+    """Return fixed 2D tensor shape tuple.
+
+    Returns:
+        Fixed `(2, 3)` shape tuple.
+    """
+    return (2, 3)
+
+
+def test_narrow_domain_unions_and_protocols() -> None:
+  """Verify narrow `OdlSpecValue`, `LiveRuntimeValue`, and `InspectedSymbol` bindings and protocols."""
+  odl_val: OdlSpecValue = {"api": "jax.numpy.add", "args": {"x": "x1"}, "tier": SemanticTier.ARRAY_API}
+  shaped = _ShapedDummy()
+  assert isinstance(shaped, ShapeProtocol)
+
+  live_val: LiveRuntimeValue = [shaped, slice(0, 2, 1), 3.14]
+  sym_val: InspectedSymbol = _DummyRewriter
+
+  assert isinstance(odl_val, dict)
+  assert isinstance(live_val, list)
+  assert is_inspection_object(sym_val) is True
+  assert is_inspection_object(42) is False

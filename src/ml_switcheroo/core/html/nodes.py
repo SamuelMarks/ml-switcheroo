@@ -225,24 +225,32 @@ class TagNode(HtmlNode):
       trailing_trivia=trailing_trivia,
     )
 
-  def append_child(self, child: HtmlNode) -> None:
-    """Append a child node to the end of the children list.
+  def append_child(self, child: HtmlNode) -> "TagNode":
+    """Return a new ``TagNode`` with ``child`` appended to ``children``.
 
     Args:
         child: The HTML node to append.
-    """
-    self.children.append(child)
 
-  def remove_child(self, child: HtmlNode) -> None:
-    """Remove a child node from the children list.
+    Returns:
+        TagNode: Updated immutable ``TagNode`` instance.
+    """
+    return self.model_copy(update={"children": [*self.children, child]})
+
+  def remove_child(self, child: HtmlNode) -> "TagNode":
+    """Return a new ``TagNode`` with the first occurrence of ``child`` removed.
 
     Args:
         child: The HTML node to remove.
 
+    Returns:
+        TagNode: Updated immutable ``TagNode`` instance.
+
     Raises:
-        ValueError: If the child is not found.
+        ValueError: If ``child`` is not present in ``children``.
     """
-    self.children.remove(child)
+    new_children = list(self.children)
+    new_children.remove(child)
+    return self.model_copy(update={"children": new_children})
 
   def get_attribute(self, name: str) -> str | None:
     """Get the value of an attribute by name.
@@ -258,26 +266,38 @@ class TagNode(HtmlNode):
         return attr.value
     return None
 
-  def set_attribute(self, name: str, value: str | None = None) -> None:
-    """Set or updates the value of an attribute by name.
+  def set_attribute(self, name: str, value: str | None = None) -> "TagNode":
+    """Return a new ``TagNode`` with attribute ``name`` set or updated to ``value``.
 
     Args:
         name: The name of the attribute.
         value: The value of the attribute.
-    """
-    for attr in self.attributes:
-      if attr.name == name:
-        attr.value = value
-        return
-    self.attributes.append(AttributeNode(name=name, value=value))
 
-  def remove_attribute(self, name: str) -> None:
-    """Remove an attribute by name. Does nothing if not found.
+    Returns:
+        TagNode: Updated immutable ``TagNode`` instance.
+    """
+    updated_attrs: list[AttributeNode] = []
+    replaced = False
+    for attr in self.attributes:
+      if not replaced and attr.name == name:
+        updated_attrs.append(attr.model_copy(update={"value": value}))
+        replaced = True
+      else:
+        updated_attrs.append(attr)
+    if not replaced:
+      updated_attrs.append(AttributeNode(name=name, value=value))
+    return self.model_copy(update={"attributes": updated_attrs})
+
+  def remove_attribute(self, name: str) -> "TagNode":
+    """Return a new ``TagNode`` with attribute ``name`` removed if present.
 
     Args:
         name: The name of the attribute to remove.
+
+    Returns:
+        TagNode: Updated immutable ``TagNode`` instance.
     """
-    self.attributes = [a for a in self.attributes if a.name != name]
+    return self.model_copy(update={"attributes": [a for a in self.attributes if a.name != name]})
 
   def emit(self, indent_level: int = 0) -> str:
     """Emit the HTML tag.

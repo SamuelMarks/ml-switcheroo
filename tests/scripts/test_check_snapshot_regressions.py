@@ -147,15 +147,60 @@ def test_run_regression_check_no_newer_or_fw(tmp_path: Path) -> None:
 
 
 def test_run_regression_check_framework_extraction(tmp_path: Path) -> None:
-  """Verifies framework extraction via isolated child process.
+  """Verifies framework extraction via isolated child process across v0.0.8 Ok/Err/ProvenSnapshot and dict outcomes.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
+  from ml_switcheroo_ir import Err, Ok
+
+  class _WireStub:
+    """Stub verified snapshot wrapper exposing `to_wire_dict`."""
+
+    def __init__(self, payload: dict[str, JsonValue]) -> None:
+      """Initialize stub wire wrapper.
+
+      Args:
+          payload: Wire dictionary payload.
+      """
+      self._payload = payload
+
+    def to_wire_dict(self) -> dict[str, JsonValue]:
+      """Return wire dictionary.
+
+      Returns:
+          Configured wire dictionary.
+      """
+      return self._payload
+
   older_file = tmp_path / "older.json"
   older_file.write_text(json.dumps({"categories": {}}))
 
   with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", None):
+    assert run_regression_check(older=str(older_file), framework="torch") == 1
+
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Err("boom")):
+    assert run_regression_check(older=str(older_file), framework="torch") == 1
+
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Ok(_WireStub({}))):
+    assert run_regression_check(older=str(older_file), framework="torch") == 1
+
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Ok("not_wire")):
+    assert run_regression_check(older=str(older_file), framework="torch") == 1
+
+  with patch(
+    "scripts.check_snapshot_regressions.extract_snapshot_isolated",
+    return_value=Ok(_WireStub({"categories": {}})),
+  ):
+    assert run_regression_check(older=str(older_file), framework="torch") == 0
+
+  with patch(
+    "scripts.check_snapshot_regressions.extract_snapshot_isolated",
+    return_value=_WireStub({"categories": {}}),
+  ):
+    assert run_regression_check(older=str(older_file), framework="torch") == 0
+
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=_WireStub({})):
     assert run_regression_check(older=str(older_file), framework="torch") == 1
 
   with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value={}):

@@ -87,9 +87,12 @@ class TikzTransformer(Transformer[Token, TikzParsedChild]):
         elif el == "\\end{tikzpicture}":
           ended_env = True
       elif isinstance(el, TikzGraph):
-        el.leading_trivia = [Trivia(text=t.content, kind=t.kind) for t in leading] + el.leading_trivia
-        el.trailing_trivia = el.trailing_trivia + [Trivia(text=t.content, kind=t.kind) for t in trailing]
-        return el
+        return el.model_copy(
+          update={
+            "leading_trivia": [Trivia(text=t.content, kind=t.kind) for t in leading] + el.leading_trivia,
+            "trailing_trivia": el.trailing_trivia + [Trivia(text=t.content, kind=t.kind) for t in trailing],
+          }
+        )
       elif isinstance(el, (TikzNode, TikzEdge)):
         graph_children.append(el)
 

@@ -11,9 +11,7 @@ to ``adapter.get_device_check_syntax()``.
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
-
-# Fix: Import directly from base
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import get_adapter, resolve_dialect_capabilities
 
 
 @register_hook("cuda_is_available")
@@ -37,15 +35,15 @@ def transform_cuda_check(node: cst.Call, ctx: HookContext) -> cst.BaseExpression
       A CST Expression representing the boolean check.
 
   """
-  # 1. Retrieve Target Adapter
+  # 1. Retrieve Target DevicePlaceable Witness
   target_framework = ctx.target_framework
   try:
-    adapter = get_adapter(target_framework)
-  except (ImportError, KeyError, ValueError, TypeError, AttributeError, RuntimeError):
+    raw_adapter = get_adapter(target_framework)
+  except (ImportError, KeyError, ValueError, TypeError, RuntimeError):
     return node
 
-  if not adapter:
-    # Fallback to original if adapter not found
+  adapter = resolve_dialect_capabilities(raw_adapter).device if raw_adapter is not None else None
+  if adapter is None:
     return node
 
   # 3. Query Adapter Syntax
@@ -53,7 +51,7 @@ def transform_cuda_check(node: cst.Call, ctx: HookContext) -> cst.BaseExpression
     check_code = adapter.get_device_check_syntax()
   except NotImplementedError:
     return node
-  except (AttributeError, ValueError, TypeError, KeyError, RuntimeError):
+  except (ValueError, TypeError, KeyError, RuntimeError):
     # Safety catch for adapter logic errors
     return node
 

@@ -6,15 +6,20 @@ Scopes, Configuration) from the logic transformers (RewriterStages), enabling
 a composition-based architecture.
 """
 
+import dataclasses
 import typing
+from collections.abc import Callable
 
 from pydantic import BaseModel, JsonValue
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
 from ml_switcheroo.config import RuntimeConfig
+from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
 from ml_switcheroo.core.hooks import HookContext, HookRegistry, get_default_hook_registry
-from ml_switcheroo.core.rewriter.types import SignatureContext
+from ml_switcheroo.core.monad import DIAGNOSTIC_LOG_MONOID, DiagnosticLog
+from ml_switcheroo.core.rewriter.types import LexicalRewriteEnv, SignatureContext
 from ml_switcheroo.core.runtime_models import RuntimeTraceReport
+from ml_switcheroo.core.tracer import TraceLogger, get_tracer
 from ml_switcheroo.exceptions import ConfigurationError
 from ml_switcheroo.semantics.resolution import query_framework_traits
 from ml_switcheroo.semantics.schema import PluginTraits
@@ -109,6 +114,7 @@ class RewriterContext:
     self.symbol_table = symbol_table
     self.runtime_trace = runtime_trace
     self.hook_registry: HookRegistry = hook_registry if hook_registry is not None else get_default_hook_registry()
+    self.tracer: TraceLogger = get_tracer()
 
     # -- Core State --
     # Tracks variable scopes (e.g. stateful variables in classes)
@@ -120,16 +126,24 @@ class RewriterContext:
     # Maps import aliases to canonical names (e.g., 't' -> 'torch')
     self.alias_map: dict[str, str] = {}
 
-    # Accumulates error/warning messages for the current statement
-    self.current_stmt_errors: list[str] = []
-    self.current_stmt_warnings: list[str] = []
+    # Accumulates error/warning messages for the current statement via lexical stack frames
+    self._stmt_diag_stack: list[tuple[list[str], list[str]]] = [([], [])]
 
-    # Module-level code injection buffer
+    # Pure Writer outputs (monoidal DiagnosticLog + module-level preamble buffer)
+    self.diagnostic_log: DiagnosticLog = DIAGNOSTIC_LOG_MONOID.empty()
     self.module_preamble: list[str] = []
     self._satisfied_preamble_injections: set[str] = set()
 
-    # Flags
-    self.in_module_class: bool = False
+    # Lexical Reader environment stack (pushed/popped symmetrically per AST subtree)
+    self._lexical_env_stack: list[LexicalRewriteEnv] = [
+      LexicalRewriteEnv(
+        config=self.config,
+        semantics=self.semantics,
+        symbol_table=self.symbol_table,
+        runtime_trace=self.runtime_trace,
+        hook_registry=self.hook_registry,
+      )
+    ]
 
     # -- Helpers --
     # Provide default injectors that mutate context state if caller didn't provide overrides
@@ -148,6 +162,163 @@ class RewriterContext:
 
     # Pre-populate alias map with source defaults
     self._hydrate_source_aliases()
+
+  def with_tracer(self, tracer: TraceLogger) -> "RewriterContext":
+    """Bind an explicit ``TraceLogger`` to this context and return ``self``.
+
+    Args:
+        tracer: Explicit ``TraceLogger`` instance to use during rewriting.
+
+    Returns:
+        This ``RewriterContext`` instance with ``self.tracer`` updated.
+    """
+    self.tracer = tracer
+    return self
+
+  @property
+  def lexical_env(self) -> LexicalRewriteEnv:
+    """Return the innermost immutable `LexicalRewriteEnv` frame.
+
+    Returns:
+        Active `LexicalRewriteEnv`.
+    """
+    return self._lexical_env_stack[-1]
+
+  def push_lexical_env(
+    self,
+    modify: Callable[[LexicalRewriteEnv], LexicalRewriteEnv],
+  ) -> LexicalRewriteEnv:
+    """Push a lexically scoped `Reader.local` frame derived via `modify(self.lexical_env)`.
+
+    Args:
+        modify: Pure transformation `LexicalRewriteEnv -> LexicalRewriteEnv`.
+
+    Returns:
+        Newly pushed `LexicalRewriteEnv` frame.
+    """
+    next_env = modify(self.lexical_env)
+    self._lexical_env_stack.append(next_env)
+    return next_env
+
+  def pop_lexical_env(self) -> LexicalRewriteEnv:
+    """Pop and return the innermost `LexicalRewriteEnv` frame (preserving root frame if at depth 1).
+
+    Returns:
+        Popped `LexicalRewriteEnv` frame.
+    """
+    if len(self._lexical_env_stack) > 1:
+      return self._lexical_env_stack.pop()
+    return self._lexical_env_stack[0]
+
+  @property
+  def in_module_class(self) -> bool:
+    """Return whether the current lexical AST frame is directly inside a framework `Module` class.
+
+    Returns:
+        Boolean `in_module_class` flag from `self.lexical_env`.
+    """
+    return self.lexical_env.in_module_class
+
+  @in_module_class.setter
+  def in_module_class(self, value: bool) -> None:
+    """Update `in_module_class` on the active lexical frame for backward-compatible callers.
+
+    Args:
+        value: New boolean `in_module_class` value.
+    """
+    self._lexical_env_stack[-1] = dataclasses.replace(self.lexical_env, in_module_class=value)
+
+  @property
+  def enclosing_class_name(self) -> str | None:
+    """Return the name of the innermost enclosing `ClassDef`, if any.
+
+    Returns:
+        Enclosing class name string or `None`.
+    """
+    return self.lexical_env.enclosing_class_name
+
+  @property
+  def current_stmt_errors(self) -> list[str]:
+    """Return mutable error buffer for the active statement lexical frame.
+
+    Returns:
+        List of error strings for the current statement.
+    """
+    return self._stmt_diag_stack[-1][0]
+
+  @current_stmt_errors.setter
+  def current_stmt_errors(self, errors: list[str]) -> None:
+    """Replace the error buffer on the active statement lexical frame.
+
+    Args:
+        errors: New error list for the current statement.
+    """
+    _, warnings = self._stmt_diag_stack[-1]
+    self._stmt_diag_stack[-1] = (errors, warnings)
+
+  @property
+  def current_stmt_warnings(self) -> list[str]:
+    """Return mutable warning buffer for the active statement lexical frame.
+
+    Returns:
+        List of warning strings for the current statement.
+    """
+    return self._stmt_diag_stack[-1][1]
+
+  @current_stmt_warnings.setter
+  def current_stmt_warnings(self, warnings: list[str]) -> None:
+    """Replace the warning buffer on the active statement lexical frame.
+
+    Args:
+        warnings: New warning list for the current statement.
+    """
+    errors, _ = self._stmt_diag_stack[-1]
+    self._stmt_diag_stack[-1] = (errors, warnings)
+
+  def enter_statement_scope(self) -> None:
+    """Push a fresh `(errors, warnings)` statement frame so nested statements isolate diagnostics."""
+    self._stmt_diag_stack.append(([], []))
+
+  def leave_statement_scope(self) -> tuple[list[str], list[str]]:
+    """Pop and return `(errors, warnings)` for the completed statement frame.
+
+    Returns:
+        Tuple `(errors, warnings)` recorded within the statement scope.
+    """
+    if len(self._stmt_diag_stack) > 1:
+      return self._stmt_diag_stack.pop()
+    errors, warnings = self._stmt_diag_stack[0]
+    self._stmt_diag_stack[0] = ([], [])
+    return errors, warnings
+
+  def emit_diagnostic(
+    self,
+    message: str,
+    *,
+    code: str = "REWRITER",
+    severity: DiagnosticSeverity = DiagnosticSeverity.WARNING,
+  ) -> None:
+    """Append a structured `Diagnostic` to `self.diagnostic_log` via `DIAGNOSTIC_LOG_MONOID`.
+
+    Args:
+        message: Diagnostic message text.
+        code: Diagnostic identifier code.
+        severity: Diagnostic severity classification.
+    """
+    diag = Diagnostic(code=code, severity=severity, message=message)
+    self.diagnostic_log = DIAGNOSTIC_LOG_MONOID.combine(
+      self.diagnostic_log,
+      DiagnosticLog(diagnostics=(diag,)),
+    )
+
+  @property
+  def preamble_statements(self) -> tuple[str, ...]:
+    """Return an immutable snapshot of queued module-level preamble statements.
+
+    Returns:
+        Tuple of preamble statement strings.
+    """
+    return tuple(self.module_preamble)
 
   def _default_arg_injector(self, name: str, annotation: str | None) -> None:
     """Supply callback: Appends to the current signature context.

@@ -12,9 +12,7 @@ Supported:
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
-
-# Fix: Import directly from base, avoiding frameworks.__init__ trigger
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import get_adapter, resolve_dialect_capabilities
 from ml_switcheroo.utils.node_diff import capture_node_source
 
 
@@ -41,18 +39,19 @@ def transform_device_allocator(node: cst.Call, ctx: HookContext) -> cst.BaseExpr
   s_type = capture_node_source(dev_type_node) if dev_type_node else "'cpu'"
   s_index = capture_node_source(dev_index_node) if dev_index_node else None
 
-  # 3. Retrieve Target Adapter
+  # 3. Retrieve Target DevicePlaceable Witness
   target_framework = ctx.target_framework
-  adapter = get_adapter(target_framework)
+  raw_adapter = get_adapter(target_framework)
+  adapter = resolve_dialect_capabilities(raw_adapter).device if raw_adapter is not None else None
 
-  if not adapter:
-    # Fallback to original node if adapter not found (safety)
+  if adapter is None:
+    # Fallback to original node if adapter not found or lacks DevicePlaceable
     return node
 
   # 4. Generate Target Syntax
   try:
     new_code = adapter.get_device_syntax(s_type, s_index)
-  except (NotImplementedError, AttributeError, ValueError, TypeError, KeyError, RuntimeError):
+  except (NotImplementedError, ValueError, TypeError, KeyError, RuntimeError):
     # If adapter doesn't implement or errors, return original
     return node
 

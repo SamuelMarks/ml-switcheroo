@@ -7,7 +7,7 @@ from ml_switcheroo_ir import AttributeValue
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.mlir_printer import MlirPrinter
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph, project_json_attributes
 from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.core.mlir.cst import AttributeNode, BlockNode, ModuleNode, OperationNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.types import format_mlir_tensor_type
@@ -57,23 +57,18 @@ class MlirBackend(CompilerBackend):
     """
     self.semantics = semantics
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the LogicalGraph into an MLIR string representation.
-
-    It emits a simple `module` structure with a single block, mapping each
-    logical node to an `sw.op` operation. Inputs are generated as
-    `sw.constant` if metadata values exist, or `sw.op {type="Input"}`.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into an MLIR string representation.
 
     Args:
-        graph: The logical graph IR.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        str: The generated MLIR code.
-
+        str: Generated MLIR code.
     """
-    block = BlockNode(label="")
+    operations: list[OperationNode] = []
 
-    for node in graph.nodes.values():
+    for node in proven.ordered_nodes:
       op_type = node.op_type
       node_attrs = node.attributes
       shape_meta = node.shape_metadata
@@ -85,7 +80,6 @@ class MlirBackend(CompilerBackend):
 
       if op_type == "Input":
         val = node_attrs.get("value", "1")
-        # Try to determine type
         if str(val).isdigit() and not (isinstance(shape_meta, tuple) and shape_meta):
           op = OperationNode(
             name='"sw.constant"',
@@ -109,7 +103,6 @@ class MlirBackend(CompilerBackend):
           leading_trivia=leading_triv,
         )
       else:
-        # Generic Op
         attrs = [AttributeNode(name="type", value=f'"{op_type}"')]
         for k, v in node_attrs.items():
           if k in _INTERNAL_TRIVIA_KEYS:
@@ -124,9 +117,9 @@ class MlirBackend(CompilerBackend):
           result_types=[TypeNode(body=res_type_body)],
           leading_trivia=leading_triv,
         )
-      block.operations.append(op)
+      operations.append(op)
 
-    module = ModuleNode(body=block)
+    module = ModuleNode(body=BlockNode(label="", operations=operations))
     printer = MlirPrinter()
     return printer.emit(module)
 
@@ -157,7 +150,7 @@ class MlirBackend(CompilerBackend):
         dialect=dialect,
         op_name=name,
         operand_count=operand_count,
-        attributes=attributes or {},
+        attributes=project_json_attributes(attributes),
       )
       return report
     except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):

@@ -8,6 +8,7 @@ This module consolidates all structural transformation logic, including:
 5.  **Type Annotation Rewriting**: Mapping framework-specific types (e.g., ``torch.Tensor`` -> ``jax.Array``).
 """
 
+import dataclasses
 import typing
 
 import libcst as cst
@@ -19,8 +20,20 @@ from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
 from ml_switcheroo.core.rewriter.passes.structure_helpers import StructuralTransformerHelpersMixin
 from ml_switcheroo.core.rewriter.types import SignatureContext
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import StructuralTraitsBearing, get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
+from ml_switcheroo.types import PartialProtocol
+
+
+@typing.runtime_checkable
+class _AttributeDepthBearing(typing.Protocol):
+  """Protocol for transformers exposing ``_attribute_depth``.
+
+  Attributes:
+      _attribute_depth: Current nested attribute depth counter.
+  """
+
+  _attribute_depth: int
 
 
 @typing.runtime_checkable
@@ -71,10 +84,27 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
     """
     self.context = context
-    self._in_annotation = False
     self._attribute_depth = 0
     self._cached_target_traits: StructuralTraits | None = None
     self._known_module_bases: set[str] | None = None
+
+  @property
+  def _in_annotation(self) -> bool:
+    """Return whether the active lexical frame is inside a type annotation.
+
+    Returns:
+        Boolean `in_annotation` flag from `self.context.lexical_env`.
+    """
+    return self.context.lexical_env.in_annotation
+
+  @_in_annotation.setter
+  def _in_annotation(self, value: bool) -> None:
+    """Update `in_annotation` on the active lexical frame.
+
+    Args:
+        value: New boolean `in_annotation` value.
+    """
+    self.context._lexical_env_stack[-1] = dataclasses.replace(self.context.lexical_env, in_annotation=value)
 
   # --- Properties & Helpers ---
 
@@ -348,19 +378,20 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
   # --- Visitor Logic: Types ---
 
   def visit_Annotation(self, node: cst.Annotation) -> bool | None:
-    """Flag entry into a type annotation context.
+    """Enter a lexical type annotation context via `push_lexical_env`.
 
     Args:
         node: The CST Annotation node being entered.
 
     Returns:
-        True to continue visiting children, or None.
+        True to continue visiting children.
     """
-    self._in_annotation = True
+    _ = node
+    self.context.push_lexical_env(lambda env: dataclasses.replace(env, in_annotation=True))
     return True
 
   def leave_Annotation(self, original_node: cst.Annotation, updated_node: cst.Annotation) -> cst.Annotation:
-    """Flag exit from a type annotation context.
+    """Pop lexical type annotation context symmetrically.
 
     Args:
         original_node: The original CST Annotation node.
@@ -369,7 +400,8 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     Returns:
         The updated CST Annotation node.
     """
-    self._in_annotation = False
+    _ = original_node
+    self.context.pop_lexical_env()
     return updated_node
 
   def visit_Attribute(self, node: cst.Attribute) -> bool | None:
@@ -420,10 +452,8 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         The mapped CST expression representing the target type, or the updated node
         if no mapping was found.
     """
-    try:
-      prev_depth = int(self._attribute_depth)
-    except AttributeError:
-      prev_depth = 1
+    this_obj: StructuralTransformer | PartialProtocol = self
+    prev_depth = int(this_obj._attribute_depth) if isinstance(this_obj, _AttributeDepthBearing) else 1
     self._attribute_depth = max(0, prev_depth - 1)
     if self._in_annotation and self._attribute_depth == 0:
       full_name = self._get_qualified_name(original_node)
@@ -479,19 +509,16 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
   # --- Visitor Logic: Classes ---
 
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
-    """Detect Module inheritance to set internal class transformation states.
-
-    Initializes the local scope and checks if the class inherits from a framework-specific
-    module. Records error messages if the target framework does not support the required
-    semantic tiers (such as neural networks).
+    """Detect `Module` inheritance and push a symmetric `LexicalRewriteEnv` frame.
 
     Args:
         node: The CST ClassDef node being visited.
 
     Returns:
-        True to continue traversing children, or None.
+        True to continue traversing children.
     """
     self.context.scope_stack.append(set())
+    self.context.enter_statement_scope()
 
     is_module = False
     for base in node.bases:
@@ -510,23 +537,25 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
           break
 
     if is_module:
-      self.context.in_module_class = True
-      # Verify target support
       supported_tiers = self._get_target_tiers()
       if SemanticTier.NEURAL.value not in supported_tiers and "neural" not in supported_tiers:
         self.context.current_stmt_errors.append(
           f"Target framework '{self.context.target_framework}' does not support Neural Network classes."
         )
 
+    self.context.push_lexical_env(
+      lambda env: dataclasses.replace(
+        env,
+        in_module_class=is_module,
+        enclosing_class_name=node.name.value,
+      )
+    )
     return True
 
   def leave_ClassDef(
     self, original_node: cst.ClassDef, updated_node: cst.ClassDef
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Rewrite class inheritance bases when leaving a class definition.
-
-    Updates base classes to inherit from the target framework's base module, or registers
-    a failure using escape hatch indicators if transformation errors were encountered.
+    """Pop class lexical scope and rewrite inheritance bases if the popped frame was a `Module` class.
 
     Args:
         original_node: The original CST ClassDef node.
@@ -537,21 +566,18 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         failure node if any validation errors occurred.
     """
     self.context.scope_stack.pop()
+    class_errors, _ = self.context.leave_statement_scope()
+    popped_env = self.context.pop_lexical_env()
 
-    if self.context.in_module_class:
-      self.context.in_module_class = False
-
-      # Check for errors bubbled up
-      if self.context.current_stmt_errors:
-        msg = "\n".join(self.context.current_stmt_errors)
-        self.context.current_stmt_errors.clear()
+    if popped_env.in_module_class:
+      if class_errors:
+        msg = "\n".join(class_errors)
         return EscapeHatch.mark_failure(original_node, msg)
 
       tgt_adapter = get_adapter(self.context.target_framework)
-      try:
-        adapter_fallback_base = tgt_adapter.structural_traits.fallback_module_base if tgt_adapter else None
-      except AttributeError:
-        adapter_fallback_base = None
+      adapter_fallback_base = (
+        tgt_adapter.structural_traits.fallback_module_base if isinstance(tgt_adapter, StructuralTraitsBearing) else None
+      )
       target_base = self.target_traits.module_base or self.target_traits.fallback_module_base or adapter_fallback_base
 
       new_bases = []
@@ -592,11 +618,17 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         existing_args.add(param.name.value)
 
     is_init = node.name.value == "__init__"
-    self.context.signature_stack.append(
-      SignatureContext(
-        existing_args=existing_args,
-        is_init=is_init,
-        is_module_method=self.context.in_module_class,
+    sig_ctx = SignatureContext(
+      existing_args=existing_args,
+      is_init=is_init,
+      is_module_method=self.context.in_module_class,
+    )
+    self.context.signature_stack.append(sig_ctx)
+    self.context.push_lexical_env(
+      lambda env: dataclasses.replace(
+        env,
+        in_module_class=False,
+        signature_ctx=sig_ctx,
       )
     )
     return True
@@ -643,10 +675,9 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     """
     injections = list(traits.inject_magic_args)
     tgt_adapter = get_adapter(self.context.target_framework)
-    try:
-      adapter_fallback_inj = tgt_adapter.structural_traits.fallback_magic_injection if tgt_adapter else None
-    except AttributeError:
-      adapter_fallback_inj = None
+    adapter_fallback_inj = (
+      tgt_adapter.structural_traits.fallback_magic_injection if isinstance(tgt_adapter, StructuralTraitsBearing) else None
+    )
     fallback_inj = traits.fallback_magic_injection or adapter_fallback_inj
     if not injections and fallback_inj:
       injections.append(fallback_inj)
@@ -677,6 +708,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         The fully restructured, renamed, and formatted CST FunctionDef node.
     """
     self.context.scope_stack.pop()
+    self.context.pop_lexical_env()
     if not self.context.signature_stack:
       return updated_node
 

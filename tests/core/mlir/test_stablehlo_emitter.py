@@ -1,6 +1,5 @@
 """Unit tests for `StableHloEmitter` (`ml_switcheroo.core.mlir.stablehlo_emitter`)."""
 
-import typing
 from unittest import mock
 
 import libcst as cst
@@ -9,37 +8,23 @@ from pydantic import JsonValue
 
 from ml_switcheroo.core.mlir.cst import AttributeNode, OperationNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
-from ml_switcheroo.core.mlir.stablehlo_emitter import StableHloEmitter
+from ml_switcheroo.core.mlir.stablehlo_emitter import LegacyDefinitionSemanticsProtocol, StableHloEmitter
 from ml_switcheroo.core.mlir.stablehlo_parser import StableHloParser
 from ml_switcheroo.semantics.manager import SemanticsManager
 
 _NL = chr(10)
 
 
-class _StubSemantics(SemanticsManager):
-  """Lightweight in-memory `SemanticsManager` mapping Torch ops to StableHLO dialect ops."""
+class _StubSemantics:
+  """Lightweight in-memory `LegacyDefinitionSemanticsProtocol` mapping Torch ops to StableHLO dialect ops."""
 
   def __init__(self) -> None:
     """Populate `Abs` and `Add` mappings without disk I/O."""
-    self.data = {}
+    self.data: dict[str, dict[str, JsonValue]] = {}
     self._reverse_index: dict[str, tuple[str, dict[str, JsonValue]]] = {}
     self.inject("Abs", "torch.abs", {"variants": {"torch": {"api": "torch.abs"}, "stablehlo": {"api": "stablehlo.abs"}}})
     self.inject("Add", "torch.add", {"variants": {"torch": {"api": "torch.add"}, "stablehlo": {"api": "stablehlo.add"}}})
     self.inject("BinAdd", "binop.add", {"variants": {"stablehlo": {"api": "stablehlo.add"}}})
-
-  def resolve_operation(self, api_name: str) -> typing.NoReturn:
-    """Raise `AttributeError` to exercise legacy `get_definition` fallback on custom providers.
-
-    Args:
-        api_name: Qualified API string.
-
-    Returns:
-        Never returns; raises `AttributeError`.
-
-    Raises:
-        AttributeError: Always raised to trigger `get_definition` fallback.
-    """
-    raise AttributeError(api_name)
 
   def inject(self, name: str, api: str, defn: dict[str, JsonValue]) -> None:
     """Register an operation mapping in `_reverse_index`.
@@ -63,7 +48,7 @@ class _StubSemantics(SemanticsManager):
     return self._reverse_index.get(name)
 
 
-def emit_code(code: str, semantics: SemanticsManager | None = None) -> str:
+def emit_code(code: str, semantics: SemanticsManager | LegacyDefinitionSemanticsProtocol | None = None) -> str:
   """Parse Python `code` and lower it to StableHLO text.
 
   Args:
@@ -320,34 +305,35 @@ def test_higher_order_lambdas_literals_and_resolution_helpers(monkeypatch: pytes
   assert any(op.name == "stablehlo.constant" for op in const_ops)
 
   # `_resolve_sw_constant` and `_resolve_sw_op` edge cases (missing attrs, pre-populated result_types)
-  op_c_empty = OperationNode(name="sw.constant")
-  emitter._resolve_sw_constant(op_c_empty)
+  op_c_empty = emitter._resolve_sw_constant(OperationNode(name="sw.constant"))
   assert op_c_empty.name == "stablehlo.constant"
   assert op_c_empty.result_types == []
 
-  op_c_quotes = OperationNode(name="sw.constant", attributes=[AttributeNode("value", '"1.5"')])
-  emitter._resolve_sw_constant(op_c_quotes)
+  op_c_quotes = emitter._resolve_sw_constant(
+    OperationNode(name="sw.constant", attributes=[AttributeNode("value", '"1.5"')])
+  )
   assert op_c_quotes.name == "stablehlo.constant"
   assert op_c_quotes.result_types[0].body == "tensor<f32>"
 
-  op_c_typed = OperationNode(
-    name="sw.constant",
-    attributes=[AttributeNode("value", "5.0")],
-    result_types=[TypeNode("tensor<i64>")],
+  op_c_typed = emitter._resolve_sw_constant(
+    OperationNode(
+      name="sw.constant",
+      attributes=[AttributeNode("value", "5.0")],
+      result_types=[TypeNode("tensor<i64>")],
+    )
   )
-  emitter._resolve_sw_constant(op_c_typed)
   assert op_c_typed.result_types[0].body == "tensor<i64>"
 
-  op_sw_empty = OperationNode(name="sw.op")
-  emitter._resolve_sw_op(op_sw_empty)
+  op_sw_empty = emitter._resolve_sw_op(OperationNode(name="sw.op"))
   assert op_sw_empty.name == "sw.op"
 
-  op_sw_typed = OperationNode(
-    name="sw.op",
-    attributes=[AttributeNode("type", '"torch.abs"')],
-    result_types=[TypeNode("tensor<i64>")],
+  op_sw_typed = emitter._resolve_sw_op(
+    OperationNode(
+      name="sw.op",
+      attributes=[AttributeNode("type", '"torch.abs"')],
+      result_types=[TypeNode("tensor<i64>")],
+    )
   )
-  emitter._resolve_sw_op(op_sw_typed)
   assert op_sw_typed.name == "stablehlo.abs"
   assert op_sw_typed.result_types[0].body == "tensor<i64>"
 

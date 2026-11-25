@@ -13,8 +13,8 @@ variants:
   jax:
     api: jax.numpy.divide
     args:
-      input: x1
-      other: x2
+      input: x
+      other: y
   keras:
     api: keras.ops.true_divide
     args:

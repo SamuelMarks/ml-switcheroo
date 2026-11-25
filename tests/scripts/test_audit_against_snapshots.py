@@ -660,23 +660,8 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
     runpy.run_module("scripts.validate_snapshot_grounding", run_name="__main__")
   assert exc_info.value.code == 0
 
-  class _EngineWithoutDiscover(GroundingEngineProtocol):
-    """Engine stub raising `AttributeError` on `_discover_target_files`."""
-
-    def _discover_target_files(self, target: str) -> list[Path]:
-      """Raise `AttributeError`.
-
-      Args:
-          target: Target framework key.
-
-      Returns:
-          Never returns; raises `AttributeError`.
-
-      Raises:
-          AttributeError: Always raised.
-      """
-      _ = target
-      raise AttributeError("missing _discover_target_files")
+  class _EngineWithoutDiscover:
+    """Engine stub lacking `_discover_target_files`."""
 
     def has_symbol(self, target: str, symbol: str) -> bool:
       """Return `False`.

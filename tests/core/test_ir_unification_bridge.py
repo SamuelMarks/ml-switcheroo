@@ -59,7 +59,7 @@ def test_build_hydrated_forward_graph_and_autodiff_grad(monkeypatch: pytest.Monk
   parsed_g = LogicalGraph(name="ParsedNet")
   parsed_g.nodes["x"] = LogicalNode(id="x", op_type="Input", shape_metadata=(2, 4), dtype=DType.float32)
   parsed_g.nodes["y"] = LogicalNode(id="y", op_type="Add", dtype=DType.float32)
-  parsed_g.edges.append(LogicalEdge(source="x", target="y"))
+  parsed_g.add_edge("x", "y")
   monkeypatch.setattr(stub_ast_to_ir, "parse_ast_to_ir", lambda _code: parsed_g, raising=False)
 
   stub_shape_inf = types.ModuleType("ml_switcheroo_compiler.transforms.passes.shape_inference")
@@ -79,7 +79,7 @@ def test_build_hydrated_forward_graph_and_autodiff_grad(monkeypatch: pytest.Monk
     Returns:
         Backward graph.
     """
-    bg = graph.model_copy(deep=True)
+    bg = graph.clone()
     bg.nodes["grad_x"] = LogicalNode(id="grad_x", op_type="Mul", shape_metadata=(2, 4), dtype=DType.float32)
     return bg
 
@@ -217,13 +217,11 @@ def test_synthesize_backward_vjp_graph_with_output_and_parameter_nodes() -> None
   g.nodes["w_0"] = LogicalNode(id="w_0", op_type="Parameter", shape_metadata=(4, 4), dtype=DType.float32)
   g.nodes["lin"] = LogicalNode(id="lin", op_type="Linear", shape_metadata=(2, 4), dtype=DType.float32)
   g.nodes["output"] = LogicalNode(id="output", op_type="Output", shape_metadata=(2, 4), dtype=DType.float32)
-  g.edges.extend(
-    [
-      LogicalEdge(source="in_0", target="lin"),
-      LogicalEdge(source="w_0", target="lin"),
-      LogicalEdge(source="lin", target="output"),
-    ]
-  )
+  g.edges = [
+    LogicalEdge(source="in_0", target="lin", target_idx=0),
+    LogicalEdge(source="w_0", target="lin", target_idx=1),
+    LogicalEdge(source="lin", target="output", target_idx=0),
+  ]
   g.outputs = ["output"]
 
   bwd_g = synthesize_backward_vjp_graph(

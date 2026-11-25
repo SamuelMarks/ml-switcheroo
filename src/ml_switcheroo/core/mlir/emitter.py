@@ -164,7 +164,10 @@ class PythonToMlirEmitter:
         header_trivia.append(Trivia(chr(10)))
 
       if header_trivia and body_block.operations:
-        body_block.operations[0].leading_trivia = header_trivia + body_block.operations[0].leading_trivia
+        first_op = body_block.operations[0].model_copy(
+          update={"leading_trivia": header_trivia + body_block.operations[0].leading_trivia}
+        )
+        body_block = body_block.model_copy(update={"operations": [first_op, *body_block.operations[1:]]})
 
     return ModuleNode(body=body_block)
 
@@ -253,15 +256,16 @@ class PythonToMlirEmitter:
           tel = self._match_stmt_telemetry(var_name)
           if tel is not None:
             ranked_t = format_mlir_tensor_type(tel.output_shape, tel.dtype)
-            for op_item in results:
-              op_item.result_types = [TypeNode(body=ranked_t)]
+            results = [op_item.model_copy(update={"result_types": [TypeNode(body=ranked_t)]}) for op_item in results]
             rt_cmt = self._format_mlir_runtime_comment(tel)
-            results[0].leading_trivia = [*results[0].leading_trivia, Trivia(rt_cmt), Trivia(chr(10))]
+            results[0] = results[0].model_copy(
+              update={"leading_trivia": [*results[0].leading_trivia, Trivia(rt_cmt), Trivia(chr(10))]}
+            )
 
     if results:
       extracted = self._extract_trivia(stmt)
       if extracted:
-        results[0].leading_trivia = extracted + results[0].leading_trivia
+        results[0] = results[0].model_copy(update={"leading_trivia": extracted + results[0].leading_trivia})
 
     return results
 

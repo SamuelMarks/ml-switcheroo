@@ -1,146 +1,57 @@
-"""Test suite for the Sass module."""
+"""Test suite for `NvidiaSassAdapter` (`ml_switcheroo.frameworks.nvidia_sass`)."""
 
 import typing
 
+from ml_switcheroo_ir import Err
 from ml_switcheroo_ir.schema.ghost import SemanticTier
-from pydantic import JsonValue
 
-from ml_switcheroo.frameworks.base import InitMode
+from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
+  InitMode,
+  get_checkpointable,
+  get_harness_executable,
+  require_checkpointable,
+)
 from ml_switcheroo.frameworks.nvidia_sass import NvidiaSassAdapter
 from ml_switcheroo.semantics.schema import PluginTraits
 
 
-def test_nvidia_sass_adapter_init() -> None:
-  """Verify `NvidiaSassAdapter` returns `150` for nvidia SASS adapter init."""
+def test_nvidia_sass_adapter_init_and_capabilities() -> None:
+  """Verify `NvidiaSassAdapter` metadata, GHOST mode, and empty runtime `DialectCapabilities`."""
   adapter = NvidiaSassAdapter()
   assert adapter.display_name == "NVIDIA SASS"
   assert adapter.ui_priority == 150
   assert adapter.inherits_from is None
   assert adapter._mode == InitMode.GHOST
+  assert adapter.capabilities == DialectCapabilities()
+  assert get_checkpointable("nvidia_sass") is None
+  assert get_harness_executable("nvidia_sass") is None
+  assert isinstance(require_checkpointable("nvidia_sass"), Err)
 
 
 def test_nvidia_sass_properties() -> None:
-  """Verify `NvidiaSassAdapter` emits `// NVIDIA_SASS Header` for nvidia SASS properties."""
+  """Verify `NvidiaSassAdapter` tiers, traits, definitions, doc URL, and tiered examples."""
   adapter = NvidiaSassAdapter()
-  assert adapter.import_alias == ("nvidia_sass", "asm")
-  assert adapter.import_namespaces == {}
   assert SemanticTier.ARRAY_API in adapter.supported_tiers
-  traits = adapter.structural_traits
-  assert traits.module_base is None
-  config = adapter.test_config
-  assert "// NVIDIA_SASS Header" in config["import"]
-  assert adapter.harness_imports == []
-  assert adapter.get_harness_init_code() == ""
-  assert adapter.get_to_numpy_code() == "return str(obj)"
-  assert adapter.declared_magic_args == []
-  assert adapter.rng_seed_methods == []
-  defs = adapter.definitions
-  assert isinstance(defs, dict)
-  specs = adapter.specifications
-  assert specs == {}
-  snapshot: dict[str, dict[str, JsonValue]] = {}
-  adapter.apply_wiring(snapshot)
-  assert snapshot == {}
-  examples: dict[str, str] = adapter.get_tiered_examples()
+  assert adapter.structural_traits.module_base is None
+  assert isinstance(adapter.plugin_traits, PluginTraits)
+  assert isinstance(adapter.definitions, dict)
+  assert adapter.specifications == {}
+  assert adapter.get_doc_url("api") is None
+
+  examples = adapter.get_tiered_examples()
   assert "tier1_math" in examples
   assert "FADD" in examples["tier1_math"]
 
 
-def test_nvidia_sass_missing_coverage() -> None:
-  """Verify `NvidiaSassAdapter` returns `1` for nvidia SASS missing coverage."""
-  adapter = NvidiaSassAdapter()
-
-  # Traits
-  assert adapter.plugin_traits is not None
-
-  # Device & RNG
-  assert adapter.get_device_syntax("cuda") == "// Target Device: cuda"
-  assert adapter.get_device_check_syntax() == "True"
-  assert adapter.get_rng_split_syntax("rng", "key") == ""
-
-  # Serialization
-  assert adapter.get_serialization_imports() == []
-  assert adapter.get_serialization_syntax("save", "file.pt") == ""
-  assert adapter.get_weight_conversion_imports() == []
-  assert adapter.get_weight_load_code("path") == "// Weights loading not supported in NVIDIA_SASS adapter"
-  assert adapter.get_tensor_to_numpy_expr("my_var") == "my_var"
-  assert adapter.get_weight_save_code("state", "path") == "// Weights saving not supported in NVIDIA_SASS adapter"
-
-  # Documentation
-  assert adapter.get_doc_url("my_api") is None
-
-  # Convert
-  assert adapter.convert(123) == "123"
-
-  # Graph parsing
-  code_loop: str = """
-  // comment
-  L_START:
-  FADD R1, R1, R2
-  ISETP.LT.AND P0, PT, R5, 128, PT;
-  FFMA R1, R3, R5, R1
-  BRA L_START;
-  L_LABEL:
-  """
-  graph_loop = adapter.parse_nvidia_sass_to_graph(code_loop)
-  nodes_loop = list(graph_loop.nodes.values())
-  # The block "entry" branches to "L_START", "L_START" branches to "L_START".
-  # "L_START" is a loop block containing FFMA.
-  assert any(n.op_type == "Conv2d" for n in nodes_loop)
-
-  code_no_loop: str = """
-  FFMA R1, R3, R5, R1
-  """
-  graph_no_loop = adapter.parse_nvidia_sass_to_graph(code_no_loop)
-  nodes_no_loop = list(graph_no_loop.nodes.values())
-  assert len(nodes_no_loop) == 1
-  assert nodes_no_loop[0].op_type == "Linear"
-
-
-def test_nvidia_sass_missing_methods() -> None:
-  """Verify `NvidiaSassAdapter` emits `tier1_math` for nvidia SASS missing methods."""
-  adapter = NvidiaSassAdapter()
-
-  assert adapter.get_device_syntax("cpu") == "// Target Device: cpu"
-  assert adapter.get_device_check_syntax() == "True"
-  assert adapter.get_rng_split_syntax("rng", "key") == ""
-  assert adapter.get_serialization_imports() == []
-  assert adapter.get_serialization_syntax("save", "file", "obj") == ""
-  assert adapter.get_serialization_syntax("load", "file") == ""
-  assert adapter.get_serialization_syntax("invalid", "file") == ""
-  assert adapter.get_serialization_syntax("save", "file", None) == ""
-  assert adapter.get_weight_conversion_imports() == []
-  assert adapter.get_weight_load_code("path") == "// Weights loading not supported in NVIDIA_SASS adapter"
-  assert adapter.get_tensor_to_numpy_expr("t") == "t"
-  assert adapter.get_weight_save_code("state", "path") == "// Weights saving not supported in NVIDIA_SASS adapter"
-
-  assert isinstance(adapter.plugin_traits, PluginTraits)
-  assert adapter.convert("data") == "data"
-
-  defs = adapter.definitions
-  assert isinstance(defs, dict)
-
-  ex: dict[str, str] = adapter.get_tiered_examples()
-  assert "tier1_math" in ex
-  assert "tier1_math" in ex
-
-  adapter.apply_wiring({})
-  assert adapter.get_doc_url("api") is None
-
-
 def test_nvidia_sass_parse_nvidia_sass_to_graph() -> None:
-  """Verify `NvidiaSassAdapter` handles nvidia SASS parse nvidia SASS to graph as expected."""
+  """Verify `NvidiaSassAdapter.parse_nvidia_sass_to_graph` across empty, loop, and non-loop kernels."""
   adapter = NvidiaSassAdapter()
 
-  # Test empty graph
   empty_graph = adapter.parse_nvidia_sass_to_graph("// just a comment")
   assert len(empty_graph.nodes) == 0
 
-  # Code with a loop
-  # entry block (implicit) falls through to L_LOOP
-  # L_LOOP has no FFMA, so it gets LoopControl
-  # L_BODY has FFMA and branches back to L_LOOP
-  code: str = """
+  code = """
     // comment
     entry:
     MOV R0, R0
@@ -157,16 +68,10 @@ def test_nvidia_sass_parse_nvidia_sass_to_graph() -> None:
   graph1 = adapter.parse_nvidia_sass_to_graph(code)
   assert graph1.name == "Model"
   nodes1 = list(graph1.nodes.values())
-  # L_LOOP is in loop, no FFMA -> LoopControl
-  # L_BODY is in loop, has FFMA -> Conv2d
-  # entry is not in loop, no FFMA -> no node added
   assert len(nodes1) == 2
-  op_types: set[str] = {n.op_type for n in nodes1}
-  assert "LoopControl" in op_types
-  assert "Conv2d" in op_types
+  assert {n.op_type for n in nodes1} == {"LoopControl", "Conv2d"}
 
-  # code without loop
-  code_no_loop: str = """
+  code_no_loop = """
     FFMA R1, R2, R3, R4
     """
   graph2 = adapter.parse_nvidia_sass_to_graph(code_no_loop)
@@ -176,31 +81,31 @@ def test_nvidia_sass_parse_nvidia_sass_to_graph() -> None:
 
 
 def test_nvidia_sass_parse_bra_single_part() -> None:
-  """Test branch line parsing when split returns single item."""
+  """Test branch line parsing when `BRA ` split returns a single item."""
 
   class MockLine(str):
-    """Mock line string that returns length 1 on BRA split."""
+    """Mock line string that returns length 1 on `BRA ` split."""
 
     def strip(self, chars: str | None = None) -> "MockLine":
-      """Return self on strip.
+      """Return `self` unchanged on `strip`.
 
       Args:
           chars: Characters to strip.
 
       Returns:
-          MockLine: Same mock line.
+          Unchanged `MockLine`.
       """
       return self
 
     def split(self, sep: str | None = None, maxsplit: typing.SupportsIndex = -1) -> list[str]:
-      """Split with special case for BRA delimiter.
+      """Split with special case for `BRA ` delimiter.
 
       Args:
           sep: Separator string.
           maxsplit: Max splits.
 
       Returns:
-          list[str]: Split parts.
+          Split parts list.
       """
       if sep == "BRA ":
         return ["BRA "]
@@ -210,13 +115,13 @@ def test_nvidia_sass_parse_bra_single_part() -> None:
     """Mock SASS input string."""
 
     def splitlines(self, keepends: bool = False) -> list[str]:
-      """Split into lines with mock line.
+      """Split into lines returning `MockLine`.
 
       Args:
           keepends: Keep line breaks.
 
       Returns:
-          list[str]: List with mock line.
+          Single-element list containing `MockLine`.
       """
       return [MockLine("BRA ")]
 

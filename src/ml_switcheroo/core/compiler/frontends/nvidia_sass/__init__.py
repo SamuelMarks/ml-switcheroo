@@ -17,7 +17,7 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassPredicate,
   NvidiaSassRegister,
 )
-from ml_switcheroo.core.compiler.frontends.nvidia_sass.lifter import NvidiaSassLifter
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.lifter import NvidiaSassLifter, SassFrontend
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
 
 __all__ = [
@@ -35,6 +35,7 @@ __all__ = [
   "NvidiaSassParser",
   "NvidiaSassPredicate",
   "NvidiaSassRegister",
+  "SassFrontend",
   "Token",
   "TokenType",
 ]

@@ -97,10 +97,11 @@ def test_graph_sharding_attributes() -> None:
   spec = PartitionSpec(axes=("data", None))
   node = LogicalNode(id="sharded_node", op_type="Op", sharding=spec)
   graph = LogicalGraph(nodes={"sharded_node": node}, mesh=mesh)
-  assert graph.mesh is not None
+  assert isinstance(graph.mesh, LogicalMesh)
   assert graph.mesh.shape["data"] == 8
-  assert graph.nodes["sharded_node"].sharding is not None
-  assert graph.nodes["sharded_node"].sharding.axes == ("data", None)
+  sharded_spec = graph.nodes["sharded_node"].sharding
+  assert isinstance(sharded_spec, PartitionSpec)
+  assert sharded_spec.axes == ("data", None)
 
 
 def test_topological_sort_missing_node() -> None:
@@ -131,3 +132,271 @@ def test_ir_topological_sort_cycle() -> None:
   g = LogicalGraph("Test", nodes=nodes, edges=edges)
   sorted_nodes: list[LogicalNode] = topological_sort(g)
   assert len(sorted_nodes) == 3
+
+
+def test_topological_sort_raises_domain_error() -> None:
+  """Verify `topological_sort` wraps `ValueError` from `_ir_topological_sort` in `TopologicalSortError`."""
+  from unittest.mock import patch
+
+  import pytest
+
+  from ml_switcheroo.core.compiler.ir import LogicalGraph, topological_sort
+  from ml_switcheroo.exceptions import TopologicalSortError
+
+  with (
+    patch("ml_switcheroo.core.compiler.ir._ir_topological_sort", side_effect=ValueError("cyclic")),
+    pytest.raises(TopologicalSortError, match="cyclic"),
+  ):
+    topological_sort(LogicalGraph())
+
+
+def test_v008_mesh_sharding_symbolic_and_attr_projection_helpers() -> None:
+  """Verify all v0.0.8 mesh, sharding, symbolic dimension, attribute projection, and pass helpers."""
+  from ml_switcheroo_ir import (
+    DCE_PASS,
+    DType,
+    LogicalAxis,
+    LogicalMesh,
+    PartitionSpec,
+    SymInt,
+    SymVar,
+    TensorShape,
+    TensorSpec,
+    project_attribute_value,
+  )
+  from ml_switcheroo_ir.types import AttrProtocolLeaf
+
+  from ml_switcheroo.core.compiler.ir import (
+    AcyclicSortedPhase,
+    AttributeValue,
+    Err,
+    GraphTransformPass,
+    LogicalEdge,
+    LogicalGraph,
+    LogicalNode,
+    Ok,
+    PassExecutionError,
+    ProvenGraph,
+    attr_term_to_json_value,
+    clone_logical_graph,
+    extract_mesh_shape,
+    extract_partition_spec,
+    format_symbolic_dimension,
+    project_json_attributes,
+    prove_acyclic_sorted,
+    prove_schema_valid,
+    run_proven_graph_pass,
+  )
+
+  class _SizedMeshStub:
+    """Stub runtime mesh implementing `_SizedMeshProtocol`."""
+
+    @property
+    def axis_names(self) -> tuple[str, ...]:
+      """Return axis names.
+
+      Returns:
+          Tuple of axis names.
+      """
+      return ("dp", "tp")
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+      """Return axis sizes.
+
+      Returns:
+          Tuple of axis sizes.
+      """
+      return (2, 4)
+
+  class _UnsizedMeshStub:
+    """Stub runtime mesh implementing `MeshLikeProtocol` without `.shape`."""
+
+    @property
+    def axis_names(self) -> tuple[str, ...]:
+      """Return axis names.
+
+      Returns:
+          Tuple of axis names.
+      """
+      return ("batch",)
+
+  class _SymNodeStub:
+    """Stub external symbolic node implementing `SymbolicNodeProtocol`."""
+
+    def eval(self, env: dict[str, int]) -> int:
+      """Evaluate symbolic node.
+
+      Args:
+          env: Variable mapping.
+
+      Returns:
+          Evaluated dimension size.
+      """
+      return env.get("N", 8)
+
+    def __str__(self) -> str:
+      """Format symbolic expression.
+
+      Returns:
+          Symbolic expression string.
+      """
+      return "N"
+
+  class _SymWrapperStub:
+    """Stub external symbolic int wrapper implementing `SymbolicIntWrapperProtocol`."""
+
+    @property
+    def node(self) -> _SymNodeStub:
+      """Return wrapped symbolic node.
+
+      Returns:
+          `_SymNodeStub` instance.
+      """
+      return _SymNodeStub()
+
+  class _DeviceStub:
+    """Stub external device implementing `DeviceLikeProtocol`."""
+
+    @property
+    def type(self) -> str:
+      """Return device type string.
+
+      Returns:
+          Device type string.
+      """
+      return "cuda"
+
+    @property
+    def index(self) -> int | None:
+      """Return device ordinal index.
+
+      Returns:
+          Device index integer.
+      """
+      return 0
+
+    def __str__(self) -> str:
+      """Format device string.
+
+      Returns:
+          Device identifier string.
+      """
+      return "cuda:0"
+
+  assert extract_mesh_shape(LogicalMesh(shape={"dp": 2})) == {"dp": 2}
+  assert extract_mesh_shape(_SizedMeshStub()) == {"dp": 2, "tp": 4}
+  assert extract_mesh_shape(_UnsizedMeshStub()) == {"batch": 1}
+  assert extract_mesh_shape(None) is None
+
+  ps = PartitionSpec(axes=("dp", None))
+  assert extract_partition_spec(ps) == ps
+  assert extract_partition_spec("dp") == PartitionSpec(axes=("dp",))
+  assert extract_partition_spec({"axes": ["dp", ["tp", "ep"], None]}) == PartitionSpec(axes=("dp", ("tp", "ep"), None))
+  assert extract_partition_spec({"other": 1}) is None
+  assert extract_partition_spec(None) is None
+
+  assert format_symbolic_dimension(None) is None
+  assert format_symbolic_dimension(16) == 16
+  assert format_symbolic_dimension(True) == "True"
+  assert format_symbolic_dimension(_SymWrapperStub()) == "N"
+  assert format_symbolic_dimension(_SymNodeStub()) == "N"
+  assert format_symbolic_dimension("B") == "B"
+
+  sym_var = SymVar("B")
+  sym_int = SymInt(sym_var)
+  attrs: dict[str, AttributeValue] = {
+    "none_v": None,
+    "bool_v": True,
+    "int_v": 7,
+    "float_v": 1.5,
+    "str_v": "relu",
+    "bytes_v": b"weights",
+    "dtype_v": DType.float32,
+    "shape_v": TensorShape((2, sym_var)),
+    "spec_v": TensorSpec(shape=(2, 4), dtype=DType.float16),
+    "sym_node_v": sym_var,
+    "sym_int_v": sym_int,
+    "model_v": LogicalAxis(name="tp", size=4),
+    "seq_v": [1, "two"],
+    "map_v": {"nested": 3},
+    "_skip": "omitted",
+  }
+  projected = project_json_attributes(attrs, exclude_keys=frozenset({"_skip"}))
+  assert "_skip" not in projected
+  assert projected["none_v"] is None
+  assert projected["bool_v"] is True
+  assert projected["int_v"] == 7
+  assert projected["float_v"] == 1.5
+  assert projected["str_v"] == "relu"
+  assert projected["bytes_v"] == "weights"
+  assert projected["dtype_v"] == "float32"
+  assert projected["shape_v"] == [2, "B"]
+  assert projected["sym_node_v"] == "B"
+  assert projected["sym_int_v"] == "B"
+  assert projected["seq_v"] == [1, "two"]
+  assert projected["map_v"] == {"nested": 3}
+  assert isinstance(projected["spec_v"], dict)
+  assert isinstance(projected["model_v"], dict)
+  assert project_json_attributes(None) == {}
+
+  leaf_json = attr_term_to_json_value(AttrProtocolLeaf(value=_DeviceStub()))
+  assert leaf_json == "cuda:0"
+  assert attr_term_to_json_value(project_attribute_value(_DeviceStub())) == "cuda:0"
+
+  g = LogicalGraph(
+    name="PassGraph",
+    nodes={
+      "x": LogicalNode(id="x", op_type="Input"),
+      "y": LogicalNode(id="y", op_type="Relu"),
+      "dead": LogicalNode(id="dead", op_type="Sigmoid"),
+    },
+    edges=[LogicalEdge("x", "y")],
+    outputs=["y"],
+  )
+  g.inputs = ["x"]
+  proven_res = prove_acyclic_sorted(g)
+  assert isinstance(proven_res, Ok)
+  pass_res = run_proven_graph_pass(proven_res.value, DCE_PASS)
+  assert isinstance(pass_res, Ok)
+  assert "dead" in g.nodes
+  assert "dead" not in pass_res.value.graph.nodes
+  g = pass_res.value.graph
+  assert prove_schema_valid(g).is_valid()
+  assert prove_acyclic_sorted(g).is_ok()
+
+  def _failing_pass(_in_g: LogicalGraph) -> LogicalGraph:
+    """Raise ValueError to test Err(PassExecutionError) wrapping.
+
+    Args:
+        _in_g: Input graph.
+
+    Returns:
+        Never returns.
+
+    Raises:
+        ValueError: Always raised.
+    """
+    raise ValueError("boom")
+
+  err_res = run_proven_graph_pass(
+    ProvenGraph[AcyclicSortedPhase](graph=g, ordered_nodes=tuple(g.nodes.values())),
+    GraphTransformPass(name="failing", apply=_failing_pass),
+  )
+  assert isinstance(err_res, Err)
+  assert isinstance(err_res.error, PassExecutionError)
+  assert "boom" in err_res.error.message
+
+  nested_sub = LogicalGraph(name="SubBranch", nodes={"s": LogicalNode(id="s", op_type="Relu")})
+  g.nodes["y"].attributes = {
+    "sub": nested_sub,
+    "dict_sub": {"inner": nested_sub},
+    "list_sub": [nested_sub, 1],
+    "tuple_sub": (nested_sub, "ok"),
+  }
+  g.attributes = {"top_sub": nested_sub}
+  cloned_g = clone_logical_graph(g)
+  assert cloned_g is not g
+  assert isinstance(cloned_g.nodes["y"].attributes["sub"], LogicalGraph)
+  assert cloned_g.nodes["y"].attributes["sub"] is not nested_sub
+  assert isinstance(cloned_g.attributes["top_sub"], LogicalGraph)

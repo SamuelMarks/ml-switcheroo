@@ -7,12 +7,14 @@ over a typed ``ApiPassState`` container.
 
 from __future__ import annotations
 
+import dataclasses
 import typing
 
 import libcst as cst
 from pydantic import JsonValue
 
 from ml_switcheroo.config import RuntimeConfig
+from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
 from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -323,6 +325,22 @@ class ApiTransformer(cst.CSTTransformer):
     """
     return self.resolver.convert_to_indented_block(node)
 
+  def _resolve_typed_mapping(
+    self,
+    name: str,
+    silent: bool = False,
+  ) -> tuple[str, OperationDef, FrameworkVariant] | None:
+    """Resolve ``name`` into ``(abstract_id, OperationDef, FrameworkVariant)`` via ``self.resolver``.
+
+    Args:
+        name: Fully qualified source API name.
+        silent: Whether to suppress failure reporting.
+
+    Returns:
+        Tuple of ``(abstract_id, OperationDef, FrameworkVariant)`` or ``None``.
+    """
+    return self.resolver.resolve_typed_mapping(name, silent=silent, report_failure_fn=self._report_failure)
+
   def _get_mapping(self, name: str, silent: bool = False) -> dict[str, JsonValue] | None:
     """Delegate semantic variant lookup to ``self.resolver``.
 
@@ -334,6 +352,14 @@ class ApiTransformer(cst.CSTTransformer):
         Target variant mapping dict or ``None``.
     """
     return self.resolver.get_mapping(name, silent=silent, report_failure_fn=self._report_failure)
+
+  def _inject_typed_variant_imports(self, variant: FrameworkVariant) -> None:
+    """Delegate typed ``FrameworkVariant`` import preamble injection to ``self.resolver``.
+
+    Args:
+        variant: Validated ``FrameworkVariant`` model.
+    """
+    self.resolver.handle_variant_imports(variant)
 
   def _handle_variant_imports(self, variant: typing.Mapping[str, RuntimeTensorOrValue]) -> None:
     """Delegate variant ``required_imports`` preamble injection to ``self.resolver``.
@@ -455,7 +481,7 @@ class ApiTransformer(cst.CSTTransformer):
     return updated_node.with_changes(body=new_stmts + list(updated_node.body))
 
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
-    """Enter class lexical scope and detect framework ``Module`` subclasses.
+    """Enter class lexical scope via `Reader.local` (`push_lexical_env`) and detect `Module` subclasses.
 
     Args:
         node: ``cst.ClassDef`` being visited.
@@ -479,13 +505,17 @@ class ApiTransformer(cst.CSTTransformer):
           is_module = True
           break
 
-    if is_module:
-      self.context.in_module_class = True
-
+    self.context.push_lexical_env(
+      lambda env: dataclasses.replace(
+        env,
+        in_module_class=is_module,
+        enclosing_class_name=node.name.value,
+      )
+    )
     return True
 
   def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
-    """Pop class lexical scope and reset ``in_module_class``.
+    """Pop class lexical scope symmetrically, restoring outer `in_module_class` and `enclosing_class_name`.
 
     Args:
         original_node: ``cst.ClassDef`` prior to child traversal.
@@ -495,12 +525,11 @@ class ApiTransformer(cst.CSTTransformer):
         Unchanged ``updated_node``.
     """
     self.context.scope_stack.pop()
-    if self.context.in_module_class:
-      self.context.in_module_class = False
+    self.context.pop_lexical_env()
     return updated_node
 
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
-    """Push function lexical scope and ``SignatureContext`` frame.
+    """Push function lexical scope and ``SignatureContext`` frame via `push_lexical_env`.
 
     Args:
         node: ``cst.FunctionDef`` being visited.
@@ -512,11 +541,17 @@ class ApiTransformer(cst.CSTTransformer):
 
     existing_args = {param.name.value for param in node.params.params}
     is_init = node.name.value == "__init__"
-    self.context.signature_stack.append(
-      SignatureContext(
-        existing_args=existing_args,
-        is_init=is_init,
-        is_module_method=self.context.in_module_class,
+    sig_ctx = SignatureContext(
+      existing_args=existing_args,
+      is_init=is_init,
+      is_module_method=self.context.in_module_class,
+    )
+    self.context.signature_stack.append(sig_ctx)
+    self.context.push_lexical_env(
+      lambda env: dataclasses.replace(
+        env,
+        in_module_class=False,
+        signature_ctx=sig_ctx,
       )
     )
     return True
@@ -532,6 +567,7 @@ class ApiTransformer(cst.CSTTransformer):
         Updated ``cst.FunctionDef`` with injected parameters and preamble statements.
     """
     self.context.scope_stack.pop()
+    self.context.pop_lexical_env()
 
     if self.context.signature_stack:
       sig_ctx = self.context.signature_stack.pop()
@@ -543,7 +579,7 @@ class ApiTransformer(cst.CSTTransformer):
     return updated_node
 
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
-    """Reset per-statement error and warning buffers.
+    """Push an isolated per-statement diagnostic scope.
 
     Args:
         node: ``cst.SimpleStatementLine`` being visited.
@@ -551,8 +587,8 @@ class ApiTransformer(cst.CSTTransformer):
     Returns:
         ``True`` to traverse child nodes.
     """
-    self.context.current_stmt_errors = []
-    self.context.current_stmt_warnings = []
+    _ = node
+    self.context.enter_statement_scope()
     return True
 
   def leave_SimpleStatementLine(
@@ -560,7 +596,7 @@ class ApiTransformer(cst.CSTTransformer):
     original_node: cst.SimpleStatementLine,
     updated_node: cst.SimpleStatementLine,
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Wrap ``original_node`` or ``updated_node`` via ``EscapeHatch`` if diagnostics were recorded.
+    """Pop statement diagnostic scope and wrap via ``EscapeHatch`` if diagnostics were recorded.
 
     Args:
         original_node: ``cst.SimpleStatementLine`` prior to child traversal.
@@ -569,12 +605,13 @@ class ApiTransformer(cst.CSTTransformer):
     Returns:
         Updated statement or ``EscapeHatch``-marked statement sentinel.
     """
-    if self.context.current_stmt_errors:
-      unique_errors = list(dict.fromkeys(self.context.current_stmt_errors))
+    stmt_errors, stmt_warnings = self.context.leave_statement_scope()
+    if stmt_errors:
+      unique_errors = list(dict.fromkeys(stmt_errors))
       return EscapeHatch.mark_failure(original_node, "; ".join(unique_errors))
 
-    if self.context.current_stmt_warnings:
-      unique_warnings = list(dict.fromkeys(self.context.current_stmt_warnings))
+    if stmt_warnings:
+      unique_warnings = list(dict.fromkeys(stmt_warnings))
       return EscapeHatch.mark_failure(updated_node, "; ".join(unique_warnings))
 
     return updated_node

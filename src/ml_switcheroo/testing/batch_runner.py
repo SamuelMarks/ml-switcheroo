@@ -16,7 +16,7 @@ from pathlib import Path
 from pydantic import JsonValue
 from rich.progress import track
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import OdlSpecValue
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.testing.runner import EquivalenceRunner
 
@@ -97,7 +97,7 @@ class BatchValidator:
     return results
 
   def _unpack_args(
-    self, raw_args: typing.Sequence[RuntimeTensorOrValue]
+    self, raw_args: typing.Sequence[OdlSpecValue]
   ) -> tuple[list[str], dict[str, str], dict[str, dict[str, JsonValue]]]:
     """Separate argument names from type hints and extracts semantic constraints.
 

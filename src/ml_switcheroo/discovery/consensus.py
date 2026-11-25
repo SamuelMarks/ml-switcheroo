@@ -8,9 +8,17 @@ to propose candidate standards for the ODL.
 import importlib
 import inspect
 import logging
+from collections.abc import Mapping
 
-from ml_switcheroo.enums import InspectionObject
+from ml_switcheroo_ir import Err, Ok, Result
+
+from ml_switcheroo.enums import InspectedSymbol
 from ml_switcheroo.exceptions import SwitcherooError
+
+
+class DiscoveryError(SwitcherooError):
+  """Domain error returned when live framework module discovery or import fails."""
+
 
 try:
   from ml_ecosystem_snapshots.grounding.engine import compute_levenshtein
@@ -60,17 +68,31 @@ class ConsensusEngine:
     # Map of normalized token to original qualified paths
     self.vocabulary: dict[str, list[str]] = {}
 
+  def try_ingest_framework(self, fw: str) -> Result[DiscoveryError, Mapping[str, tuple[str, ...]]]:
+    """Import `fw`, scan its API surface, and return an immutable vocabulary snapshot or `Err(DiscoveryError)`.
+
+    Args:
+        fw: Framework module path to import and scan.
+
+    Returns:
+        `Ok(mapping_of_normalized_token_to_paths)` on success, or `Err(DiscoveryError)`.
+    """
+    try:
+      mod = importlib.import_module(fw)
+      self._scan_module(mod, fw)
+      snapshot: dict[str, tuple[str, ...]] = {k: tuple(v) for k, v in self.vocabulary.items()}
+      return Ok(snapshot)
+    except ImportError as exc:
+      logger.warning(f"Could not import framework '{fw}' for ingestion.")
+      return Err(DiscoveryError(f"Could not import framework '{fw}' for ingestion: {exc}"))
+
   def _ingest_framework(self, fw: str) -> None:
     """Import a single framework module and scan its public API surface.
 
     Args:
         fw: Framework module path to import and scan.
     """
-    try:
-      mod = importlib.import_module(fw)
-      self._scan_module(mod, fw)
-    except ImportError:
-      logger.warning(f"Could not import framework '{fw}' for ingestion.")
+    self.try_ingest_framework(fw)
 
   def ingest(self) -> None:
     """Step 1: Scans the API surface of all installed frameworks (Spokes).
@@ -84,7 +106,7 @@ class ConsensusEngine:
     for fw in self.frameworks:
       self._ingest_framework(fw)
 
-  def _scan_module(self, mod: InspectionObject, prefix: str, depth: int = 0) -> None:
+  def _scan_module(self, mod: InspectedSymbol, prefix: str, depth: int = 0) -> None:
     """Recursively scans a module's members to populate the vocabulary.
 
     Inspects all members of the given module. If a member is a function or a class,

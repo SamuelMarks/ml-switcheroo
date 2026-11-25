@@ -13,7 +13,10 @@ import sys
 import typing
 from pathlib import Path
 
+from ml_switcheroo_ir import Err, Ok, Result
 from pydantic import JsonValue
+
+from ml_switcheroo.ingestion.snapshot_parser import WireSerializableSnapshotProtocol
 
 try:
   from ml_ecosystem_snapshots.api import extract_snapshot_isolated
@@ -69,14 +72,14 @@ def load_snapshot_file(path: str | Path) -> dict[str, JsonValue]:
 
 
 def compare_snapshots(
-  snap1: dict[str, JsonValue],
-  snap2: dict[str, JsonValue],
+  snap1: typing.Mapping[str, JsonValue] | WireSerializableSnapshotProtocol,
+  snap2: typing.Mapping[str, JsonValue] | WireSerializableSnapshotProtocol,
 ) -> DiffResultProtocol | JsonValue | None:
   """Diff two snapshot data structures using ml_ecosystem_snapshots.
 
   Args:
-      snap1: Older snapshot data dictionary.
-      snap2: Newer snapshot data dictionary.
+      snap1: Older snapshot data dictionary or ProvenSnapshot.
+      snap2: Newer snapshot data dictionary or ProvenSnapshot.
 
   Returns:
       A DiffResult object, or None if diff engine is unavailable.
@@ -120,6 +123,32 @@ def has_breaking_changes(diff: DiffResultProtocol | JsonValue | None) -> bool:
   return bool(removed or breaking_sig)
 
 
+def _unwrap_isolated_snapshot(
+  raw: Result[JsonValue, WireSerializableSnapshotProtocol] | WireSerializableSnapshotProtocol | JsonValue,
+) -> dict[str, JsonValue] | None:
+  """Normalize an ``extract_snapshot_isolated`` outcome into a wire dictionary.
+
+  Args:
+      raw: ``Result[SnapshotError, ProvenSnapshot]``, ``ProvenSnapshot``, or raw ``dict``.
+
+  Returns:
+      Extracted non-empty snapshot dictionary, or ``None`` if extraction failed or was empty.
+  """
+  if isinstance(raw, Err):
+    return None
+  if isinstance(raw, Ok):
+    inner = raw.value
+    if isinstance(inner, WireSerializableSnapshotProtocol):
+      wire = inner.to_wire_dict()
+      return wire if wire else None
+  if isinstance(raw, WireSerializableSnapshotProtocol):
+    wire = raw.to_wire_dict()
+    return wire if wire else None
+  if isinstance(raw, dict) and raw:
+    return raw
+  return None
+
+
 def run_regression_check(
   older: str | None = None,
   newer: str | None = None,
@@ -160,10 +189,11 @@ def run_regression_check(
       print("Error: extract_snapshot_isolated not available in environment.", file=sys.stderr)
       return 1
     print(f"Extracting live snapshot for framework '{framework}' in isolated child subprocess...")
-    snap_new = extract_snapshot_isolated(framework)
-    if not snap_new:
+    extracted = _unwrap_isolated_snapshot(extract_snapshot_isolated(framework))
+    if extracted is None:
       print(f"Error: failed to extract live snapshot for '{framework}'.", file=sys.stderr)
       return 1
+    snap_new = extracted
   else:
     print("Error: either --newer snapshot or --framework must be specified.", file=sys.stderr)
     return 1

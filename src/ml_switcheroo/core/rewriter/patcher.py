@@ -90,12 +90,14 @@ class ReplaceAction(PatchAction):
       output_var: The variable name to assign result to.
       is_init: If True, uses `emit_init` logic (assignments).
                If False, uses `emit_call` logic (executions).
+      is_stateful: Explicit statefulness provenance derived from `OperationDef.op_type == OpType.CLASS`.
   """
 
   new_node: LogicalNode | pydantic.BaseModel | None = None
   input_vars: list[str] = pydantic.Field(default_factory=list)
   output_var: str = "x"
   is_init: bool = False
+  is_stateful: bool = False
 
 
 class GraphPatcher(cst.CSTTransformer):
@@ -108,18 +110,18 @@ class GraphPatcher(cst.CSTTransformer):
 
   def __init__(
     self,
-    plan: list[PatchAction],
+    plan: typing.Sequence[PatchAction],
     provenance: dict[str, cst.CSTNode],
     emitter: SnippetEmitterProtocol,
   ) -> None:
     """Initialize the patcher.
 
     Args:
-        plan: Ordered list of actions to perform.
+        plan: Ordered sequence of actions to perform.
         provenance: Mapping of LogicalNode ID -> Original CST Node.
         emitter: Logic for synthesizing new Python code.
     """
-    self.plan = plan
+    self.plan: list[PatchAction] = list(plan)
     self.provenance = provenance
     self.emitter = emitter
 

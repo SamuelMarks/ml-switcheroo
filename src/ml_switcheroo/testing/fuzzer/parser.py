@@ -14,8 +14,9 @@ import random
 import typing
 
 import numpy as np
+from typing_extensions import assert_never
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.testing.fuzzer.generators import (
   generate_array,
   generate_scalar_float,
@@ -29,7 +30,7 @@ from ml_switcheroo.testing.fuzzer.type_parser import (
   ListType,
   NoneType,
   OptionalType,
-  ParsedType,
+  ParsedTypeExpr,
   PrimitiveType,
   TensorType,
   TupleType,
@@ -39,7 +40,7 @@ from ml_switcheroo.testing.fuzzer.type_parser import (
 from ml_switcheroo.testing.fuzzer.utils import adjust_shape_rank, resolve_symbolic_shape
 
 
-def get_fallback_base_value(parsed: "ParsedType", base_shape: tuple[int, ...]) -> RuntimeTensorOrValue:
+def get_fallback_base_value(parsed: ParsedTypeExpr, base_shape: tuple[int, ...]) -> LiveRuntimeValue:
   """Return a minimal valid value to terminate recursion when depth limit is reached.
 
   Args:
@@ -48,36 +49,38 @@ def get_fallback_base_value(parsed: "ParsedType", base_shape: tuple[int, ...]) -
 
   Returns:
       Safe fallback value (0, empty list, etc).
-
   """
-  if isinstance(parsed, PrimitiveType):
-    if parsed.name in ["bool", "boolean"]:
-      return False
-    if parsed.name in ["int", "integer"]:
-      return 0
-    if parsed.name in ["float", "double", "number"]:
-      return 0.0
-    if parsed.name in ["str", "string"]:
-      return ""
-    if "dtype" in parsed.name.lower():
-      return np.float32
-
-  if isinstance(parsed, TensorType):
-    return np.zeros(base_shape, dtype=np.float32)
-  if isinstance(parsed, ListType):
-    return []
-  if isinstance(parsed, TupleType):
-    return ()
-  if isinstance(parsed, DictType):
-    return {}
-  if isinstance(parsed, CallableType):
-    return generate_symbolic_callable()
-
-  return None
+  match parsed:
+    case PrimitiveType(name=name):
+      if name in ("bool", "boolean"):
+        return False
+      if name in ("int", "integer"):
+        return 0
+      if name in ("float", "double", "number"):
+        return 0.0
+      if name in ("str", "string"):
+        return ""
+      if "dtype" in name.lower():
+        return np.float32
+      return None
+    case TensorType():
+      return np.zeros(base_shape, dtype=np.float32)
+    case ListType():
+      return []
+    case TupleType():
+      return ()
+    case DictType():
+      return {}
+    case CallableType():
+      return generate_symbolic_callable()
+    case AnyType() | NoneType() | OptionalType() | UnionType():
+      return None
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
 
 
 def _normalize_base_shape(
-  base_shape: tuple[int, ...] | typing.Sequence[int] | RuntimeTensorOrValue,
+  base_shape: tuple[int, ...] | typing.Sequence[int] | LiveRuntimeValue,
 ) -> tuple[int, ...]:
   """Normalize ``base_shape`` into an explicit integer dimension tuple.
 
@@ -92,14 +95,14 @@ def _normalize_base_shape(
   return (2, 2)
 
 
-def _infer_type_from_default_value(default_val: RuntimeTensorOrValue) -> ParsedType:
-  """Infer a concrete ``ParsedType`` from a constraint ``default`` value.
+def _infer_type_from_default_value(default_val: LiveRuntimeValue) -> ParsedTypeExpr:
+  """Infer a concrete ``ParsedTypeExpr`` from a constraint ``default`` value.
 
   Args:
       default_val: Default parameter value from semantic constraints.
 
   Returns:
-      Inferred ``ParsedType`` node, or ``AnyType`` when structure is opaque.
+      Inferred ``ParsedTypeExpr`` node, or ``AnyType`` when structure is opaque.
   """
   if isinstance(default_val, bool):
     return PrimitiveType(name="bool")
@@ -120,8 +123,8 @@ def _generate_tuple_value(
   depth: int,
   max_depth: int,
   symbol_map: dict[str, int],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None,
-) -> tuple[RuntimeTensorOrValue, ...]:
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None,
+) -> tuple[LiveRuntimeValue, ...]:
   """Generate a fixed or variadic tuple matching ``type_hint``.
 
   Args:
@@ -152,9 +155,9 @@ def _generate_list_value(
   depth: int,
   max_depth: int,
   symbol_map: dict[str, int],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None,
-  constrs: typing.Mapping[str, RuntimeTensorOrValue],
-) -> list[RuntimeTensorOrValue]:
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None,
+  constrs: typing.Mapping[str, LiveRuntimeValue],
+) -> list[LiveRuntimeValue]:
   """Generate a list of values matching ``type_hint`` with uniform tensor shapes when required.
 
   Args:
@@ -175,7 +178,7 @@ def _generate_list_value(
 
   if isinstance(inner, TensorType) and isinstance(first_elem, np.ndarray):
     uniform_shape = first_elem.shape
-    list_data: list[RuntimeTensorOrValue] = [first_elem]
+    list_data: list[LiveRuntimeValue] = [first_elem]
     for _ in range(length - 1):
       elem = generate_from_hint(inner, uniform_shape, depth + 1, max_depth, symbol_map, constraints)
       if isinstance(elem, np.ndarray) and elem.shape != uniform_shape:
@@ -194,8 +197,8 @@ def _generate_dict_value(
   depth: int,
   max_depth: int,
   symbol_map: dict[str, int],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None,
-) -> dict[str, RuntimeTensorOrValue]:
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None,
+) -> dict[str, LiveRuntimeValue]:
   """Generate a dictionary matching ``type_hint``.
 
   Args:
@@ -212,7 +215,7 @@ def _generate_dict_value(
   if isinstance(type_hint.key_type, AnyType) and isinstance(type_hint.value_type, AnyType):
     return {}
   length = random.randint(1, 3)
-  data: dict[str, RuntimeTensorOrValue] = {}
+  data: dict[str, LiveRuntimeValue] = {}
   for _ in range(length):
     k = generate_from_hint(type_hint.key_type, norm_shape, depth + 1, max_depth, symbol_map)
     v = generate_from_hint(type_hint.value_type, norm_shape, depth + 1, max_depth, symbol_map, constraints)
@@ -225,8 +228,8 @@ def _generate_tensor_value(
   type_hint: TensorType,
   norm_shape: tuple[int, ...],
   symbol_map: dict[str, int],
-  constrs: typing.Mapping[str, RuntimeTensorOrValue],
-) -> RuntimeTensorOrValue:
+  constrs: typing.Mapping[str, LiveRuntimeValue],
+) -> LiveRuntimeValue:
   """Generate a NumPy array matching symbolic dimensions and rank constraints.
 
   Args:
@@ -248,8 +251,8 @@ def _generate_tensor_value(
 def _generate_primitive_value(
   type_hint: PrimitiveType,
   norm_shape: tuple[int, ...],
-  constrs: typing.Mapping[str, RuntimeTensorOrValue],
-) -> RuntimeTensorOrValue:
+  constrs: typing.Mapping[str, LiveRuntimeValue],
+) -> LiveRuntimeValue:
   """Generate a scalar, string, dtype, or array fallback value for ``PrimitiveType``.
 
   Args:
@@ -274,21 +277,71 @@ def _generate_primitive_value(
   return generate_array("float", norm_shape, constrs)
 
 
-def generate_from_hint(
-  type_hint: str | ParsedType,
-  base_shape: tuple[int, ...] | typing.Sequence[int] | RuntimeTensorOrValue,
+def _dispatch_parsed_hint(
+  parsed_hint: ParsedTypeExpr,
+  norm_shape: tuple[int, ...],
   depth: int,
   max_depth: int,
   symbol_map: dict[str, int],
-  constraints: typing.Mapping[str, RuntimeTensorOrValue] | None = None,
-) -> RuntimeTensorOrValue:
-  """Recursively parses a type hint and generates conforming data.
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None,
+  constrs: typing.Mapping[str, LiveRuntimeValue],
+) -> LiveRuntimeValue:
+  """Dispatch value synthesis over a normalized closed ``ParsedTypeExpr``.
+
+  Args:
+      parsed_hint: Closed ``ParsedTypeExpr`` variant.
+      norm_shape: Normalized fallback shape tuple.
+      depth: Current recursion depth.
+      max_depth: Maximum recursion depth.
+      symbol_map: Shared dimension symbol binding dictionary.
+      constraints: Optional caller-supplied semantic constraints.
+      constrs: Non-null normalized constraints mapping.
+
+  Returns:
+      Synthesized runtime value matching ``parsed_hint``.
+  """
+  match parsed_hint:
+    case UnionType(types=members):
+      return generate_from_hint(random.choice(members), norm_shape, depth + 1, max_depth, symbol_map, constraints)
+    case OptionalType(inner=inner):
+      if random.random() < 0.2:
+        return None
+      return generate_from_hint(inner, norm_shape, depth + 1, max_depth, symbol_map, constraints)
+    case TupleType():
+      return _generate_tuple_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints)
+    case ListType():
+      return _generate_list_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints, constrs)
+    case DictType():
+      return _generate_dict_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints)
+    case NoneType():
+      return None
+    case TensorType():
+      return _generate_tensor_value(parsed_hint, norm_shape, symbol_map, constrs)
+    case CallableType():
+      return generate_symbolic_callable(constrs)
+    case PrimitiveType():
+      return _generate_primitive_value(parsed_hint, norm_shape, constrs)
+    case AnyType():
+      return generate_array("float", norm_shape, constrs)
+    case _ as unreachable:  # pragma: no cover
+      assert_never(unreachable)
+
+
+def generate_from_hint(
+  type_hint: str | ParsedTypeExpr,
+  base_shape: tuple[int, ...] | typing.Sequence[int] | LiveRuntimeValue,
+  depth: int,
+  max_depth: int,
+  symbol_map: dict[str, int],
+  constraints: typing.Mapping[str, LiveRuntimeValue] | None = None,
+) -> LiveRuntimeValue:
+  """Recursively parse a type hint and generate conforming data.
 
   If type hints are generic ("Any"), it attempts to infer the type logic
   from the `default` value provided in constraints.
 
   Args:
-      type_hint: The type hint string or ParsedType to parse.
+      type_hint: The type hint string or ``ParsedTypeExpr`` to parse.
       base_shape: Default shape helper.
       depth: Current recursion depth.
       max_depth: Limit for recursion.
@@ -297,10 +350,9 @@ def generate_from_hint(
 
   Returns:
       Generated value matching the type structure and constraints.
-
   """
   norm_shape = _normalize_base_shape(base_shape)
-  parsed_hint = parse_type_annotation(type_hint) if isinstance(type_hint, str) else type_hint
+  parsed_hint: ParsedTypeExpr = parse_type_annotation(type_hint) if isinstance(type_hint, str) else type_hint
 
   if depth > max_depth:
     return get_fallback_base_value(parsed_hint, norm_shape)
@@ -308,7 +360,7 @@ def generate_from_hint(
   constrs = constraints or {}
   raw_opts = constrs.get("options")
   if isinstance(raw_opts, (list, tuple)) and raw_opts:
-    opt_val: RuntimeTensorOrValue = random.choice(raw_opts)
+    opt_val: LiveRuntimeValue = random.choice(raw_opts)
     return opt_val
 
   if isinstance(parsed_hint, AnyType) and "default" in constrs:
@@ -317,24 +369,4 @@ def generate_from_hint(
       return default_val
     parsed_hint = _infer_type_from_default_value(default_val)
 
-  if isinstance(parsed_hint, UnionType):
-    return generate_from_hint(random.choice(parsed_hint.types), norm_shape, depth + 1, max_depth, symbol_map, constraints)
-  if isinstance(parsed_hint, OptionalType):
-    if random.random() < 0.2:
-      return None
-    return generate_from_hint(parsed_hint.inner, norm_shape, depth + 1, max_depth, symbol_map, constraints)
-  if isinstance(parsed_hint, TupleType):
-    return _generate_tuple_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints)
-  if isinstance(parsed_hint, ListType):
-    return _generate_list_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints, constrs)
-  if isinstance(parsed_hint, DictType):
-    return _generate_dict_value(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints)
-  if isinstance(parsed_hint, NoneType):
-    return None
-  if isinstance(parsed_hint, TensorType):
-    return _generate_tensor_value(parsed_hint, norm_shape, symbol_map, constrs)
-  if isinstance(parsed_hint, CallableType):
-    return generate_symbolic_callable(constrs)
-  if isinstance(parsed_hint, PrimitiveType):
-    return _generate_primitive_value(parsed_hint, norm_shape, constrs)
-  return generate_array("float", norm_shape, constrs)
+  return _dispatch_parsed_hint(parsed_hint, norm_shape, depth, max_depth, symbol_map, constraints, constrs)

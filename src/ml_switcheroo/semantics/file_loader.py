@@ -9,6 +9,7 @@ Updates:
 - Using explicit path resolution imports.
 """
 
+import functools
 import json
 import logging
 import typing
@@ -17,13 +18,14 @@ from pathlib import Path
 from pydantic import JsonValue
 
 import ml_switcheroo
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import InspectedSymbol
 
 if typing.TYPE_CHECKING:
   import ml_switcheroo.semantics.manager
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 
+from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.exceptions import SemanticLoadError
 from ml_switcheroo.semantics.merging import (
   JsonValueLike,
@@ -33,7 +35,39 @@ from ml_switcheroo.semantics.merging import (
   merge_tier_data,
   merge_tier_with_models,
 )
+from ml_switcheroo.semantics.overlay_monoid import (
+  KNOWLEDGE_OVERLAY_MONOID,
+  KnowledgeOverlay,
+  overlay_from_spoke_dict,
+  overlay_from_tier_dict,
+)
 from ml_switcheroo.semantics.paths import resolve_semantics_dir, resolve_snapshots_dir
+from ml_switcheroo.semantics.schema import FrameworkTraits
+from ml_switcheroo.types import PartialProtocol
+
+
+@typing.runtime_checkable
+class _TypedStoresBearingProtocol(typing.Protocol):
+  """Protocol for manager objects exposing ``operations`` and ``framework_traits``."""
+
+  @property
+  def operations(self) -> dict[str, OperationDef]:
+    """Return typed operation store.
+
+    Returns:
+        Operation dictionary.
+    """
+    ...
+
+  @property
+  def framework_traits(self) -> dict[str, FrameworkTraits]:
+    """Return typed framework traits store.
+
+    Returns:
+        Framework traits dictionary.
+    """
+    ...
+
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +92,7 @@ except ImportError:
       return None
     return re.sub(r":[a-zA-Z0-9_:]+:`~?([^`]*)`", r"\1", str(text))
 
-  def resolve_griffe_parser(parser_name: str) -> RuntimeTensorOrValue:
+  def resolve_griffe_parser(parser_name: str) -> InspectedSymbol:
     """Resolve a parser identifier into a valid Griffe Parser instance fallback.
 
     Args:
@@ -69,7 +103,7 @@ except ImportError:
     """
     return None
 
-  def parse_docstring_with_griffe(docstring: str, parser_name: str | None = None) -> list[RuntimeTensorOrValue]:
+  def parse_docstring_with_griffe(docstring: str, parser_name: str | None = None) -> list[InspectedSymbol]:
     """Parse a docstring using Griffe with dynamic fallback fallback.
 
     Args:
@@ -98,7 +132,7 @@ def clean_sphinx_roles(text: str | None) -> str | None:
   return str(r) if r is not None else None
 
 
-def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> list[RuntimeTensorOrValue]:
+def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> list[InspectedSymbol]:
   """Parse a docstring using unified Griffe parser extraction.
 
   Args:
@@ -117,7 +151,7 @@ def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> 
   return res
 
 
-def get_docstring_parser(parser_name: str) -> RuntimeTensorOrValue:
+def get_docstring_parser(parser_name: str) -> InspectedSymbol:
   """Resolve a parser identifier into a valid Griffe Parser instance.
 
   Args:
@@ -126,7 +160,7 @@ def get_docstring_parser(parser_name: str) -> RuntimeTensorOrValue:
   Returns:
       A Griffe Parser instance or None.
   """
-  res: RuntimeTensorOrValue = resolve_griffe_parser(parser_name)
+  res: InspectedSymbol = resolve_griffe_parser(parser_name)
   return res
 
 
@@ -277,11 +311,11 @@ class KnowledgeBaseLoader:
     Returns:
         ``TypedSemanticsStore`` instance if ``self.mgr`` exposes typed stores, else ``None``.
     """
-    try:
-      ops = self.mgr.operations
-      fw_traits = self.mgr.framework_traits
-    except AttributeError:
+    mgr_cand: ml_switcheroo.semantics.manager.SemanticsManager | PartialProtocol = self.mgr
+    if not isinstance(mgr_cand, _TypedStoresBearingProtocol):
       return None
+    ops = mgr_cand.operations
+    fw_traits = mgr_cand.framework_traits
     if type(ops) is not dict or type(fw_traits) is not dict:
       return None
     return TypedSemanticsStore(operations=ops, framework_traits=fw_traits)
@@ -333,4 +367,94 @@ class KnowledgeBaseLoader:
       content=content,
       filename=filename,
       typed_store=self._typed_store(),
+    )
+
+  @staticmethod
+  def _read_yaml_overlay(priority: int, fpath: Path) -> KnowledgeOverlay | None:
+    """Parse a single YAML specification file into a `KnowledgeOverlay` or `None` on error.
+
+    Args:
+        priority: Numeric tier priority (`10`, `20`, `30`).
+        fpath: Path to the YAML file.
+
+    Returns:
+        Parsed `KnowledgeOverlay` or `None` if unreadable/non-dict.
+    """
+    import yaml
+
+    try:
+      with open(fpath, "r", encoding="utf-8") as handle:
+        loaded = yaml.load(handle, Loader=yaml.SafeLoader)
+    except (OSError, yaml.YAMLError, ValueError, TypeError):
+      return None
+
+    if (
+      isinstance(loaded, dict)
+      and "operation" in loaded
+      and isinstance(loaded["operation"], str)
+      and len(loaded) < 10
+      and not any(isinstance(v, dict) for k, v in loaded.items() if k not in ["variants", "std_args"])
+    ):
+      spec_dict: dict[str, JsonValue] = {loaded["operation"]: loaded}
+    elif isinstance(loaded, dict):
+      spec_dict = loaded
+    else:
+      return None
+    clean_content_descriptions(spec_dict)
+    return overlay_from_tier_dict(spec_dict, infer_tier_from_priority(priority))
+
+  @staticmethod
+  def _read_spoke_overlay(fpath: Path) -> KnowledgeOverlay | None:
+    """Parse a single spoke snapshot JSON file into a `KnowledgeOverlay` or `None` on error.
+
+    Args:
+        fpath: Path to `*_map.json` snapshot overlay file.
+
+    Returns:
+        Parsed `KnowledgeOverlay` or `None` if unreadable/non-dict.
+    """
+    try:
+      with open(fpath, "r", encoding="utf-8") as handle:
+        raw_spoke = json.load(handle)
+    except (OSError, json.JSONDecodeError, ValueError, TypeError):
+      return None
+    if not isinstance(raw_spoke, dict):
+      return None
+    clean_content_descriptions(raw_spoke)
+    return overlay_from_spoke_dict(raw_spoke, fpath.name)
+
+  def load_reduced_overlay(self) -> KnowledgeOverlay:
+    """Load hub YAML/JSON specifications and spoke snapshots via `KNOWLEDGE_OVERLAY_MONOID`.
+
+    Returns:
+        Combined immutable `KnowledgeOverlay` folded via `functools.reduce`.
+    """
+    overlays: list[KnowledgeOverlay] = []
+    base_path = resolve_semantics_dir()
+    if base_path.exists():
+      prioritized_files: list[tuple[int, Path]] = []
+      for fpath in base_path.rglob("*.yaml"):
+        if fpath.name == "schema.yaml":
+          continue
+        priority = (
+          10 if "array" in fpath.name else (20 if ("neural" in fpath.name or fpath.name in DISCOVERED_FILENAMES) else 30)
+        )
+        prioritized_files.append((priority, fpath))
+      prioritized_files.sort(key=lambda x: (x[0], x[1].name))
+      for priority, fpath in prioritized_files:
+        parsed_yaml = self._read_yaml_overlay(priority, fpath)
+        if parsed_yaml is not None:
+          overlays.append(parsed_yaml)
+
+    snap_dir = resolve_snapshots_dir()
+    if snap_dir.exists():
+      for fpath in sorted(snap_dir.glob("*_map.json")):
+        parsed_spoke = self._read_spoke_overlay(fpath)
+        if parsed_spoke is not None:
+          overlays.append(parsed_spoke)
+
+    return functools.reduce(
+      KNOWLEDGE_OVERLAY_MONOID.combine,
+      overlays,
+      KNOWLEDGE_OVERLAY_MONOID.empty(),
     )

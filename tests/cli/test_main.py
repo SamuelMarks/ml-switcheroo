@@ -175,11 +175,21 @@ def test_main_real_file_commands(
     assert (tmp_path / "jax_skeleton.json").exists()
 
   # 9. `verified-pipeline` reading real `tmp_path` files for both success and error outcomes
+  from ml_switcheroo_ir import Err, Ok
+
+  from ml_switcheroo.ingestion.verified_pipeline import VerifiedIngestionError, VerifiedIngestionSummary
+
   vp_file = tmp_path / "vp.py"
   vp_file.write_text(f"import torch{_NL}", encoding="utf-8")
-  with patch("ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline", return_value={"status": "success"}):
+  with patch(
+    "ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline",
+    return_value=Ok(VerifiedIngestionSummary(ast_nodes=1, griffe_analysis=True, griffe_note="ok")),
+  ):
     assert main(["verified-pipeline", str(vp_file)]) == 0
-  with patch("ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline", return_value={"status": "failed"}):
+  with patch(
+    "ml_switcheroo.ingestion.verified_pipeline.run_verified_pipeline",
+    return_value=Err(VerifiedIngestionError(kind="syntax_error", message="bad syntax")),
+  ):
     assert main(["verified-pipeline", str(vp_file)]) == 1
 
   # 10. `__main__` module execution

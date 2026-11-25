@@ -1,77 +1,143 @@
-"""Pipeline Strategies for ASTEngine.
+"""Monadic Pipeline Strategies for ASTEngine (`CompileM[CompileEnv, str, CompileError]`).
 
-Implements the Strategy pattern to decouple different compilation and translation
-pipelines (e.g., Rewriter, Compiler, Visualization).
+Implements the Strategy pattern inside the pure compiler monad `CompileM`, ensuring
+that multi-hop pipelines (such as `Source -> StableHLO -> Target`) monoidally
+concatenate `DiagnosticLog` warnings, escape hatches, and trace events via `CompileM.and_then`.
 """
 
+from __future__ import annotations
+
+import dataclasses
 import typing
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.conversion_result import ConversionResult
+from ml_switcheroo.core.hooks import HookRegistry, get_default_hook_registry
+from ml_switcheroo.core.monad import (
+  CompileError,
+  CompileM,
+  lift_conversion_result,
+  step_to_conversion_result,
+)
+from ml_switcheroo.core.tracer import TraceLogger
 from ml_switcheroo.semantics.manager import SemanticsManager
 
-if typing.TYPE_CHECKING:
-  from ml_switcheroo.core.tracer import TraceLogger
 
-  class EngineHost(typing.Protocol):
-    """Typed protocol for the orchestration engine executing pipeline strategies.
+class EngineHost(typing.Protocol):
+  """Typed protocol for the orchestration engine executing pipeline strategies.
 
-    Attributes:
-        source: The source (`str`).
-        target: The target (`str`).
-        config: The config (`RuntimeConfig`).
-        semantics: The semantics (`SemanticsManager`).
+  Attributes:
+      source: Source framework/dialect identifier.
+      target: Target framework/dialect identifier.
+      config: Active `RuntimeConfig` instance.
+      semantics: Active `SemanticsManager` instance.
+  """
+
+  source: str
+  target: str
+  config: RuntimeConfig
+  semantics: SemanticsManager
+
+  def run_compiler_pipeline(self, code: str, tracer: TraceLogger) -> ConversionResult:
+    """Execute the graph-based compiler pipeline.
+
+    Args:
+        code: Input source code string.
+        tracer: Execution tracer instance.
+
+    Returns:
+        `ConversionResult` containing compiled code and diagnostics.
     """
+    ...
 
-    source: str
-    target: str
-    config: RuntimeConfig
-    semantics: SemanticsManager
+  def run_rewriter_pipeline(self, code: str, tracer: TraceLogger) -> ConversionResult:
+    """Execute the CST-based high-level rewriter pipeline.
 
-    def run_compiler_pipeline(self, code: str, tracer: TraceLogger) -> ConversionResult:
-      """Execute the graph-based compiler pipeline.
+    Args:
+        code: Input source code string.
+        tracer: Execution tracer instance.
 
-      Args:
-          code: Input source code string.
-          tracer: Execution tracer instance.
+    Returns:
+        `ConversionResult` containing rewritten code and diagnostics.
+    """
+    ...
 
-      Returns:
-          ConversionResult containing compiled code and diagnostics.
-      """
-      ...
 
-    def run_rewriter_pipeline(self, code: str, tracer: TraceLogger) -> ConversionResult:
-      """Execute the CST-based high-level rewriter pipeline.
+@typing.runtime_checkable
+class _HookRegistryOwnerProtocol(typing.Protocol):
+  """Protocol for `EngineHost` instances exposing an explicit `hook_registry`.
 
-      Args:
-          code: Input source code string.
-          tracer: Execution tracer instance.
+  Attributes:
+      hook_registry: Bound `HookRegistry` instance.
+  """
 
-      Returns:
-          ConversionResult containing rewritten code and diagnostics.
-      """
-      ...
+  hook_registry: HookRegistry
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class CompileEnv:
+  """Immutable `Reader` environment threaded through `CompileM` pipeline strategies.
+
+  Attributes:
+      engine: Host orchestration engine instance.
+      tracer: Explicit `TraceLogger` instance for phase and mutation telemetry.
+      hook_registry: Explicit `HookRegistry` instance for plugin dispatch.
+  """
+
+  engine: EngineHost
+  tracer: TraceLogger
+  hook_registry: HookRegistry
+
+
+def make_compile_env(engine: EngineHost, tracer: TraceLogger) -> CompileEnv:
+  """Construct an immutable `CompileEnv` from `engine` and `tracer`.
+
+  Args:
+      engine: Host orchestration engine instance.
+      tracer: Active `TraceLogger` instance.
+
+  Returns:
+      Populated `CompileEnv`.
+  """
+  reg = engine.hook_registry if isinstance(engine, _HookRegistryOwnerProtocol) else get_default_hook_registry()
+  return CompileEnv(engine=engine, tracer=tracer, hook_registry=reg)
 
 
 class PipelineStrategy:
-  """Base class for an execution strategy in the ASTEngine."""
+  """Base class for an execution strategy in `ASTEngine` backed by `CompileM`."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
+  def can_handle(self, engine: EngineHost) -> bool:
     """Determine if this strategy should handle the current engine configuration.
 
     Args:
         engine: The orchestration engine instance holding source/target config.
 
     Returns:
-        True if this strategy supports the configured conversion, False otherwise.
+        `True` if this strategy supports the configured conversion, `False` otherwise.
 
     Raises:
         NotImplementedError: Must be implemented by concrete strategy subclasses.
     """
-    raise NotImplementedError()
+    _ = engine
+    raise NotImplementedError
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Execute the conversion logic for the given source code.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Build a monadic `CompileM` computation converting `code` under `CompileEnv`.
+
+    Args:
+        code: Input source code string to convert.
+
+    Returns:
+        `CompileM[CompileEnv, str, CompileError]` computation.
+
+    Raises:
+        NotImplementedError: Must be implemented by concrete strategy subclasses.
+    """
+    _ = code
+    raise NotImplementedError
+
+  def execute(self, engine: EngineHost, code: str, tracer: TraceLogger) -> ConversionResult:
+    """Execute `self.execute_monadic(code)` under `CompileEnv` and materialize `ConversionResult`.
 
     Args:
         engine: The orchestration engine instance.
@@ -79,25 +145,61 @@ class PipelineStrategy:
         tracer: The execution tracer capturing pipeline phases and mutations.
 
     Returns:
-        A ConversionResult with the generated code, status, and trace events.
-
-    Raises:
-        NotImplementedError: Must be implemented by concrete strategy subclasses.
+        `ConversionResult` with generated code, status, warnings, and trace events.
     """
-    raise NotImplementedError()
+    env = make_compile_env(engine, tracer)
+    step = self.execute_monadic(code).run(env)
+    return step_to_conversion_result(step, tracer=tracer)
+
+
+def _run_sub_engine_hop(
+  hop_config: RuntimeConfig,
+  input_code: str,
+) -> CompileM[CompileEnv, str, CompileError]:
+  """Execute a single `ASTEngine` hop inside `CompileM`, lifting warnings and traces into `DiagnosticLog`.
+
+  Args:
+      hop_config: `RuntimeConfig` for the sub-engine hop.
+      input_code: Source text passed into this hop.
+
+  Returns:
+      `CompileM[CompileEnv, str, CompileError]` yielding the hop's output code.
+  """
+
+  def _hop(env: CompileEnv) -> CompileM[CompileEnv, str, CompileError]:
+    """Run `ASTEngine` for `hop_config` using `env`'s tracer and hook registry.
+
+    Args:
+        env: Current `CompileEnv`.
+
+    Returns:
+        Lifted `CompileM` result from the sub-engine execution.
+    """
+    from ml_switcheroo.core.engine import ASTEngine, EngineExecutionContext
+
+    exec_ctx = EngineExecutionContext(tracer=env.tracer)
+    sub_engine = ASTEngine(
+      semantics=env.engine.semantics,
+      config=hop_config,
+      hook_registry=env.hook_registry,
+    )
+    res = sub_engine.run(input_code, execution_context=exec_ctx)
+    return lift_conversion_result(res)
+
+  return CompileM[CompileEnv, CompileEnv, CompileError].ask().and_then(_hop)
 
 
 class IntermediateMlirStrategy(PipelineStrategy):
-  """Strategy for ``intermediate='mlir'`` and ``intermediate='stablehlo'`` multi-hop roundtrips."""
+  """Strategy for `intermediate='mlir'` and `intermediate='stablehlo'` multi-hop roundtrips."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
+  def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the engine requests an MLIR or StableHLO intermediate bridge.
 
     Args:
         engine: The orchestration engine instance.
 
     Returns:
-        True when ``intermediate`` is ``'mlir'`` or ``'stablehlo'`` between non-MLIR endpoints.
+        `True` when `intermediate` is `'mlir'` or `'stablehlo'` between non-MLIR endpoints.
     """
     return (
       engine.config.intermediate in ("mlir", "stablehlo")
@@ -105,245 +207,282 @@ class IntermediateMlirStrategy(PipelineStrategy):
       and engine.target not in ("mlir", "stablehlo")
     )
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Lower ``code`` to MLIR or StableHLO, parse/lift back, and emit target framework code.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Sequence `Source -> Intermediate -> Target` via `CompileM.and_then` without losing hop-1 warnings.
 
     Args:
-        engine: The orchestration engine instance.
         code: Input source code string.
-        tracer: Scoped execution tracer instance.
 
     Returns:
-        A ConversionResult produced after roundtripping through MLIR or StableHLO.
+        `CompileM[CompileEnv, str, CompileError]` preserving multi-hop warnings and traces.
     """
-    from ml_switcheroo.core.engine import ASTEngine, EngineExecutionContext
-    from ml_switcheroo.core.ingestion import ingest_code
-    from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
-    from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
-    from ml_switcheroo.core.mlir.parser import MlirParser
-    from ml_switcheroo.frameworks.base import get_adapter
 
-    exec_ctx = EngineExecutionContext(tracer=tracer)
+    def _dispatch(env: CompileEnv) -> CompileM[CompileEnv, str, CompileError]:
+      """Select and run the StableHLO or MLIR intermediate Kleisli pipeline.
 
-    if engine.config.intermediate == "stablehlo":
-      tracer.start_phase("StableHLO Bridge", f"{engine.source} -> StableHLO -> {engine.target}")
-      to_shlo_cfg = engine.config.model_copy(
-        update={
-          "target_framework": "stablehlo",
-          "target_flavour": None,
-          "intermediate": None,
-        }
-      )
-      to_shlo_res = ASTEngine(semantics=engine.semantics, config=to_shlo_cfg).run(
-        code,
-        execution_context=exec_ctx,
-      )
-      if not to_shlo_res.success:
+      Args:
+          env: Active `CompileEnv`.
+
+      Returns:
+          `CompileM` computation for the requested intermediate format.
+      """
+      from ml_switcheroo.core.ingestion import ingest_code
+      from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
+      from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
+      from ml_switcheroo.core.mlir.parser import MlirParser
+      from ml_switcheroo.frameworks.base import get_adapter
+
+      engine = env.engine
+      tracer = env.tracer
+
+      if engine.config.intermediate == "stablehlo":
+        tracer.start_phase("StableHLO Bridge", f"{engine.source} -> StableHLO -> {engine.target}")
+        to_shlo_cfg = engine.config.model_copy(
+          update={
+            "target_framework": "stablehlo",
+            "target_flavour": None,
+            "intermediate": None,
+          }
+        )
+        from_shlo_cfg = engine.config.model_copy(
+          update={
+            "source_framework": "stablehlo",
+            "source_flavour": None,
+            "intermediate": None,
+          }
+        )
+        chained = _run_sub_engine_hop(to_shlo_cfg, code).and_then(
+          lambda shlo_code: _run_sub_engine_hop(from_shlo_cfg, shlo_code)
+        )
+        step = chained.run(env)
         tracer.end_phase()
-        return to_shlo_res
+        return CompileM(lambda _e: step)
 
-      from_shlo_cfg = engine.config.model_copy(
-        update={
-          "source_framework": "stablehlo",
-          "source_flavour": None,
-          "intermediate": None,
-        }
-      )
-      final_shlo_res = ASTEngine(semantics=engine.semantics, config=from_shlo_cfg).run(
-        to_shlo_res.code,
-        execution_context=exec_ctx,
-      )
+      tracer.start_phase("MLIR Bridge", f"{engine.source} -> MLIR -> {engine.target}")
+      source_adapter = get_adapter(engine.source)
+      source_tree = ingest_code(code, engine.source, "mlir", source_adapter, tracer)
+      mlir_module = PythonToMlirEmitter().convert(source_tree)
+      mlir_text = mlir_module.to_text()
+      tracer.log_mutation("MLIR Lowering", code, mlir_text)
+
+      parsed_mlir = MlirParser(mlir_text).parse()
+      lifted_tree = MlirToPythonGenerator().generate(parsed_mlir)
+      lifted_code = lifted_tree.code
+      tracer.log_mutation("MLIR Lifting", mlir_text, lifted_code)
+
+      direct_cfg = engine.config.model_copy(update={"intermediate": None})
+      mlir_step = _run_sub_engine_hop(direct_cfg, lifted_code).run(env)
       tracer.end_phase()
-      return final_shlo_res
+      return CompileM(lambda _e: mlir_step)
 
-    tracer.start_phase("MLIR Bridge", f"{engine.source} -> MLIR -> {engine.target}")
-    source_adapter = get_adapter(engine.source)
-    source_tree = ingest_code(code, engine.source, "mlir", source_adapter, tracer)
-    mlir_module = PythonToMlirEmitter().convert(source_tree)
-    mlir_text = mlir_module.to_text()
-    tracer.log_mutation("MLIR Lowering", code, mlir_text)
-
-    parsed_mlir = MlirParser(mlir_text).parse()
-    lifted_tree = MlirToPythonGenerator().generate(parsed_mlir)
-    lifted_code = lifted_tree.code
-    tracer.log_mutation("MLIR Lifting", mlir_text, lifted_code)
-
-    direct_cfg = engine.config.model_copy(update={"intermediate": None})
-    final_mlir_res = ASTEngine(semantics=engine.semantics, config=direct_cfg).run(
-      lifted_code,
-      execution_context=exec_ctx,
-    )
-    tracer.end_phase()
-    return final_mlir_res
+    return CompileM[CompileEnv, CompileEnv, CompileError].ask().and_then(_dispatch)
 
 
 class VisualStrategy(PipelineStrategy):
   """Strategy for HTML, TikZ, and LaTeX visualizations."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
+  def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the target is a visual markup DSL (HTML, TikZ, or LaTeX).
 
     Args:
         engine: The orchestration engine instance.
 
     Returns:
-        True if the target framework is html, tikz, or latex_dsl.
+        `True` if the target framework is `html`, `tikz`, or `latex_dsl`.
     """
     return engine.target in ["html", "tikz", "latex_dsl"]
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Execute the compiler graph pipeline to render visual markup.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Execute the compiler graph pipeline inside `CompileM` to render visual markup.
 
     Args:
-        engine: The orchestration engine instance.
-        code: The input source code string.
-        tracer: The execution tracer instance.
+        code: Input source code string.
 
     Returns:
-        A ConversionResult containing rendered visual markup.
+        `CompileM[CompileEnv, str, CompileError]` yielding rendered visual markup.
     """
-    return engine.run_compiler_pipeline(code, tracer)
+    return (
+      CompileM[CompileEnv, CompileEnv, CompileError]
+      .ask()
+      .and_then(lambda env: lift_conversion_result(env.engine.run_compiler_pipeline(code, env.tracer)))
+    )
 
 
 class MlirCompilationStrategy(PipelineStrategy):
   """Strategy for MLIR and StableHLO targets."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
+  def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the target is MLIR or StableHLO.
 
     Args:
         engine: The orchestration engine instance.
 
     Returns:
-        True if the target is mlir or stablehlo.
+        `True` if the target is `mlir` or `stablehlo`.
     """
     return engine.target in ["mlir", "stablehlo"]
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Execute MLIR or StableHLO emission from the ingested CST or graph.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Execute MLIR or StableHLO emission inside `CompileM`.
 
     Args:
-        engine: The orchestration engine instance.
-        code: The input source code string.
-        tracer: The execution tracer instance.
+        code: Input source code string.
 
     Returns:
-        A ConversionResult containing emitted MLIR or StableHLO text.
+        `CompileM[CompileEnv, str, CompileError]` yielding emitted MLIR or StableHLO text.
     """
-    from ml_switcheroo.core.compiler.registry import is_isa_source
-    from ml_switcheroo.core.ingestion import ingest_code
-    from ml_switcheroo.core.rewriter.passes.runtime_annotations import SourceLazyConcretizer
-    from ml_switcheroo.core.runtime_models import RuntimeTraceReport
-    from ml_switcheroo.core.runtime_tracer import run_on_device_trace
-    from ml_switcheroo.frameworks.base import get_adapter
 
-    if is_isa_source(engine.source):
-      return engine.run_compiler_pipeline(code, tracer)
+    def _emit(env: CompileEnv) -> CompileM[CompileEnv, str, CompileError]:
+      """Lower ingested CST or ISA graph to MLIR or StableHLO under `env`.
 
-    source_adapter = get_adapter(engine.source)
-    tree = ingest_code(code, engine.source, engine.target, source_adapter, tracer)
+      Args:
+          env: Active `CompileEnv`.
 
-    if engine.target == "stablehlo":
-      from ml_switcheroo.core.mlir.stablehlo_emitter import StableHloEmitter
+      Returns:
+          Lifted `CompileM` computation.
+      """
+      from ml_switcheroo.analysis.static_safety import StaticSafetyScanner
+      from ml_switcheroo.core.compiler.registry import is_isa_source
+      from ml_switcheroo.core.ingestion import ingest_code
+      from ml_switcheroo.core.rewriter.passes.runtime_annotations import SourceLazyConcretizer
+      from ml_switcheroo.core.runtime_models import RuntimeTraceReport
+      from ml_switcheroo.core.runtime_tracer import run_on_device_trace
+      from ml_switcheroo.frameworks.base import get_adapter
 
-      runtime_trace: RuntimeTraceReport | None = None
-      if engine.config.enable_on_device_execution:
-        from ml_switcheroo.core.rewriter.context import RewriterContext
-        from ml_switcheroo.core.rewriter.passes.auxiliary import AuxiliaryPass
+      engine = env.engine
+      tracer = env.tracer
+      if is_isa_source(engine.source):
+        return lift_conversion_result(engine.run_compiler_pipeline(code, tracer))
 
-        tracer.start_phase("Runtime Forward & Backward Pass", f"On-Device ({engine.source} -> {engine.target})")
-        runtime_trace = run_on_device_trace(
-          code=code,
-          source_fw=engine.source,
-          target_fw=engine.target,
-          semantics=engine.semantics,
-          config=engine.config,
+      source_adapter = get_adapter(engine.source)
+      tree = ingest_code(code, engine.source, engine.target, source_adapter, tracer)
+
+      if engine.target == "stablehlo":
+        from ml_switcheroo.core.mlir.stablehlo_emitter import StableHloEmitter
+
+        runtime_trace: RuntimeTraceReport | None = None
+        if engine.config.enable_on_device_execution:
+          from ml_switcheroo.core.rewriter.context import RewriterContext
+          from ml_switcheroo.core.rewriter.passes.auxiliary import AuxiliaryPass
+
+          tracer.start_phase("Runtime Forward & Backward Pass", f"On-Device ({engine.source} -> {engine.target})")
+          runtime_trace = run_on_device_trace(
+            code=code,
+            source_fw=engine.source,
+            target_fw=engine.target,
+            semantics=engine.semantics,
+            config=engine.config,
+          )
+          tree = tree.visit(SourceLazyConcretizer(runtime_trace))
+          aux_ctx = RewriterContext(
+            semantics=engine.semantics,
+            config=engine.config,
+            runtime_trace=runtime_trace,
+            hook_registry=env.hook_registry,
+          ).with_tracer(tracer)
+          tree = AuxiliaryPass().transform(tree, aux_ctx)
+          tracer.end_phase()
+
+        warnings: list[str] = []
+        for diag in StaticSafetyScanner.scan(tree):
+          warning_msg = f"[{diag.category.value}] {diag.message} Recommendation: {diag.recommendation}"
+          warnings.append(warning_msg)
+          tracer.log_warning(warning_msg)
+
+        emitter = StableHloEmitter(engine.semantics, runtime_trace=runtime_trace)
+        mlir_code = emitter.convert(tree).to_text()
+        return lift_conversion_result(
+          ConversionResult(
+            code=mlir_code,
+            success=True,
+            warnings=warnings,
+            trace_events=tracer.export(),
+            runtime_trace=runtime_trace,
+          )
         )
-        tree = tree.visit(SourceLazyConcretizer(runtime_trace))
-        aux_ctx = RewriterContext(
-          semantics=engine.semantics,
-          config=engine.config,
-          runtime_trace=runtime_trace,
-        )
-        tree = AuxiliaryPass().transform(tree, aux_ctx)
-        tracer.end_phase()
+      return lift_conversion_result(engine.run_compiler_pipeline(code, tracer))
 
-      emitter = StableHloEmitter(engine.semantics, runtime_trace=runtime_trace)
-      mlir_code = emitter.convert(tree).to_text()
-      return ConversionResult(
-        code=mlir_code,
-        success=True,
-        trace_events=tracer.export(),
-        runtime_trace=runtime_trace,
-      )
-    return engine.run_compiler_pipeline(code, tracer)
+    return CompileM[CompileEnv, CompileEnv, CompileError].ask().and_then(_emit)
 
 
 class IsaCompilationStrategy(PipelineStrategy):
   """Strategy for hardware assembly targets and sources (SASS, RDNA) or sharded graphs."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
+  def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the conversion involves an ISA source/target or sharding.
 
     Args:
         engine: The orchestration engine instance.
 
     Returns:
-        True if the source or target is an ISA or if sharding is enabled.
+        `True` if the source or target is an ISA or if sharding is enabled.
     """
     from ml_switcheroo.core.compiler.registry import is_isa_source, is_isa_target
 
     return is_isa_source(engine.source) or is_isa_target(engine.target) or engine.config.enable_sharding
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Execute the compiler graph pipeline for ISA lifting/synthesis or sharding.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Execute the compiler graph pipeline inside `CompileM` for ISA or sharded lowering.
 
     Args:
-        engine: The host ASTEngine instance.
         code: Raw source code string.
-        tracer: Execution trace logger.
 
     Returns:
-        A ConversionResult containing the compiled target code.
+        `CompileM[CompileEnv, str, CompileError]` yielding compiled target code.
     """
-    from ml_switcheroo.core.compiler.registry import _FRONTENDS, is_isa_target
-    from ml_switcheroo.core.mlir.stablehlo_parser import StableHloParser
 
-    if (
-      engine.config.enable_on_device_execution
-      and not is_isa_target(engine.target)
-      and _FRONTENDS.get(engine.source) is StableHloParser
-    ):
-      return engine.run_rewriter_pipeline(code, tracer)
-    return engine.run_compiler_pipeline(code, tracer)
+    def _compile_isa(env: CompileEnv) -> CompileM[CompileEnv, str, CompileError]:
+      """Route ISA or MLIR on-device pipeline under `env`.
+
+      Args:
+          env: Active `CompileEnv`.
+
+      Returns:
+          Lifted `CompileM` result.
+      """
+      from ml_switcheroo.core.compiler.registry import is_isa_target, is_mlir_text_source
+
+      engine = env.engine
+      if (
+        engine.config.enable_on_device_execution
+        and not is_isa_target(engine.target)
+        and is_mlir_text_source(engine.source)
+      ):
+        return lift_conversion_result(engine.run_rewriter_pipeline(code, env.tracer))
+      return lift_conversion_result(engine.run_compiler_pipeline(code, env.tracer))
+
+    return CompileM[CompileEnv, CompileEnv, CompileError].ask().and_then(_compile_isa)
 
 
 class CstRewriterStrategy(PipelineStrategy):
   """Fallback strategy for high-level Python framework CST transpilation."""
 
-  def can_handle(self, engine: "EngineHost") -> bool:
-    """Always returns True as the default fallback strategy.
+  def can_handle(self, engine: EngineHost) -> bool:
+    """Return `True` unconditionally as the default fallback strategy.
 
     Args:
         engine: The orchestration engine instance.
 
     Returns:
-        True unconditionally.
+        `True` unconditionally.
     """
+    _ = engine
     return True
 
-  def execute(self, engine: "EngineHost", code: str, tracer: "TraceLogger") -> ConversionResult:
-    """Execute the high-level CST rewriter pipeline.
+  def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
+    """Execute the high-level CST rewriter pipeline inside `CompileM`.
 
     Args:
-        engine: The orchestration engine instance.
-        code: The input source code string.
-        tracer: The execution tracer instance.
+        code: Input source code string.
 
     Returns:
-        A ConversionResult containing the rewritten Python code.
+        `CompileM[CompileEnv, str, CompileError]` yielding rewritten Python code.
     """
-    return engine.run_rewriter_pipeline(code, tracer)
+    return (
+      CompileM[CompileEnv, CompileEnv, CompileError]
+      .ask()
+      .and_then(lambda env: lift_conversion_result(env.engine.run_rewriter_pipeline(code, env.tracer)))
+    )
 
 
 # Registry of strategies, order matters (Fallback should be last)
@@ -353,4 +492,17 @@ STRATEGY_REGISTRY: list[PipelineStrategy] = [
   MlirCompilationStrategy(),
   IsaCompilationStrategy(),
   CstRewriterStrategy(),
+]
+
+__all__ = [
+  "STRATEGY_REGISTRY",
+  "CompileEnv",
+  "CstRewriterStrategy",
+  "EngineHost",
+  "IntermediateMlirStrategy",
+  "IsaCompilationStrategy",
+  "MlirCompilationStrategy",
+  "PipelineStrategy",
+  "VisualStrategy",
+  "make_compile_env",
 ]

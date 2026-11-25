@@ -20,9 +20,7 @@ calls `adapter.get_rng_split_syntax()` to determine code generation.
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
-
-# Fix: Import directly from base
-from ml_switcheroo.frameworks.base import get_adapter
+from ml_switcheroo.frameworks.base import get_adapter, resolve_dialect_capabilities
 
 
 def _remove_generator_arg(args: list[cst.Arg]) -> list[cst.Arg]:
@@ -77,11 +75,12 @@ def inject_prng_threading(node: cst.Call, ctx: HookContext) -> cst.Call:
   # 2. Request Signature Injection
   ctx.inject_signature_arg(rng_arg)
 
-  # 3. Request Preamble Injection (Delegated to Adapter)
-  adapter = get_adapter(ctx.target_framework)
-  if adapter:
-    # Ask adapter for the syntax: "rng, key = jax.random.split(rng)"
-    split_stmt = adapter.get_rng_split_syntax(rng_arg, key_var)
+  # 3. Request Preamble Injection (Delegated to ExplicitRng Witness)
+  raw_adapter = get_adapter(ctx.target_framework)
+  rng_witness = resolve_dialect_capabilities(raw_adapter).rng if raw_adapter is not None else None
+  if rng_witness is not None:
+    # Ask witness for the syntax: "rng, key = jax.random.split(rng)"
+    split_stmt = rng_witness.get_rng_split_syntax(rng_arg, key_var)
     if split_stmt and split_stmt != "pass":
       ctx.inject_preamble(split_stmt)
 

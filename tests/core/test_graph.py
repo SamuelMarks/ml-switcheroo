@@ -161,8 +161,8 @@ class Net:
   assert "output" in ret_ex.graph.nodes
 
   empty_ex = extract_from_code("")
-  assert empty_ex.graph.nodes == {}
-  assert empty_ex.graph.edges == []
+  assert dict(empty_ex.graph.nodes) == {}
+  assert list(empty_ex.graph.edges) == []
 
   # Direct helper edge cases (`context_node=None`, `cst.Pass()`, `cst.Call`, unresolvable call)
   helper_ex = GraphExtractor()

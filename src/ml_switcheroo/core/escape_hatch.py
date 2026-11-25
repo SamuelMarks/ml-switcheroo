@@ -12,9 +12,13 @@ Reliability Logic:
   to avoid emitting partially mutated (broken) code.
 """
 
+from __future__ import annotations
+
 import typing
 
 import libcst as cst
+
+from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity, SourceSpan
 
 T = typing.TypeVar("T", bound=cst.CSTNode)
 
@@ -31,6 +35,36 @@ class EscapeHatch:
 
   START_MARKER: str = "# <SWITCHEROO_FAILED_TO_TRANS>"
   END_MARKER: str = "# </SWITCHEROO_FAILED_TO_TRANS>"
+
+  @staticmethod
+  def count_hatches(code: str) -> int:
+    """Count the number of escape-hatch blocks present in ``code``.
+
+    Args:
+        code: Generated source text to inspect.
+
+    Returns:
+        Non-negative count of ``START_MARKER`` occurrences.
+    """
+    return code.count(EscapeHatch.START_MARKER)
+
+  @staticmethod
+  def to_diagnostic(reason: str, span: SourceSpan | None = None) -> Diagnostic:
+    """Construct a structured ``ESCAPE_HATCH`` :class:`Diagnostic` for ``reason``.
+
+    Args:
+        reason: Human-readable explanation of why transpilation fell back to an escape hatch.
+        span: Optional source location span.
+
+    Returns:
+        Structured :class:`Diagnostic` with ``DiagnosticSeverity.ESCAPE_HATCH``.
+    """
+    return Diagnostic(
+      code="ESCAPE_HATCH",
+      severity=DiagnosticSeverity.ESCAPE_HATCH,
+      message=reason,
+      span=span,
+    )
 
   @staticmethod
   def mark_failure(node: T, reason: str) -> T | cst.FlattenSentinel[cst.BaseStatement]:

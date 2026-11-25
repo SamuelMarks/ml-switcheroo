@@ -150,13 +150,11 @@ def test_rdna_cst_printing_transformer_fallbacks_and_analyzer() -> None:
   assert "offset:4" in str(RdnaMemory(base=RdnaVGPR(index=0, count=1), offset=4))
   assert str(RdnaLabelRef(name="lbl")) == "lbl"
 
-  mod_triv = RdnaModifier(name="mod")
-  mod_triv.trailing_trivia = [Trivia(" ")]
+  mod_triv = RdnaModifier(name="mod", trailing_trivia=[Trivia(" ")])
   assert str(mod_triv) == "mod "
 
   op1 = RdnaImmediate(value=1, is_hex=False)
-  op2 = RdnaImmediate(value=2, is_hex=False)
-  op2.leading_trivia = [Trivia(" ")]
+  op2 = RdnaImmediate(value=2, is_hex=False, leading_trivia=[Trivia(" ")])
   assert "MOV 1 2" in str(RdnaInstruction(opcode="MOV", operands=[op1, op2]))
 
   # `_get_trivia` and `RdnaTransformer` edge cases

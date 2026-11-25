@@ -16,8 +16,9 @@ from types import ModuleType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   GhostRef,
   ImportConfig,
@@ -80,6 +81,23 @@ class PaxmlAdapter(JAXStackMixin):
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for PaxML / Praxis.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:
     """Load API signatures from the JSON snapshot in Ghost Mode.
@@ -284,7 +302,7 @@ class PaxmlAdapter(JAXStackMixin):
     """
     return []
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input data to JAX arrays.
 
     Args:

@@ -198,7 +198,9 @@ def test_structure_transformer_edge_cases() -> None:
   class_def2 = cst.parse_module("class B(Unknown): pass").body[0]
   assert isinstance(class_def2, cst.ClassDef)
   class_def2.visit(transformer2)
-  assert not context2.in_module_class
+  assert context2.in_module_class
+  transformer2.leave_ClassDef(class_def, class_def)
+  assert not context2.lexical_env.in_module_class
 
   # Test docstring update edge cases
   # Test preamble injection

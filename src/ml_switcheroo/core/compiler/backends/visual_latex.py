@@ -9,7 +9,7 @@ import typing
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalEdge, LogicalGraph, LogicalNode, ProvenGraph
 from ml_switcheroo.core.latex.nodes import (
   ComputeNode,
   InputNode,
@@ -40,7 +40,12 @@ class LatexBackend(CompilerBackend):
 
   Generates structured Machine Intelligence Definition Language (MIDL) LaTeX documents
   from a logical graph.
+
+  Attributes:
+      ALLOW_CYCLE_FALLBACK: Permits cycle-resilient diagram layout via legacy ``compile``.
   """
+
+  ALLOW_CYCLE_FALLBACK: bool = True
 
   def __init__(self, semantics: "SemanticsManager | None" = None) -> None:
     """Initialize the LaTeX backend with optional semantic knowledge.
@@ -51,7 +56,7 @@ class LatexBackend(CompilerBackend):
     super().__init__(semantics=semantics)
 
   def compile(self, graph: LogicalGraph) -> str:
-    """Compile a LogicalGraph to a complete standalone LaTeX document.
+    """Compile a ``LogicalGraph`` into MIDL LaTeX via ``compile_proven``.
 
     Args:
         graph: The logical graph to compile into MIDL LaTeX.
@@ -59,6 +64,24 @@ class LatexBackend(CompilerBackend):
     Returns:
         str: A string containing the full standalone LaTeX document.
     """
+    if isinstance(graph, _PendingEdgesProtocol) and graph._pending_edges:
+      proven_pending = ProvenGraph[AcyclicSortedPhase](
+        graph=graph,
+        ordered_nodes=tuple(graph.nodes.values()),
+      )
+      return self.compile_proven(proven_pending)
+    return super().compile(graph)
+
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to a complete standalone LaTeX document.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        str: A string containing the full standalone LaTeX document.
+    """
+    graph = proven.graph
     name = graph.name or "GeneratedNet"
     container = self._transcode_graph(graph, name)
     return self._wrap_document(container.to_latex())
@@ -210,3 +233,6 @@ class LatexBackend(CompilerBackend):
       children.append(self._build_return_node(graph, id_map))
 
     return ModelContainer(name, children)
+
+
+VisualLatexBackend = LatexBackend

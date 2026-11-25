@@ -57,6 +57,15 @@ class JAXStackMixin:
       "jit_template": "jax.jit({fn}, static_argnums={static_argnums})",
     }
 
+  @property
+  def rng_seed_methods(self) -> list[str]:
+    """Return JAX PRNG seed initialization method names.
+
+    Returns:
+        List of JAX PRNG seed method identifiers.
+    """
+    return ["random.PRNGKey", "random.key"]
+
   def get_to_numpy_code(self) -> str:
     """Return logic to convert JAX arrays to NumPy.
 

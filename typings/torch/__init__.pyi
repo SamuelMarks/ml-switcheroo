@@ -1,11 +1,13 @@
 """Type stubs for PyTorch package root."""
 
 from typing import Iterator, Sequence
+
 import numpy as np
 import numpy.typing as npt
-from ml_switcheroo.enums import RuntimeTensorOrValue
 from torch import nn as nn
 from torch import optim as optim
+
+from ml_switcheroo.enums import RuntimeTensorOrValue
 
 _SliceIndex = slice[int | None, int | None, int | None]
 

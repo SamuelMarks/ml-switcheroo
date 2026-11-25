@@ -333,13 +333,15 @@ def test_visit_classdef_fallback_and_error() -> None:
   class_node = cst.ensure_type(cst.parse_module("class Net(nn.Module): pass").body[0], cst.ClassDef)
   transformer.visit_ClassDef(class_node)
   assert ctx.in_module_class
+  transformer.leave_ClassDef(class_node, class_node)
+  assert not ctx.lexical_env.in_module_class
   sem.configs["jax"] = {"tiers": ["array_api"]}
   ctx.current_stmt_errors.clear()
   transformer.visit_ClassDef(class_node)
   assert "does not support Neural Network classes" in ctx.current_stmt_errors[0]
   res = transformer.leave_ClassDef(class_node, class_node)
   assert isinstance(res, cst.FlattenSentinel)
-  assert not ctx.in_module_class
+  assert not ctx.lexical_env.in_module_class
 
 
 def test_leave_classdef_unmapped_base() -> None:

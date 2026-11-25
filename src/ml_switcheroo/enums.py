@@ -1,8 +1,9 @@
 """Enumeration and Core Domain Type Aliases for ml-switcheroo.
 
-This module defines standard enumerations and structural protocols used across
-the codebase for semantic categorization, framework identification, runtime
-tensor/value conversion, and live object introspection.
+This module defines standard enumerations, structural protocols, and narrow
+closed domain unions (`OdlSpecValue`, `LiveRuntimeValue`, `InspectedSymbol`)
+used across semantic specifications, runtime fuzzing/harnesses, and live module
+introspection.
 """
 
 from __future__ import annotations
@@ -11,36 +12,20 @@ import types
 import typing
 from enum import Enum
 
+from ml_switcheroo_ir.schema.ghost import LogicOp as LogicOp
 from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
 from pydantic import BaseModel, JsonValue
-
-
-class LogicOp(str, Enum):
-  """Supported operators for conditional logic rules in operations.
-
-  Used for Conditional API Dispatch.
-  """
-
-  EQ = "eq"  # ==
-  NEQ = "neq"  # !=
-  GT = "gt"  # >
-  LT = "lt"  # <
-  GTE = "gte"  # >=
-  LTE = "lte"  # <=
-  IN = "in"  # value in [list]
-  NOT_IN = "not_in"  # value not in [list]
-  IS_TYPE = "is_type"  # Checks if AST node matches type (int, list, etc)
 
 
 @typing.runtime_checkable
 class ArrayInterfaceProtocol(typing.Protocol):
   """Protocol for array-like objects exposing the NumPy ``__array__`` method."""
 
-  def __array__(self) -> "RuntimeTensorOrValue":
+  def __array__(self) -> "LiveRuntimeValue":
     """Return an array representation of the object.
 
     Returns:
-        Array-compatible representation.
+        Array-compatible runtime value.
     """
 
 
@@ -48,11 +33,11 @@ class ArrayInterfaceProtocol(typing.Protocol):
 class NumpyConvertibleProtocol(typing.Protocol):
   """Protocol for framework tensor objects exposing ``.numpy()``."""
 
-  def numpy(self) -> "RuntimeTensorOrValue":
+  def numpy(self) -> "LiveRuntimeValue":
     """Convert the tensor into a NumPy array or Python collection.
 
     Returns:
-        Converted NumPy array or Python value.
+        Converted NumPy array or Python runtime value.
     """
 
 
@@ -107,7 +92,7 @@ class _ClassProtocol(typing.Protocol):
 
 @typing.runtime_checkable
 class _CustomInstanceProtocol(typing.Protocol):
-  """Protocol matching user-defined Python class instances (which carry `__module__`)."""
+  """Protocol matching user-defined Python class instances (which carry ``__module__``)."""
 
   __module__: str
 
@@ -116,7 +101,7 @@ class _CustomInstanceProtocol(typing.Protocol):
 class CallableTargetProtocol(typing.Protocol):
   """Protocol for arbitrary callable runtime targets."""
 
-  def __call__(self, *args: "RuntimeTensorOrValue", **kwargs: "RuntimeTensorOrValue") -> "RuntimeTensorOrValue":
+  def __call__(self, *args: "LiveRuntimeValue", **kwargs: "LiveRuntimeValue") -> "LiveRuntimeValue":
     """Invoke callable target.
 
     Args:
@@ -124,29 +109,11 @@ class CallableTargetProtocol(typing.Protocol):
         **kwargs: Keyword runtime arguments.
 
     Returns:
-        Resulting runtime tensor or value.
+        Resulting live runtime tensor or value.
     """
 
 
 _CallableProtocol = CallableTargetProtocol
-
-InspectionObject: typing.TypeAlias = (
-  types.ModuleType
-  | _ClassProtocol
-  | _CustomInstanceProtocol
-  | _CallableProtocol
-  | types.FunctionType
-  | types.BuiltinFunctionType
-  | types.MethodType
-  | property
-  | Enum
-  | BaseModel
-  | str
-  | int
-  | float
-  | bool
-  | None
-)
 
 
 @typing.runtime_checkable
@@ -178,7 +145,37 @@ class _SliceProtocol(typing.Protocol):
     """
 
 
-RuntimeTensorOrValue: typing.TypeAlias = (
+OdlSpecValue: typing.TypeAlias = (
+  JsonValue
+  | BaseModel
+  | Enum
+  | typing.Sequence["OdlSpecValue"]
+  | typing.Collection["OdlSpecValue"]
+  | typing.Mapping[str, "OdlSpecValue"]
+)
+
+InspectedSymbol: typing.TypeAlias = (
+  types.ModuleType
+  | _ClassProtocol
+  | _CustomInstanceProtocol
+  | CallableTargetProtocol
+  | types.FunctionType
+  | types.BuiltinFunctionType
+  | types.MethodType
+  | types.MethodDescriptorType
+  | property
+  | Enum
+  | BaseModel
+  | str
+  | int
+  | float
+  | bool
+  | None
+)
+
+InspectionObject: typing.TypeAlias = InspectedSymbol
+
+LiveRuntimeValue: typing.TypeAlias = (
   ArrayLikeProtocol
   | JsonValue
   | int
@@ -191,19 +188,45 @@ RuntimeTensorOrValue: typing.TypeAlias = (
   | types.EllipsisType
   | BaseModel
   | Enum
-  | BaseException
-  | types.ModuleType
   | _ClassProtocol
   | _CustomInstanceProtocol
-  | _CallableProtocol
+  | CallableTargetProtocol
   | types.FunctionType
   | types.BuiltinFunctionType
   | types.MethodType
   | typing.Callable[[JsonValue], JsonValue]
-  | typing.Sequence["RuntimeTensorOrValue"]
-  | typing.Mapping[str, "RuntimeTensorOrValue"]
-  | typing.Collection["RuntimeTensorOrValue"]
+  | typing.Sequence["LiveRuntimeValue"]
+  | typing.Mapping[str, "LiveRuntimeValue"]
+  | typing.Collection["LiveRuntimeValue"]
   | None
 )
 
-FuzzValue: typing.TypeAlias = RuntimeTensorOrValue
+RuntimeTensorOrValue: typing.TypeAlias = (
+  LiveRuntimeValue
+  | OdlSpecValue
+  | InspectedSymbol
+  | BaseException
+  | typing.Sequence["RuntimeTensorOrValue"]
+  | typing.Mapping[str, "RuntimeTensorOrValue"]
+  | typing.Collection["RuntimeTensorOrValue"]
+)
+
+FuzzValue: typing.TypeAlias = LiveRuntimeValue
+
+__all__ = [
+  "ArrayInterfaceProtocol",
+  "ArrayLikeProtocol",
+  "CallableTargetProtocol",
+  "CpuConvertibleProtocol",
+  "DetachableProtocol",
+  "FuzzValue",
+  "InspectedSymbol",
+  "InspectionObject",
+  "LiveRuntimeValue",
+  "LogicOp",
+  "NumpyConvertibleProtocol",
+  "OdlSpecValue",
+  "RuntimeTensorOrValue",
+  "SemanticTier",
+  "ShapeProtocol",
+]

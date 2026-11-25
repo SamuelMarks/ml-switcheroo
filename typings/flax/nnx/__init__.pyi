@@ -1,6 +1,7 @@
 """Type stubs for ``flax.nnx``."""
 
 from typing import Callable, Generic, Sequence, TypeVar
+
 import jax
 import jax.numpy as jnp
 

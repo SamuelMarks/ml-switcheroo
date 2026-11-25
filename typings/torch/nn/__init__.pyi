@@ -1,6 +1,7 @@
 """Type stubs for ``torch.nn``."""
 
 from typing import Iterator, Sequence
+
 from torch import Tensor
 from torch.nn import functional as functional
 from torch.nn import utils as utils

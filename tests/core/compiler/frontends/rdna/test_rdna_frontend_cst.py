@@ -110,8 +110,7 @@ def test_cst_instruction() -> None:
   assert node.to_text() == "v_add_f32 v0, v1, v2"
 
   # instruction with leading trivia on second operand
-  op2 = c_VGPR(1)
-  op2.leading_trivia = [Trivia(" ")]
+  op2 = c_VGPR(1).model_copy(update={"leading_trivia": [Trivia(" ")]})
   node2 = RdnaInstruction(opcode="v_add_f32", operands=[c_VGPR(0), op2])
   assert node2.to_text() == "v_add_f32 v0 v1"
 

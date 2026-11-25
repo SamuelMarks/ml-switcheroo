@@ -129,7 +129,7 @@ class Net:
         return (lambda: None)()
 """
   extractor = extract_graph(code)
-  assert extractor.graph.edges == []
+  assert list(extractor.graph.edges) == []
 
   empty_extractor = GraphExtractor()
   assert empty_extractor._get_var_name(cst.Integer("1")) is None
@@ -137,5 +137,5 @@ class Net:
   assert empty_extractor._resolve_layer_or_func_name(cst.parse_expression("(lambda x: x)")) is None
   empty_extractor._analyze_call_expression(cst.Call(func=cst.List([])), ["y"])
   empty_extractor._finalize_graph()
-  assert empty_extractor.graph.nodes == {}
-  assert empty_extractor.graph.edges == []
+  assert dict(empty_extractor.graph.nodes) == {}
+  assert list(empty_extractor.graph.edges) == []

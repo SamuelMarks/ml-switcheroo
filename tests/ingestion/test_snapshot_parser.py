@@ -242,3 +242,45 @@ def test_parse_v006_envelope_and_hierarchy() -> None:
   assert "custom" in snap_direct.module_hierarchy()
   raw_cls_with_fields = SnapshotOperation.model_validate({"name": "ClsWithFields", "kind": "class", "fields": []})
   assert raw_cls_with_fields.fields == []
+
+
+def test_parse_proven_snapshot_variants() -> None:
+  """Verify `parse_proven_snapshot` handles `ProvenSnapshot`, `SnapshotEnvelope`, and invalid wire dicts."""
+  from ml_ecosystem_snapshots.proofs import prove_envelope_valid
+  from ml_switcheroo_ir import Ok
+  from ml_switcheroo_ir.schema.ghost import SnapshotEnvelope
+
+  from ml_switcheroo.ingestion.snapshot_parser import parse_proven_snapshot
+
+  valid_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {
+      "array": [{"name": "divide", "api_path": "jax.numpy.divide", "kind": "function", "params": []}],
+    },
+  }
+  proven_res = prove_envelope_valid(valid_wire)
+  assert proven_res.is_ok()
+  assert isinstance(proven_res, Ok)
+  parsed_from_proven = parse_proven_snapshot(proven_res.value)
+  assert parsed_from_proven.framework_name == "jax"
+  assert len(parsed_from_proven.operations) == 1
+
+  env = SnapshotEnvelope.model_validate(valid_wire)
+  parsed_from_env = parse_proven_snapshot(env)
+  assert parsed_from_env.framework_name == "jax"
+
+  class _BadWireStub:
+    """Stub wire-serializable snapshot returning invalid schema types."""
+
+    def to_wire_dict(self) -> dict[str, JsonValue]:
+      """Return invalid wire dict.
+
+      Returns:
+          Invalid wire dict with integer operations field.
+      """
+      return {"framework_name": "bad", "version": "1.0", "operations": 123}
+
+  with pytest.raises(ValueError, match="ProvenSnapshot data does not match expected schema"):
+    parse_proven_snapshot(_BadWireStub())

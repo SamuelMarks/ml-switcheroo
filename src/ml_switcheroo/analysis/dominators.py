@@ -4,6 +4,8 @@ This module provides functions to calculate dominators, immediate dominators,
 and back-edges for loop detection in CFGs.
 """
 
+import dataclasses
+
 from ml_switcheroo.analysis.cfg import ControlFlowGraph
 
 
@@ -112,3 +114,37 @@ def find_back_edges(cfg: ControlFlowGraph, doms: dict[str, set[str]]) -> list[tu
       if target_id in doms.get(source_id, set()):
         back_edges.append((source_id, target_id))
   return back_edges
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class DominatorReport:
+  """Immutable dominator tree and loop back-edge report for a `ControlFlowGraph`.
+
+  Attributes:
+      dominators: Tuple of `(block_id, frozenset_of_dominators)` pairs.
+      immediate_dominators: Tuple of `(block_id, idom_or_none)` pairs.
+      back_edges: Tuple of `(source_id, target_id)` loop back-edges.
+  """
+
+  dominators: tuple[tuple[str, frozenset[str]], ...] = ()
+  immediate_dominators: tuple[tuple[str, str | None], ...] = ()
+  back_edges: tuple[tuple[str, str], ...] = ()
+
+
+def analyze_dominators(cfg: ControlFlowGraph) -> DominatorReport:
+  """Compute dominator sets, immediate dominators, and back-edges as a frozen `DominatorReport`.
+
+  Args:
+      cfg: Input `ControlFlowGraph`.
+
+  Returns:
+      Frozen `DominatorReport`.
+  """
+  doms = build_dominator_sets(cfg)
+  idoms = find_immediate_dominators(cfg, doms)
+  edges = find_back_edges(cfg, doms)
+  return DominatorReport(
+    dominators=tuple((k, frozenset(v)) for k, v in sorted(doms.items())),
+    immediate_dominators=tuple(sorted(idoms.items())),
+    back_edges=tuple(edges),
+  )

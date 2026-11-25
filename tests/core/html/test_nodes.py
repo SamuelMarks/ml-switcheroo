@@ -93,23 +93,23 @@ def test_tagnode() -> None:
   node = TagNode(name="div")
   assert node.emit() == "<div></div>"
 
-  node.set_attribute("class", "box")
+  node = node.set_attribute("class", "box")
   assert node.emit() == '<div class="box"></div>'
 
-  node.set_attribute("class", "container")
+  node = node.set_attribute("class", "container")
   assert node.emit() == '<div class="container"></div>'
 
   assert node.get_attribute("class") == "container"
   assert node.get_attribute("id") is None
 
-  node.remove_attribute("class")
+  node = node.remove_attribute("class")
   assert node.emit() == "<div></div>"
 
   child = TextNode(content="content")
-  node.append_child(child)
+  node = node.append_child(child)
   assert node.emit() == "<div>content</div>"
 
-  node.remove_child(child)
+  node = node.remove_child(child)
   assert node.emit() == "<div></div>"
 
 
@@ -123,7 +123,7 @@ def test_tagnode_self_closing() -> None:
       None
   """
   node = TagNode(name="img", self_closing=True)
-  node.set_attribute("src", "test.png")
+  node = node.set_attribute("src", "test.png")
   assert node.emit() == '<img src="test.png"/>'
 
 
@@ -210,12 +210,11 @@ def test_tagnode_set_attribute_multiple() -> None:
   """Verifies set_attribute behavior when other attributes exist."""
   from ml_switcheroo.core.html.nodes import AttributeNode, TagNode
 
-  tag = TagNode(name="div")
-  tag.attributes.append(AttributeNode(name="id", value="test"))
+  tag = TagNode(name="div", attributes=[AttributeNode(name="id", value="test")])
   # Loop condition attr.name == name is False
-  tag.set_attribute("class", "container")
+  tag = tag.set_attribute("class", "container")
   # Loop condition attr.name == name is True
-  tag.set_attribute("id", "updated")
+  tag = tag.set_attribute("id", "updated")
 
   assert len(tag.attributes) == 2
   assert tag.get_attribute("id") == "updated"

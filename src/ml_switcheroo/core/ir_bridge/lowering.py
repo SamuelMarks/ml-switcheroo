@@ -23,11 +23,15 @@ from ml_switcheroo_ir import (
 )
 
 from ml_switcheroo.config import LossReduction, RuntimeConfig
-from ml_switcheroo.core.compiler.backends.compiler_bridge import compile_logical_graph_with_backend
+from ml_switcheroo.core.compiler.backends.compiler_bridge import (
+  _recoverable_compiler_exceptions,
+  compile_logical_graph_with_backend,
+)
 from ml_switcheroo.core.compiler.compiler_passes import (
   ensure_compiler_and_zero_on_path,
   estimate_graph_telemetry,
 )
+from ml_switcheroo.core.compiler.ir import clone_logical_graph
 from ml_switcheroo.core.ir_bridge.lifting import ForwardGraphBuildRequest, build_hydrated_forward_graph
 from ml_switcheroo.core.ir_bridge.proxy_tracing import (
   _resolve_ir_dtype,
@@ -230,7 +234,7 @@ def _build_fallback_vjp_graph(
   Returns:
       Synthesized fallback VJP ``LogicalGraph``.
   """
-  bwd_graph = working_graph.model_copy(deep=True)
+  bwd_graph = clone_logical_graph(working_graph)
   cot_id = "grad_loss"
   bwd_graph.nodes[cot_id] = LogicalNode(
     id=cot_id,
@@ -269,7 +273,7 @@ def synthesize_backward_vjp_graph(
   """
   ensure_compiler_and_zero_on_path()
   ir_dt = _resolve_ir_dtype(dtype)
-  working_graph = forward_graph.model_copy(deep=True)
+  working_graph = clone_logical_graph(forward_graph)
   output_id, wrt_ids = _resolve_backward_output_and_wrt(working_graph)
 
   term_shape = working_graph.nodes[output_id].shape_metadata
@@ -287,6 +291,13 @@ def synthesize_backward_vjp_graph(
     )
     working_graph.outputs = [loss_node_id]
 
+  recoverable: tuple[type[BaseException], ...] = (
+    *_recoverable_compiler_exceptions(),
+    IndexError,
+    ZeroDivisionError,
+    AssertionError,
+    MLSwitcherooError,
+  )
   bwd_graph: LogicalGraph | None = None
   try:
     for nid, node in working_graph.nodes.items():
@@ -295,7 +306,7 @@ def synthesize_backward_vjp_graph(
     if not isinstance(autodiff_mod, _GradModuleProtocol):
       raise ImportError("autodiff module missing grad")
     bwd_graph = autodiff_mod.grad(working_graph, wrt=wrt_ids, output_id=loss_node_id)
-  except (ImportError, ValueError, TypeError, KeyError, AttributeError, IndexError, RuntimeError, MLSwitcherooError):
+  except recoverable:
     bwd_graph = None
 
   final_bwd = bwd_graph if bwd_graph is not None else _build_fallback_vjp_graph(working_graph, wrt_ids, ir_dt)
@@ -322,6 +333,13 @@ def evaluate_shared_backward_graph(
   """
   ensure_compiler_and_zero_on_path()
   evaluated_shapes: dict[str, list[int]] = {}
+  eval_recoverable: tuple[type[BaseException], ...] = (
+    *_recoverable_compiler_exceptions(),
+    IndexError,
+    ZeroDivisionError,
+    AssertionError,
+    MLSwitcherooError,
+  )
   try:
     eval_mod = importlib.import_module("ml_switcheroo_compiler.interpreter.evaluator")
     tensor_mod = importlib.import_module("ml_switcheroo_compiler.core.tensor")
@@ -344,17 +362,7 @@ def evaluate_shared_backward_graph(
     results = eval_mod.evaluate_graph(backward_graph, env)
     for nid, val in results.items():
       evaluated_shapes[str(nid)] = [int(d) for d in val.shape]
-  except (
-    ImportError,
-    ValueError,
-    TypeError,
-    KeyError,
-    AttributeError,
-    IndexError,
-    ZeroDivisionError,
-    RuntimeError,
-    MLSwitcherooError,
-  ) as exc:
+  except eval_recoverable as exc:
     logging.getLogger(__name__).debug("Backward graph evaluation skipped: %s", exc)
 
   for nid, node in backward_graph.nodes.items():

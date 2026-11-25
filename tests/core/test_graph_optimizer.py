@@ -1,8 +1,15 @@
-"""Unit tests for `GraphOptimizer` fusion sequences (`ml_switcheroo.core.graph_optimizer`)."""
+"""Unit tests for pure provenance-emitting `GraphOptimizer` (`ml_switcheroo.core.graph_optimizer`)."""
 
-from ml_switcheroo.core.dsl import PatternDef
+from __future__ import annotations
+
+from ml_switcheroo_ir import AcyclicSortedPhase, ProvenGraph
+
+from ml_switcheroo.core.compiler.ir import topological_sort
+from ml_switcheroo.core.dsl import OperationDef, OpType, PatternDef
 from ml_switcheroo.core.graph import LogicalEdge, LogicalGraph, LogicalNode
-from ml_switcheroo.core.graph_optimizer import GraphOptimizer
+from ml_switcheroo.core.graph_optimizer import GraphOptimizer, is_stateful_op
+from ml_switcheroo.core.rewriter.patcher import DeleteAction, ReplaceAction
+from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 def build_test_graph() -> LogicalGraph:
@@ -14,7 +21,7 @@ def build_test_graph() -> LogicalGraph:
   nodes = {
     "in": LogicalNode("in", op_type="Input"),
     "conv": LogicalNode("conv", op_type="Conv2d", attributes={"arg_0": "3", "arg_1": "16"}),
-    "bn": LogicalNode("bn", op_type="BatchNorm", attributes={"eps": "1e-5"}),
+    "bn": LogicalNode("bn", op_type="BatchNorm", attributes={"arg_0": "16", "eps": "1e-5"}),
     "relu": LogicalNode("relu", op_type="ReLU"),
     "out": LogicalNode("out", op_type="Output"),
   }
@@ -28,32 +35,68 @@ def build_test_graph() -> LogicalGraph:
 
 
 def test_graph_optimizer_no_patterns_and_no_match() -> None:
-  """Verify `GraphOptimizer.optimize` returns unchanged topology when patterns are empty or non-matching."""
+  """Verify `GraphOptimizer` returns unchanged topology and empty provenance when no patterns match."""
   g = build_test_graph()
-  assert GraphOptimizer([]).optimize(g) is g
+  empty_opt = GraphOptimizer([])
+  assert empty_opt.optimize(g) is g
+
+  proven_empty, actions_empty = empty_opt.optimize_with_provenance(g)
+  assert actions_empty == ()
+  assert len(proven_empty.graph.nodes) == 5
 
   unmatched = GraphOptimizer(
     [PatternDef(name="LinearReLU", sequence=["Linear", "ReLU"], replace_with="LinearReLU", description="test")]
-  ).optimize(g)
-  assert len(unmatched.nodes) == 5
-  assert len(unmatched.edges) == 4
+  )
+  proven_unmatched, actions_unmatched = unmatched.optimize_with_provenance(proven_empty)
+  assert actions_unmatched == ()
+  assert len(proven_unmatched.graph.nodes) == 5
+  assert g.nodes["conv"].inputs == ["in"]
+  assert proven_unmatched.graph.nodes["conv"].inputs == ["in"]
 
 
-def test_graph_optimizer_single_and_isolated_fusion() -> None:
-  """Verify `GraphOptimizer` fuses matched chains, merges attributes, and rewires surrounding edges."""
+def test_graph_optimizer_single_and_isolated_fusion_with_provenance() -> None:
+  """Verify `GraphOptimizer` fuses chains without `'fused_'` prefixes and emits typed `PatchAction` provenance."""
   g = build_test_graph()
+  sem = SemanticsManager.empty()
+  sem.operations["Conv2dBNReLU"] = OperationDef(
+    operation="Conv2dBNReLU",
+    op_type=OpType.CLASS,
+    std_args=["x"],
+    variants={},
+  )
   patterns = [
     PatternDef(name="CBR", sequence=["Conv2d", "BatchNorm", "ReLU"], replace_with="Conv2dBNReLU", description="test")
   ]
-  res = GraphOptimizer(patterns).optimize(g)
+  opt = GraphOptimizer(patterns, semantics=sem)
+  proven_res, actions = opt.optimize_with_provenance(g)
+  res = proven_res.graph
 
-  assert set(res.nodes.keys()) == {"in", "fused_conv", "out"}
-  assert res.nodes["fused_conv"].op_type == "Conv2dBNReLU"
-  assert res.nodes["fused_conv"].attributes["arg_0"] == "3"
-  assert res.nodes["fused_conv"].attributes["eps"] == "1e-5"
-  assert [(e.source, e.target) for e in res.edges] == [("in", "fused_conv"), ("fused_conv", "out")]
+  assert set(res.nodes.keys()) == {"in", "cbr_conv", "out"}
+  assert res.nodes["cbr_conv"].op_type == "Conv2dBNReLU"
+  assert res.nodes["cbr_conv"].attributes["arg_0"] == "3"
+  assert res.nodes["cbr_conv"].attributes["batchnorm_arg_0"] == "16"
+  assert res.nodes["cbr_conv"].attributes["eps"] == "1e-5"
+  assert [(e.source, e.target) for e in res.edges] == [("in", "cbr_conv"), ("cbr_conv", "out")]
 
-  # Isolated 3-node fusion with zero external edges
+  assert len(actions) == 4
+  assert isinstance(actions[0], ReplaceAction)
+  assert actions[0].is_init is True
+  assert actions[0].is_stateful is True
+  assert isinstance(actions[1], ReplaceAction)
+  assert actions[1].is_init is False
+  assert actions[1].input_vars == ["in"]
+  assert isinstance(actions[2], DeleteAction)
+  assert actions[2].node_id == "bn"
+  assert isinstance(actions[3], DeleteAction)
+  assert actions[3].node_id == "relu"
+
+  # Stateless function replacement via explicit OpType.FUNCTION
+  sem.operations["fast_cbr"] = OperationDef(
+    operation="fast_cbr",
+    op_type=OpType.FUNCTION,
+    std_args=["x"],
+    variants={},
+  )
   isolated = LogicalGraph(
     nodes={
       "1": LogicalNode(id="1", op_type="Conv"),
@@ -62,18 +105,22 @@ def test_graph_optimizer_single_and_isolated_fusion() -> None:
     },
     edges=[LogicalEdge("1", "2"), LogicalEdge("2", "3")],
   )
-  isolated_res = GraphOptimizer(
-    [PatternDef(name="CBR", sequence=["Conv", "BatchNorm", "ReLU"], replace_with="FusedConv")]
-  ).optimize(isolated)
-  assert list(isolated_res.nodes.keys()) == ["fused_1"]
-  assert isolated_res.edges == []
+  _, fn_actions = GraphOptimizer(
+    [PatternDef(name="fused_block", sequence=["Conv", "BatchNorm", "ReLU"], replace_with="fast_cbr")],
+    semantics=sem,
+  ).optimize_with_provenance(isolated)
+  assert len(fn_actions) == 3
+  assert isinstance(fn_actions[0], ReplaceAction)
+  assert fn_actions[0].is_stateful is False
+  assert fn_actions[0].output_var == "macro_1"
 
 
-def test_graph_optimizer_partial_chain_and_double_fusion() -> None:
-  """Verify selective fusion alongside unfused layers and consecutive fused subgraphs."""
+def test_graph_optimizer_partial_chain_double_fusion_and_id_sanitization() -> None:
+  """Verify selective fusion, consecutive fused blocks, numeric/collision pattern IDs, and `is_stateful_op`."""
   g = LogicalGraph(
     nodes={
       "in": LogicalNode("in", op_type="Input"),
+      "p_2d_l1": LogicalNode("p_2d_l1", op_type="Input"),
       "l1": LogicalNode("l1", op_type="Linear"),
       "r1": LogicalNode("r1", op_type="ReLU"),
       "l2": LogicalNode("l2", op_type="Linear"),
@@ -87,11 +134,11 @@ def test_graph_optimizer_partial_chain_and_double_fusion() -> None:
     ],
   )
   res = GraphOptimizer(
-    [PatternDef(name="LinearReLU", sequence=["Linear", "ReLU"], replace_with="LinearReLU", description="test")]
+    [PatternDef(name="2d", sequence=["Linear", "ReLU"], replace_with="LinearReLU", description="test")]
   ).optimize(g)
-  assert {"in", "fused_l1", "l2", "out"} == set(res.nodes.keys())
+  assert {"in", "p_2d_l1", "p_2d_l1_2", "l2", "out"} == set(res.nodes.keys())
   edges = [(e.source, e.target) for e in res.edges]
-  assert edges == [("in", "fused_l1"), ("fused_l1", "l2"), ("l2", "out")]
+  assert edges == [("in", "p_2d_l1_2"), ("p_2d_l1_2", "l2"), ("l2", "out")]
 
   # Consecutive fused blocks with internal cross-edge dropped
   double_g = LogicalGraph(
@@ -109,7 +156,14 @@ def test_graph_optimizer_partial_chain_and_double_fusion() -> None:
     ],
   )
   double_res = GraphOptimizer([PatternDef(name="AB", sequence=["A", "B"], replace_with="AB")]).optimize(double_g)
-  assert [(e.source, e.target) for e in double_res.edges] == [("fused_A1", "fused_A2")]
+  assert [(e.source, e.target) for e in double_res.edges] == [("ab_A1", "ab_A2")]
+
+  assert is_stateful_op("Input") is False
+  assert is_stateful_op("func_relu") is False
+  assert is_stateful_op("nn.Conv2d") is True
+  assert is_stateful_op("add") is False
+  sem = SemanticsManager.empty()
+  assert is_stateful_op("UnregisteredLayer", sem) is True
 
 
 def test_optimizer_internal_branch_edges_dropped_and_match_failures() -> None:
@@ -129,10 +183,14 @@ def test_optimizer_internal_branch_edges_dropped_and_match_failures() -> None:
       LogicalEdge("0", "2"),
     ],
   )
-  branch_res = GraphOptimizer(
+  proven_in: ProvenGraph[AcyclicSortedPhase] = ProvenGraph(
+    graph=branch_g,
+    ordered_nodes=tuple(topological_sort(branch_g)),
+  )
+  branch_proven, _ = GraphOptimizer(
     [PatternDef(name="CBR", sequence=["Conv", "BatchNorm", "ReLU"], replace_with="FusedConv")]
-  ).optimize(branch_g)
-  assert branch_res.edges == []
+  ).optimize_with_provenance(proven_in)
+  assert list(branch_proven.graph.edges) == []
 
   opt = GraphOptimizer([])
   x = LogicalNode("x", op_type="X")
@@ -143,4 +201,4 @@ def test_optimizer_internal_branch_edges_dropped_and_match_failures() -> None:
   assert opt._match_sequence(x, ["X", "Y"], {"x": x, "y": y}, {"x": []}, set()) is None
   assert opt._match_sequence(x, ["X", "Y"], {"x": x, "y": y}, {"x": ["y"]}, {"y"}) is None
   assert opt._match_sequence(x, ["X", "Y"], {"x": x, "y": z}, {"x": ["y"]}, set()) is None
-  assert opt._match_sequence(x, ["X", "Y"], {"x": x, "y": y}, {"x": ["y"]}, set()) == ["x", "y"]
+  assert opt._match_sequence(x, ["X", "Y"], {"x": x, "y": y}, {"x": ["y"]}, set()) == [x, y]

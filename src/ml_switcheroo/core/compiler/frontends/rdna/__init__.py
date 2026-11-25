@@ -21,13 +21,14 @@ from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   c_SGPR,
   c_VGPR,
 )
-from ml_switcheroo.core.compiler.frontends.rdna.lifter import RdnaLifter
+from ml_switcheroo.core.compiler.frontends.rdna.lifter import RdnaFrontend, RdnaLifter
 from ml_switcheroo.core.compiler.frontends.rdna.parser import RdnaParser
 
 __all__ = [
   "RdnaAnalyzer",
   "RdnaComment",
   "RdnaDirective",
+  "RdnaFrontend",
   "RdnaImmediate",
   "RdnaInstruction",
   "RdnaLabel",

@@ -31,14 +31,12 @@ def _sample_backward_graph() -> LogicalGraph:
   )
   g.nodes["grad_x"] = LogicalNode(id="grad_x", op_type="Add", shape_metadata=(2, 4), dtype=DType.float32)
   g.nodes["unshaped"] = LogicalNode(id="unshaped", op_type="Identity")
-  g.edges.extend(
-    [
-      LogicalEdge(source="x", target="y"),
-      LogicalEdge(source="x", target="y"),
-      LogicalEdge(source="grad_y", target="grad_x"),
-      LogicalEdge(source="unshaped", target="grad_x"),
-    ]
-  )
+  g.edges = [
+    LogicalEdge(source="x", target="y", target_idx=0),
+    LogicalEdge(source="x", target="y", target_idx=1),
+    LogicalEdge(source="grad_y", target="grad_x", target_idx=0),
+    LogicalEdge(source="unshaped", target="grad_x", target_idx=1),
+  ]
   g.inputs = ["x"]
   g.outputs = ["grad_x"]
   return g

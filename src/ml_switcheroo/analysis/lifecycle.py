@@ -10,11 +10,37 @@ This check helps detect:
 3.  Implicit state that might be lost during transpilation if not explicitly declared.
 """
 
+import dataclasses
+
 import libcst as cst
-import pydantic
 
 
-class _ClassContext(pydantic.BaseModel):
+@dataclasses.dataclass(frozen=True, slots=True)
+class LifecycleWarning:
+  """Immutable record describing class attributes accessed in forward but absent in ``__init__``.
+
+  Attributes:
+      class_name: Name of the enclosing class.
+      missing_members: Sorted tuple of uninitialized attribute names.
+  """
+
+  class_name: str
+  missing_members: tuple[str, ...]
+
+  def format_message(self) -> str:
+    """Format a human-readable diagnostic warning string.
+
+    Returns:
+        Formatted lifecycle warning string.
+    """
+    return (
+      f"Class '{self.class_name}': Members used in forward/call "
+      f"but not initialized in __init__: {', '.join(self.missing_members)}"
+    )
+
+
+@dataclasses.dataclass(slots=True)
+class _ClassContext:
   """Track state for the current class scope.
 
   Attributes:
@@ -23,14 +49,11 @@ class _ClassContext(pydantic.BaseModel):
       used_in_forward: Set of attributes accessed in ``forward`` methods.
       in_init: Flag indicating if traversal is inside ``__init__``.
       in_forward: Flag indicating if traversal is inside a forward method.
-
   """
 
-  model_config = pydantic.ConfigDict(extra="forbid")
-
   name: str
-  initialized_members: set[str] = pydantic.Field(default_factory=set)
-  used_in_forward: set[str] = pydantic.Field(default_factory=set)
+  initialized_members: set[str] = dataclasses.field(default_factory=set)
+  used_in_forward: set[str] = dataclasses.field(default_factory=set)
   in_init: bool = False
   in_forward: bool = False
 
@@ -44,6 +67,7 @@ class InitializationTracker(cst.CSTVisitor):
   def __init__(self) -> None:
     """Initialize the tracker with empty state."""
     self.warnings: list[str] = []
+    self.diagnostics: list[LifecycleWarning] = []
     self._scope_stack: list[_ClassContext] = []
 
   def visit_ClassDef(self, node: cst.ClassDef) -> None:
@@ -77,11 +101,10 @@ class InitializationTracker(cst.CSTVisitor):
     missing = ctx.used_in_forward - ctx.initialized_members
 
     if missing:
-      sorted_missing = sorted(list(missing))
-      msg = (
-        f"Class '{ctx.name}': Members used in forward/call but not initialized in __init__: {', '.join(sorted_missing)}"
-      )
-      self.warnings.append(msg)
+      sorted_missing = tuple(sorted(missing))
+      diag = LifecycleWarning(class_name=ctx.name, missing_members=sorted_missing)
+      self.diagnostics.append(diag)
+      self.warnings.append(diag.format_message())
 
   def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
     """Track entry into __init__ or forward/call methods.
@@ -205,3 +228,33 @@ class InitializationTracker(cst.CSTVisitor):
 
     """
     return isinstance(node, cst.Name) and node.value == "self"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class LifecycleReport:
+  """Immutable report of class member initialization lifecycle warnings.
+
+  Attributes:
+      records: Immutable tuple of `LifecycleWarning` items.
+      warnings: Immutable tuple of formatted warning strings.
+  """
+
+  records: tuple[LifecycleWarning, ...] = ()
+  warnings: tuple[str, ...] = ()
+
+
+def analyze_lifecycle(module: cst.Module) -> LifecycleReport:
+  """Pure functional class lifecycle check returning an immutable `LifecycleReport`.
+
+  Args:
+      module: Parsed LibCST `Module` to inspect.
+
+  Returns:
+      Frozen `LifecycleReport`.
+  """
+  tracker = InitializationTracker()
+  module.visit(tracker)
+  return LifecycleReport(
+    records=tuple(tracker.diagnostics),
+    warnings=tuple(tracker.warnings),
+  )

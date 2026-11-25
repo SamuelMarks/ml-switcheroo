@@ -1,146 +1,137 @@
-"""Topological Diff Engine.
+"""Topological Diff & Provenance Consumption Engine.
 
-Analyzes differences between two LogicalGraphs to produce a patch plan.
-It supports:
-
-Identifying deleted nodes (nodes in source but not in target).
-
-Identifying replacements (new fused nodes).
-
-Mapping new nodes to anchors in the original graph for placement.
+Produces ordered `PatchAction` plans either directly from `GraphOptimizer`'s
+emitted `tuple[PatchAction, ...]` provenance log (zero string heuristics) or
+from explicit `"anchor"` metadata on `LogicalNode.attributes`.
 """
 
+from __future__ import annotations
+
+import typing
+from collections.abc import Sequence
+
 from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode
+from ml_switcheroo.core.graph_optimizer import is_stateful_op
 from ml_switcheroo.core.rewriter.patcher import DeleteAction, PatchAction, ReplaceAction
 
-__all__ = ["DeleteAction", "GraphDiffer", "PatchAction", "ReplaceAction"]
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.semantics.manager import SemanticsManager
+
+__all__ = ["DeleteAction", "GraphDiffer", "PatchAction", "ReplaceAction", "_is_likely_stateful"]
 
 
 class GraphDiffer:
-  """Calculate transformation steps to migrate from Source Graph to Target Graph.
+  """Compute `PatchAction` plans from explicit optimizer provenance or explicit node anchor metadata.
 
-  Assumption:
-      Optimization is mostly fusion/deletion.
-      New nodes (fused) are distinct by ID or metadata.
-      We anchor rewrites to the *last* node of a fused chain (the sink).
+  Attributes:
+      semantics: Optional `SemanticsManager` used to determine `OpType.CLASS` statefulness.
   """
 
-  def diff(self, source: LogicalGraph, target: LogicalGraph) -> list[PatchAction]:
-    """Compare graphs and return list of actions.
-
-    Algorithm:
-    - Identify Removed IDs: `source_ids - target_ids`.
-    - Identify Added/Changed Nodes.
-    - Match Added Nodes to Removed Nodes (Find Anchor).
-    - Heuristic: If FusedNode depends on input X, and RemovedNode N depends on input X, they might be related.
-    - Current Heuristic: Use provenance or manual mapping supplied by Optimizer?
-    - Simpler Heuristic: Fused nodes usually REPLACE a subgraph. The "output" variable usually stays consistent flow-wise, or we replace the Sink of the subgraph.
-
-    For this implementation, we rely on the Optimizer naming convention or graph
-    structure. Since graph optimization logic isn't fully inspectable here,
-    we implement a Diff strategy based on ID presence.
-
-    Strategies:
-    - If ID is missing in Target -> DELETE.
-    - If ID is new/fused in Target -> REPLACE.
-    - We need an Anchor in Source to attach the Replacement.
-    - We attach the Replacement to the *first available* deleted node that matches topology?
-    - Better: If Optimizer produced FusedNode `fused_c1`, and `c1` is deleted, `c1` is anchor?
+  def __init__(self, semantics: SemanticsManager | None = None) -> None:
+    """Initialize the differ with an optional `SemanticsManager`.
 
     Args:
-        source (LogicalGraph): The source logical graph representation before transformation.
-        target (LogicalGraph): The target logical graph representation after transformation.
+        semantics: Optional `SemanticsManager` for `OpType.CLASS` statefulness resolution.
+    """
+    self.semantics: SemanticsManager | None = semantics
+
+  def diff(
+    self,
+    source: LogicalGraph,
+    target: LogicalGraph,
+    provenance_actions: Sequence[PatchAction] | None = None,
+  ) -> list[PatchAction]:
+    """Produce ordered `PatchAction` instructions migrating `source` to `target`.
+
+    When `provenance_actions` is provided (emitted directly by
+    `GraphOptimizer.optimize_with_provenance`), those typed actions are consumed
+    directly without heuristic ID parsing, supplemented with `DeleteAction`s for
+    any additional source nodes pruned by downstream passes.
+
+    Args:
+        source: Original `LogicalGraph` before optimization.
+        target: Optimized `LogicalGraph`.
+        provenance_actions: Optional `PatchAction` sequence emitted by `GraphOptimizer`.
 
     Returns:
-        List[PatchAction]: A list of PatchAction objects representing the deletions and
-        replacements needed to migrate from the source graph to the target graph.
+        Ordered list of `PatchAction` records (`ReplaceAction` and `DeleteAction`).
     """
-    actions: list[PatchAction] = []
-
     src_ids = set(source.nodes.keys())
     tgt_ids = set(target.nodes.keys())
-
-    # 1. Deletions
-    # All nodes present in Source but not Target are candidates for Deletion
     deleted_ids = src_ids - tgt_ids
 
-    # 2. Additions (Replacements)
+    if provenance_actions is not None:
+      actions = list(provenance_actions)
+      covered_ids = {act.node_id for act in actions}
+      actions.extend(DeleteAction(node_id=extra_del) for extra_del in sorted(deleted_ids - covered_ids))
+      return actions
+
+    actions = []
     new_nodes = [n for n in target.nodes.values() if n.id not in src_ids]
-
-    # We need to map New Nodes to an Anchor (one of the deleted nodes).
-    # We use a greedy mapping strategy based on graph position or name heuristic.
-    # For this version, we assume metadata 'fused_from' or similar tracking could help,
-    # but for now we'll mark all deleted nodes as DELETE.
-    # AND we need to insert the new nodes. We insert them by replacing one of the deletes.
-
-    # Heuristic: Map new node 'fused_X' to 'X'.
-    matched_anchors = set()
+    matched_anchors: set[str] = set()
 
     for new_node in new_nodes:
-      anchor: str | None = None
+      raw_anchor = new_node.attributes.get("anchor")
+      anchor = str(raw_anchor) if raw_anchor is not None else None
 
-      # Attributes/metadata hint (Populated by GraphOptimizer in ideal implementation)
-      attrs = new_node.attributes
-      if "anchor" in attrs:
-        anchor = str(attrs["anchor"])
-      # Naming heuristic (fused_c1 -> c1)
-      elif new_node.id.startswith("fused_"):
-        candidate = new_node.id.replace("fused_", "")
-        if candidate in deleted_ids:
-          anchor = candidate
-
-      if anchor and anchor in deleted_ids:
-        # Determine inputs/outputs for the replacement snippet
-        # Inputs: edges pointing to new_node in Target Graph
-        in_edges = [e for e in target.edges if e.target == new_node.id]
-        input_vars = [e.source for e in in_edges]
-
-        # Output: new_node.id usually unless mapped
+      if anchor is not None and anchor in deleted_ids:
+        matched_anchors.add(anchor)
+        in_vars = [e.source for e in target.edges if e.target == new_node.id]
         out_var = new_node.id
-
-        # Create Replacement Action
-        # Check execution context (Init vs Call).
-        # Optimizer usually fuses layers (Init) or Ops (Call).
-        # We generate TWO actions: One for Init, One for Call.
-
-        # 1. Init Replacement (If stateful)
-        if _is_likely_stateful(new_node):
+        clean_attrs = {k: v for k, v in new_node.attributes.items() if k != "anchor"}
+        clean_node = (
+          LogicalNode(
+            id=new_node.id,
+            op_type=new_node.op_type,
+            shape_metadata=new_node.shape_metadata,
+            dtype=new_node.dtype,
+            attributes=clean_attrs,
+            sharding=new_node.sharding,
+            inputs=list(new_node.inputs),
+          )
+          if "anchor" in new_node.attributes
+          else new_node
+        )
+        stateful = _is_likely_stateful(clean_node, self.semantics)
+        if stateful:
           actions.append(
             ReplaceAction(
               node_id=anchor,
-              new_node=new_node,
-              input_vars=[],  # Init takes generic config args handled by emitter
-              output_var="",  # Not used for init
+              new_node=clean_node,
+              input_vars=[],
+              output_var="",
               is_init=True,
+              is_stateful=True,
             )
           )
-
-        # 2. Call Replacement
-        # We need to find the call-site of the anchor.
-        # In Source, 'anchor' is used.
-        # We mark the anchor as REPLACED.
-        # Since we issued a replacement on the ID 'anchor', the Patcher will
-        # handle both Init and Call sites for that ID index.
         actions.append(
-          ReplaceAction(node_id=anchor, new_node=new_node, input_vars=input_vars, output_var=out_var, is_init=False)
+          ReplaceAction(
+            node_id=anchor,
+            new_node=clean_node,
+            input_vars=in_vars,
+            output_var=out_var,
+            is_init=False,
+            is_stateful=stateful,
+          )
         )
 
-        matched_anchors.add(anchor)
-
-    # Mark remaining deleted nodes as pure Delete
-    actions.extend(DeleteAction(node_id=did) for did in deleted_ids if did not in matched_anchors)
+    for del_id in sorted(deleted_ids - matched_anchors):
+      actions.append(DeleteAction(node_id=del_id))
 
     return actions
 
 
-def _is_likely_stateful(node: LogicalNode) -> bool:
-  """Heuristic for statefulness based on kind (naming convention).
+def _is_likely_stateful(
+  node: LogicalNode,
+  semantics: SemanticsManager | None = None,
+) -> bool:
+  """Determine whether `node` represents a stateful layer (`OpType.CLASS`) vs functional op.
 
   Args:
-      node (LogicalNode): The logical node object whose kind is evaluated for statefulness.
+      node: `LogicalNode` to classify.
+      semantics: Optional `SemanticsManager` providing `OperationDef.op_type` metadata.
 
   Returns:
-      bool: True if the node is deemed likely stateful based on naming or kind heuristics,
-      False otherwise.
+      `True` if `node` is stateful, `False` otherwise.
   """
-  return node.op_type[0].isupper() or "Fused" in node.op_type
+  return is_stateful_op(node.op_type, semantics)

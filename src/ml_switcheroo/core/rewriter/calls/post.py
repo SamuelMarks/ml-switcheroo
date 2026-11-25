@@ -10,6 +10,7 @@ import typing
 import libcst as cst
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 
+from ml_switcheroo.core.dsl import FrameworkVariant
 from ml_switcheroo.core.rewriter.calls.transformers import apply_index_select
 from ml_switcheroo.core.rewriter.calls.utils import inject_kwarg, strip_kwarg
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -168,7 +169,7 @@ def _apply_constructor_state_threading(
 def handle_post_processing(
   rewriter: "RewriterHost | PostRewriterProtocol",
   node: cst.BaseExpression,
-  mapping: typing.Mapping[str, RuntimeTensorOrValue],
+  mapping: FrameworkVariant | typing.Mapping[str, RuntimeTensorOrValue],
   abstract_id: str,
 ) -> cst.BaseExpression:
   """Apply post-rewrite modifications to the result node, such as type casting or state threading.
@@ -176,7 +177,7 @@ def handle_post_processing(
   Args:
       rewriter: The CST rewriter instance containing context.
       node: The node being processed.
-      mapping: The configuration mapping for the rewrite.
+      mapping: Typed ``FrameworkVariant`` or configuration mapping for the rewrite.
       abstract_id: The abstract ID of the operation.
 
   Returns:
@@ -184,7 +185,9 @@ def handle_post_processing(
   """
   result_node = node
 
-  raw_select = mapping.get("output_select_index")
+  raw_select = (
+    mapping.output_select_index if isinstance(mapping, FrameworkVariant) else mapping.get("output_select_index")
+  )
   if raw_select is not None:
     try:
       result_node = apply_index_select(result_node, int(str(raw_select)))
@@ -193,7 +196,7 @@ def handle_post_processing(
         rewriter._report_failure(f"Output indexing failed: {e}")
       return result_node
 
-  raw_cast = mapping.get("output_cast")
+  raw_cast = mapping.output_cast if isinstance(mapping, FrameworkVariant) else mapping.get("output_cast")
   if isinstance(raw_cast, str) and raw_cast:
     try:
       type_node = rewriter._create_dotted_name(raw_cast)

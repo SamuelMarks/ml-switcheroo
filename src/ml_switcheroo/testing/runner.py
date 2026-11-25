@@ -13,13 +13,14 @@ import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ml_switcheroo.enums import CallableTargetProtocol, RuntimeTensorOrValue, ShapeProtocol
+from ml_switcheroo.enums import CallableTargetProtocol, LiveRuntimeValue, ShapeProtocol
 from ml_switcheroo.exceptions import VerificationExecutionError
 from ml_switcheroo.frameworks import get_adapter
+from ml_switcheroo.frameworks.typeclasses import resolve_dialect_capabilities
 from ml_switcheroo.testing.fuzzer import InputFuzzer
 
 
-def _eval_shape_builtin(name: str, args: list[RuntimeTensorOrValue]) -> RuntimeTensorOrValue:
+def _eval_shape_builtin(name: str, args: list[LiveRuntimeValue]) -> LiveRuntimeValue:
   """Evaluate a whitelisted shape-calculation builtin call.
 
   Args:
@@ -49,7 +50,7 @@ def _eval_shape_builtin(name: str, args: list[RuntimeTensorOrValue]) -> RuntimeT
 
 _SHAPE_BIN_OPS: dict[
   type[ast.operator],
-  typing.Callable[[RuntimeTensorOrValue, RuntimeTensorOrValue], RuntimeTensorOrValue],
+  typing.Callable[[LiveRuntimeValue, LiveRuntimeValue], LiveRuntimeValue],
 ] = {
   ast.Add: operator.add,
   ast.Sub: operator.sub,
@@ -60,7 +61,7 @@ _SHAPE_BIN_OPS: dict[
 }
 
 
-def _is_shape_seq(val: RuntimeTensorOrValue) -> typing.TypeGuard[typing.Sequence[int | float]]:
+def _is_shape_seq(val: LiveRuntimeValue) -> typing.TypeGuard[typing.Sequence[int | float]]:
   """Check if a value is an indexable sequence of shape dimensions.
 
   Args:
@@ -72,7 +73,7 @@ def _is_shape_seq(val: RuntimeTensorOrValue) -> typing.TypeGuard[typing.Sequence
   return isinstance(val, typing.Sequence)
 
 
-def _eval_shape_attribute(node: ast.Attribute, param_name: str, x_val: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+def _eval_shape_attribute(node: ast.Attribute, param_name: str, x_val: LiveRuntimeValue) -> LiveRuntimeValue:
   """Evaluate safe ``.shape`` attribute access within a ``shape_calc`` expression.
 
   Args:
@@ -94,7 +95,7 @@ def _eval_shape_attribute(node: ast.Attribute, param_name: str, x_val: RuntimeTe
   return val.shape
 
 
-def _eval_shape_subscript(node: ast.Subscript, param_name: str, x_val: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+def _eval_shape_subscript(node: ast.Subscript, param_name: str, x_val: LiveRuntimeValue) -> LiveRuntimeValue:
   """Evaluate sequence indexing or slicing within a ``shape_calc`` expression.
 
   Args:
@@ -128,7 +129,7 @@ def _eval_shape_subscript(node: ast.Subscript, param_name: str, x_val: RuntimeTe
   return val[slc]
 
 
-def _eval_node(node: ast.AST, param_name: str, x_val: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+def _eval_node(node: ast.AST, param_name: str, x_val: LiveRuntimeValue) -> LiveRuntimeValue:
   """Recursively evaluate a safe subset of Python AST nodes for ``shape_calc``.
 
   Args:
@@ -166,14 +167,14 @@ def _eval_node(node: ast.AST, param_name: str, x_val: RuntimeTensorOrValue) -> R
     op_val = _eval_node(node.operand, param_name, x_val)
     if not isinstance(op_val, (int, float, complex)):
       raise VerificationExecutionError(f"Unary '-' requires numeric operand in shape_calc, got {type(op_val).__name__}.")
-    neg_val: RuntimeTensorOrValue = operator.neg(op_val)
+    neg_val: LiveRuntimeValue = operator.neg(op_val)
     return neg_val
   if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
     return _eval_shape_builtin(node.func.id, [_eval_node(a, param_name, x_val) for a in node.args])
   raise ValueError(f"Unsupported AST node in shape_calc: {type(node).__name__}")
 
 
-def _evaluate_shape_calc(shape_calc: str, x_val: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+def _evaluate_shape_calc(shape_calc: str, x_val: LiveRuntimeValue) -> LiveRuntimeValue:
   """Safely evaluate a restricted shape calculation lambda expression AST on ``x_val``.
 
   Supports ``lambda <arg>: <expr>`` where ``<expr>`` consists of constants, tuples, lists,
@@ -215,10 +216,10 @@ class EquivalenceRunner:
 
   def verify(
     self,
-    variants: typing.Mapping[str, RuntimeTensorOrValue],
+    variants: typing.Mapping[str, LiveRuntimeValue],
     params: list[str],
     hints: typing.Mapping[str, str] | None = None,
-    constraints: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
+    constraints: typing.Mapping[str, typing.Mapping[str, LiveRuntimeValue]] | None = None,
     shape_calc: str | None = None,
     rtol: float = 1e-3,
     atol: float = 1e-4,
@@ -248,7 +249,7 @@ class EquivalenceRunner:
 
     @settings(max_examples=20, deadline=None)
     @given(st.fixed_dictionaries(strat_dict))
-    def run_check(inputs: dict[str, RuntimeTensorOrValue]) -> None:
+    def run_check(inputs: dict[str, LiveRuntimeValue]) -> None:
       """Execute a single property-based test iteration using generated inputs.
 
       Runs the operation on all defined framework variants and performs equivalence
@@ -267,7 +268,7 @@ class EquivalenceRunner:
         # usually shape check is post-execution.
         pass
 
-      results: dict[str, RuntimeTensorOrValue] = {}
+      results: dict[str, LiveRuntimeValue] = {}
       # Execution Loop
       for fw, details in variants.items():
         if not isinstance(details, dict) or "api" not in details:
@@ -284,9 +285,10 @@ class EquivalenceRunner:
           fw_ready = self.fuzzer.adapt_to_framework(fw_args, fw)
           # Run
           res = self._execute_api(str(details["api"]), fw_ready)
-          # Normalize Output
+          # 4. Normalize Output
           adp = get_adapter("numpy")
-          results[fw] = adp.convert(res) if adp else res
+          harness_adp = resolve_dialect_capabilities(adp).harness if adp is not None else None
+          results[fw] = harness_adp.convert(res) if harness_adp is not None else res
         except (ImportError, ModuleNotFoundError):
           # Optional target framework is not installed in the current environment
           pass
@@ -322,7 +324,7 @@ class EquivalenceRunner:
       # Hypothesis raises explicit errors when assertions fail
       return False, f"Verification Failed: {e}"
 
-  def _execute_api(self, api: str, kwargs: typing.Mapping[str, RuntimeTensorOrValue]) -> RuntimeTensorOrValue:
+  def _execute_api(self, api: str, kwargs: typing.Mapping[str, LiveRuntimeValue]) -> LiveRuntimeValue:
     """Dynamically imports and calls a framework API function with specified arguments.
 
     Args:
@@ -341,12 +343,12 @@ class EquivalenceRunner:
     resolved = pkgutil.resolve_name(f"{m}:{f}")
     if not isinstance(resolved, CallableTargetProtocol):
       raise TypeError(f"Resolved API target '{api}' is not callable.")
-    res: RuntimeTensorOrValue = resolved(**kwargs)
+    res: LiveRuntimeValue = resolved(**kwargs)
     return res
 
   def _remap_args(
-    self, inputs: typing.Mapping[str, RuntimeTensorOrValue], mapping: typing.Mapping[str, str]
-  ) -> dict[str, RuntimeTensorOrValue]:
+    self, inputs: typing.Mapping[str, LiveRuntimeValue], mapping: typing.Mapping[str, str]
+  ) -> dict[str, LiveRuntimeValue]:
     """Remap input argument names to match the expected parameter names of a framework variant.
 
     Args:
@@ -360,7 +362,7 @@ class EquivalenceRunner:
 
   def _compare_results(
     self,
-    results: typing.Mapping[str, RuntimeTensorOrValue],
+    results: typing.Mapping[str, LiveRuntimeValue],
     rtol: float,
     atol: float,
     err_box: list[str],
@@ -396,8 +398,8 @@ class EquivalenceRunner:
 
   def _deep_compare(
     self,
-    a: RuntimeTensorOrValue,
-    b: RuntimeTensorOrValue,
+    a: LiveRuntimeValue,
+    b: LiveRuntimeValue,
     rtol: float = 1e-3,
     atol: float = 1e-4,
   ) -> bool:

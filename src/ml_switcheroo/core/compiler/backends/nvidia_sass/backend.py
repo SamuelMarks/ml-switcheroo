@@ -17,7 +17,7 @@ if typing.TYPE_CHECKING:
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.nvidia_sass.emitter import NvidiaSassEmitter
 from ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer import NvidiaSassSynthesizer
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 
 
 class NvidiaSassBackend(CompilerBackend):
@@ -58,17 +58,16 @@ class NvidiaSassBackend(CompilerBackend):
     """
     self.synthesizer.emit_trivia_comments = emit_trivia_comments
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile LogicalGraph to NVIDIA_SASS Assembly string.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile ``ProvenGraph[AcyclicSortedPhase]`` to NVIDIA_SASS Assembly string.
 
     Args:
-        graph (LogicalGraph): The intermediate representation of the logical computation graph
-            to be compiled.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        str: The fully generated NVIDIA_SASS assembly code representing the input logical graph.
+        str: The fully generated NVIDIA_SASS assembly code representing the input graph.
     """
-    sass_nodes = self.synthesizer.from_graph(graph)
+    sass_nodes = self.synthesizer.from_proven_graph(proven)
     return self.emitter.emit(sass_nodes)
 
   def validate_instruction(

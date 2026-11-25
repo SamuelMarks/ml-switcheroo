@@ -5,12 +5,25 @@ compilation, allowing lifters to reconstruct high-level graphs from assembly
 without relying on regex.
 """
 
+import typing
+
 import pydantic
 from lark import Lark, Token, Transformer, v_args
 from lark.exceptions import LarkError
 
+from ml_switcheroo.core.compiler.ir import (
+  Err,
+  LogicalEdge,
+  LogicalGraph,
+  LogicalNode,
+  Ok,
+  ProvenGraph,
+  Result,
+  SchemaValidPhase,
+)
+from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
 from ml_switcheroo.core.cst.base import Trivia as Trivia
-from ml_switcheroo.exceptions import SyntaxParseError
+from ml_switcheroo.exceptions import FrontendError, SyntaxParseError
 
 
 class SemanticMarker(pydantic.BaseModel):
@@ -20,7 +33,7 @@ class SemanticMarker(pydantic.BaseModel):
       leading_trivia: Leading whitespace or formatting before the marker.
   """
 
-  model_config = pydantic.ConfigDict(extra="forbid")
+  model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
 
   leading_trivia: str = ""
 
@@ -385,8 +398,7 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
     m = children[1]
     if not isinstance(m, SemanticMarker):
       raise SyntaxParseError(f"Expected SemanticMarker, got {type(m).__name__}")
-    m.leading_trivia = str(children[0]) if children[0] else ""
-    return m
+    return m.model_copy(update={"leading_trivia": str(children[0]) if children[0] else ""})
 
 
 _CACHED_PARSER = None
@@ -422,3 +434,71 @@ class SemanticCommentParser:
       return marker
     except (LarkError, SyntaxParseError, ValueError, TypeError, KeyError, IndexError, RuntimeError):
       return None
+
+  def lift_to_proven_graph(
+    self,
+    comments: typing.Sequence[str],
+    *,
+    graph_name: str = "SemanticGraph",
+  ) -> Result[FrontendError, ProvenGraph[SchemaValidPhase]]:
+    """Lift a sequence of semantic comment lines into a ``ProvenGraph[SchemaValidPhase]``.
+
+    Args:
+        comments: Ordered sequence of assembly comment strings (without ``;``/``//`` prefix).
+        graph_name: Name assigned to the constructed ``LogicalGraph``.
+
+    Returns:
+        ``Ok(ProvenGraph[SchemaValidPhase])`` on valid marker structure, or ``Err(FrontendError)``.
+    """
+    nodes: dict[str, LogicalNode] = {}
+    edges: list[LogicalEdge] = []
+    prev_id: str | None = None
+    open_block: str | None = None
+
+    for raw_line in comments:
+      clean = raw_line.strip()
+      if not clean:
+        continue
+      marker = self.parse(clean)
+      if marker is None:
+        return Err(FrontendError(f"Unrecognized semantic marker: {clean!r}"))
+      if isinstance(marker, SemanticInput):
+        nodes[marker.name] = LogicalNode(id=marker.name, op_type="Input")
+        prev_id = marker.name
+      elif isinstance(marker, SemanticBegin):
+        nodes[marker.id] = LogicalNode(
+          id=marker.id,
+          op_type=marker.kind or "CustomOp",
+        )
+        if prev_id is not None and prev_id != marker.id:
+          edges.append(LogicalEdge(source=prev_id, target=marker.id))
+        open_block = marker.id
+      elif isinstance(marker, SemanticEnd):
+        if open_block is not None and marker.id != open_block:
+          return Err(FrontendError(f"Mismatched END marker '{marker.id}' for BEGIN '{open_block}'"))
+        prev_id = marker.id
+        open_block = None
+      elif isinstance(marker, SemanticUnmapped):
+        nodes[marker.id] = LogicalNode(
+          id=marker.id,
+          op_type=marker.api or "UnmappedOp",
+        )
+        if prev_id is not None and prev_id != marker.id:
+          edges.append(LogicalEdge(source=prev_id, target=marker.id))
+        prev_id = marker.id
+      else:
+        nodes["output"] = LogicalNode(id="output", op_type="Output")
+        if prev_id is not None:
+          edges.append(LogicalEdge(source=prev_id, target="output"))
+
+    if open_block is not None:
+      return Err(FrontendError(f"Unclosed BEGIN marker '{open_block}'"))
+
+    graph = LogicalGraph(name=graph_name, nodes=nodes, edges=edges)
+    schema_res = lift_schema_valid(graph)
+    if isinstance(schema_res, Ok):
+      return Ok(schema_res.value)
+    return Err(FrontendError(schema_res.error.message))
+
+
+SemanticParser = SemanticCommentParser

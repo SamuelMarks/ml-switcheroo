@@ -16,7 +16,6 @@ from ml_switcheroo_ir import (
   DType,
   LogicalGraph,
   LogicalNode,
-  propagate_shapes_and_constants,
 )
 
 from ml_switcheroo.core.compiler.compiler_passes import ensure_compiler_and_zero_on_path
@@ -152,7 +151,26 @@ def _run_shape_inference_hooks(
       observed_shapes: Concrete runtime tensor shapes keyed by symbol/node name.
   """
   try:
-    propagate_shapes_and_constants(graph)
+    from ml_switcheroo.core.compiler.ir import (
+      SHAPE_CONSTANT_PROP_PASS,
+      Ok,
+      ProvenGraph,
+      SchemaValidPhase,
+      clone_logical_graph,
+      run_proven_graph_pass,
+    )
+
+    proven_seed: ProvenGraph[SchemaValidPhase] = ProvenGraph(
+      graph=clone_logical_graph(graph),
+      ordered_nodes=tuple(graph.nodes.values()),
+    )
+    prop_res = run_proven_graph_pass(proven_seed, SHAPE_CONSTANT_PROP_PASS)
+    if isinstance(prop_res, Ok):
+      updated = prop_res.value.graph
+      graph.replace_nodes(updated.nodes)
+      graph.inputs = list(updated.inputs)
+      graph.outputs = list(updated.outputs)
+      graph.initializers = dict(updated.initializers)
     shape_inf_mod = importlib.import_module("ml_switcheroo_compiler.transforms.passes.shape_inference")
     if not isinstance(shape_inf_mod, _ShapeInferenceModuleProtocol) or not isinstance(
       shape_inf_mod, _LearnedShapesModuleProtocol

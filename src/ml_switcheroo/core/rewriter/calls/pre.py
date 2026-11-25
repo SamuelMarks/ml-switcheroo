@@ -4,16 +4,69 @@ Handles functional unwrapping, plugin claims, and lifecycle method stripping
 against the unified ``RewriterHost`` contract.
 """
 
+import types
 import typing
 
 import libcst as cst
 
-from ml_switcheroo.analysis.symbol_types import TensorType
+from ml_switcheroo.analysis.symbol_types import resolve_tensor_framework
+from ml_switcheroo.core.dsl import PluginHookRewrite
 from ml_switcheroo.core.hooks import get_hook
 from ml_switcheroo.core.rewriter.calls.utils import is_functional_apply, log_diff, rewrite_stateful_call
+from ml_switcheroo.core.rewriter.interface import TypedMappingLookupHost
+from ml_switcheroo.semantics.resolution import query_resolve_operation
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.core.rewriter.interface import RewriterHost
+
+
+def _has_verified_target_mapping(rewriter: "RewriterHost", candidate_api: str) -> bool:
+  """Check whether ``candidate_api`` resolves to a verified target mapping on ``rewriter``.
+
+  Args:
+      rewriter: Active ``RewriterHost`` instance.
+      candidate_api: Candidate qualified API string.
+
+  Returns:
+      ``True`` if ``candidate_api`` has a verified target mapping.
+  """
+  if isinstance(rewriter, TypedMappingLookupHost) and isinstance(rewriter._get_mapping, types.MethodType):
+    return rewriter._resolve_typed_mapping(candidate_api, silent=True) is not None
+  return bool(rewriter._get_mapping(candidate_api, silent=True))
+
+
+def _resolve_plugin_and_inplace_flags(
+  rewriter: "RewriterHost",
+  func_name: str | None,
+) -> tuple[bool, bool]:
+  """Determine ``(plugin_claim, is_inplace)`` for ``func_name`` using typed or fallback lookup.
+
+  Args:
+      rewriter: Active ``RewriterHost`` instance.
+      func_name: Optional resolved source API name.
+
+  Returns:
+      Tuple of ``(plugin_claim, is_inplace)``.
+  """
+  if not func_name:
+    return False, False
+
+  plugin_claim = False
+  if isinstance(rewriter, TypedMappingLookupHost) and isinstance(rewriter._get_mapping, types.MethodType):
+    typed_hit = rewriter._resolve_typed_mapping(func_name, silent=True)
+    if typed_hit is not None and isinstance(typed_hit[2].rewrite, PluginHookRewrite):
+      plugin_claim = True
+  else:
+    mapping = rewriter._get_mapping(func_name, silent=True)
+    if isinstance(mapping, dict) and "requires_plugin" in mapping:
+      plugin_claim = True
+
+  typed_op = query_resolve_operation(rewriter.semantics, func_name)
+  if typed_op is not None:
+    return plugin_claim, bool(typed_op[1].is_inplace)
+
+  defn = rewriter.semantics.get_definition(func_name)
+  return plugin_claim, bool(defn is not None and defn[1].get("is_inplace"))
 
 
 def handle_pre_checks(
@@ -43,19 +96,7 @@ def handle_pre_checks(
     return True, result_node
 
   # 2. Plugin Check (Explicit Requirement or ODL In-Place Metadata)
-  plugin_claim = False
-  is_inplace = False
-
-  if func_name:
-    mapping = rewriter._get_mapping(func_name, silent=True)
-    if isinstance(mapping, dict) and "requires_plugin" in mapping:
-      plugin_claim = True
-
-    defn = rewriter.semantics.get_definition(func_name)
-    if defn is not None:
-      _, details = defn
-      if details.get("is_inplace"):
-        is_inplace = True
+  plugin_claim, is_inplace = _resolve_plugin_and_inplace_flags(rewriter, func_name)
 
   # 2b. Heuristic: In-Place Unrolling
   should_unroll = is_inplace or (
@@ -127,19 +168,19 @@ def resolve_implicit_method(
       if sym_table is not None:
         sym_type = sym_table.get_type(receiver)
         if sym_type is not None:
-          sym_name = sym_type.name
-          candidate_api = f"{sym_name}.{leaf_method}"
+          fw = resolve_tensor_framework(sym_type)
+          if fw is not None and fw != "unknown":
+            candidate_api = f"{fw}.Tensor.{leaf_method}"
+          else:
+            candidate_api = f"{sym_type.name}.{leaf_method}"
 
-          if "Tensor" in sym_name and isinstance(sym_type, TensorType) and sym_type.framework:
-            candidate_api = f"{sym_type.framework}.Tensor.{leaf_method}"
-
-          if rewriter._get_mapping(candidate_api, silent=True):
+          if _has_verified_target_mapping(rewriter, candidate_api):
             return candidate_api
 
       # 2. Implicit Method Roots Fallback
       for root in rewriter.source_traits.implicit_method_roots:
         candidate_api = f"{root}.{leaf_method}"
-        if rewriter._get_mapping(candidate_api, silent=True):
+        if _has_verified_target_mapping(rewriter, candidate_api):
           return candidate_api
 
   return None

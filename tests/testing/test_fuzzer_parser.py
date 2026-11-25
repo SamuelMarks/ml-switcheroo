@@ -26,12 +26,13 @@ def test_get_fallback_base_value() -> None:
   assert isinstance(fb_arr, np.ndarray)
   assert fb_arr.shape == (2,)
   assert get_fallback_base_value(ListType(inner=PrimitiveType(name="int")), ()) == []
-  assert get_fallback_base_value(TupleType(elements=[PrimitiveType(name="int")], variadic=False), ()) == ()
+  assert get_fallback_base_value(TupleType(elements=(PrimitiveType(name="int"),), variadic=False), ()) == ()
   assert (
     get_fallback_base_value(DictType(key_type=PrimitiveType(name="int"), value_type=PrimitiveType(name="int")), ()) == {}
   )
   assert get_fallback_base_value(CallableType(), ()) is not None
   assert get_fallback_base_value(parse_type_annotation("unknown"), ()) is None
+  assert get_fallback_base_value(parse_type_annotation("Any"), ()) is None
 
 
 def test_generate_from_hint() -> None:

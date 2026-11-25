@@ -116,16 +116,16 @@ def test_tag_node_manipulation() -> None:
   tag = TagNode(name="div")
 
   # Attribute manipulation
-  tag.set_attribute("class", "box")
+  tag = tag.set_attribute("class", "box")
   assert tag.get_attribute("class") == "box"
 
-  tag.set_attribute("class", "container")
+  tag = tag.set_attribute("class", "container")
   assert tag.get_attribute("class") == "container"
 
-  tag.remove_attribute("class")
+  tag = tag.remove_attribute("class")
   assert tag.get_attribute("class") is None
 
-  tag.set_attribute("hidden")
+  tag = tag.set_attribute("hidden")
   assert tag.get_attribute("hidden") is None
   assert len(tag.attributes) == 1
   assert tag.attributes[0].name == "hidden"
@@ -134,14 +134,14 @@ def test_tag_node_manipulation() -> None:
   child1 = TextNode("first")
   child2 = TextNode("second")
 
-  tag.append_child(child1)
+  tag = tag.append_child(child1)
   assert len(tag.children) == 1
   assert tag.children[0] == child1
 
-  tag.append_child(child2)
+  tag = tag.append_child(child2)
   assert len(tag.children) == 2
 
-  tag.remove_child(child1)
+  tag = tag.remove_child(child1)
   assert len(tag.children) == 1
   assert tag.children[0] == child2
 
@@ -155,7 +155,7 @@ def test_html_nodes_remaining_branches() -> None:
   # 1. get_attribute non-existent and set_attribute non-first match
   tag = TagNode(name="div", attributes=[AttributeNode(name="class", value="foo"), AttributeNode(name="id", value="bar")])
   assert tag.get_attribute("non_existent") is None
-  tag.set_attribute("id", "baz")
+  tag = tag.set_attribute("id", "baz")
   assert tag.get_attribute("id") == "baz"
 
   # 2. attr with leading_trivia

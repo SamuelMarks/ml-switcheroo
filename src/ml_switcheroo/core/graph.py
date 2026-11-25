@@ -681,12 +681,5 @@ class GraphExtractor(cst.CSTVisitor):
       self.graph.nodes.clear()
       for k, v in self.layer_registry.items():
         self.graph.nodes[k] = v
-      for edge in self._edges:
-        self.graph.add_edge(
-          edge.source,
-          edge.target,
-          source_idx=edge.source_idx,
-          target_idx=edge.target_idx,
-          value_name=edge.value_name,
-        )
+      self.graph.edges = list(self._edges)
     self.graph.name = self.model_name

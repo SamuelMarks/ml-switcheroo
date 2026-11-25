@@ -1,34 +1,83 @@
 """Compiler Backend Protocol.
 
-Defines the abstract interface for backends that consume the Logical Graph IR
-and emit target specific code (e.g. RDNA Assembly, NVIDIA_SASS, or High-Level Python).
+Defines the abstract interface for backends that consume ``ProvenGraph[AcyclicSortedPhase]``
+(with boundary lifting from ``LogicalGraph``) and emit target-specific code.
 """
+
+from __future__ import annotations
 
 import typing
 from abc import ABC, abstractmethod
 
-from ml_switcheroo.core.compiler.ir import IrCompilerBackend, LogicalGraph
+from ml_switcheroo.core.compiler.ir import (
+  AcyclicSortedPhase,
+  IrCompilerBackend,
+  LogicalGraph,
+  Ok,
+  ProvenGraph,
+  SchemaValidPhase,
+  clone_logical_graph,
+  topological_sort,
+)
+from ml_switcheroo.core.compiler.proven_pipeline import lift_acyclic_sorted, lift_schema_valid
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
 
 
-class CompilerBackend(IrCompilerBackend[str], ABC):
-  """Abstract base class for compilation backends."""
+def coerce_to_acyclic_proven(
+  graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
+  *,
+  allow_cycle_fallback: bool = False,
+) -> ProvenGraph[AcyclicSortedPhase]:
+  """Validate and lift ``graph`` into a ``ProvenGraph[AcyclicSortedPhase]``.
 
-  def __init__(
-    self,
-    semantics: "SemanticsManager | None" = None,
-    *,
-    framework: str = "",
-    format: str = "json",
-  ) -> None:
-    """Initialize the compiler backend with optional semantic knowledge and target options.
+  Args:
+      graph: Raw ``LogicalGraph`` or already-proven ``ProvenGraph[AcyclicSortedPhase]``.
+      allow_cycle_fallback: When ``True``, visual diagram backends permit deterministic
+          fallback node ordering on cyclic graphs passed via legacy ``compile(graph)``.
+
+  Returns:
+      Verified ``ProvenGraph[AcyclicSortedPhase]``.
+
+  Raises:
+      TopologicalSortError: If ``graph`` contains a cycle and ``allow_cycle_fallback`` is ``False``.
+  """
+  if isinstance(graph, ProvenGraph):
+    return graph
+
+  schema_res = lift_schema_valid(graph)
+  if isinstance(schema_res, Ok):
+    schema_proven = schema_res.value
+  else:
+    isolated = clone_logical_graph(graph)
+    schema_proven = ProvenGraph[SchemaValidPhase](graph=isolated, ordered_nodes=tuple(isolated.nodes.values()))
+
+  acyclic_res = lift_acyclic_sorted(schema_proven)
+  if isinstance(acyclic_res, Ok):
+    return acyclic_res.value
+  if allow_cycle_fallback:
+    isolated_fallback = clone_logical_graph(graph)
+    return ProvenGraph(graph=isolated_fallback, ordered_nodes=tuple(topological_sort(isolated_fallback)))
+  raise acyclic_res.error
+
+
+class CompilerBackend(IrCompilerBackend[str], ABC):
+  """Abstract base class for compilation backends consuming ``ProvenGraph[AcyclicSortedPhase]``.
+
+  Attributes:
+      ALLOW_CYCLE_FALLBACK: Whether legacy ``compile(graph)`` permits cycle-resilient ordering
+          (e.g. visual diagram backends or weight-tied stateful Python layers).
+      semantics: Optional ``SemanticsManager`` for operator and attribute resolution.
+  """
+
+  ALLOW_CYCLE_FALLBACK: bool = False
+
+  def __init__(self, semantics: "SemanticsManager | None" = None) -> None:
+    """Initialize the compiler backend with optional semantic knowledge.
 
     Args:
         semantics: Optional semantics manager for operator and attribute resolution.
-        framework: Target framework identifier for high-level synthesis backends.
-        format: Serialization format ('json' or 'python') for IR backends.
     """
     self.semantics = semantics
 
@@ -44,16 +93,29 @@ class CompilerBackend(IrCompilerBackend[str], ABC):
     return
 
   @abstractmethod
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the Logical Intermediate Representation (IR) into a target artifact.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile an acyclic, topologically sorted ``ProvenGraph[AcyclicSortedPhase]`` into target code.
 
     Args:
-        graph (LogicalGraph): The intermediate representation of the model structure.
+        proven: Phantom-typed proof witness guaranteeing DAG acyclicity and topological node order.
 
     Returns:
-        str: The compiled output (e.g., source code string, binary buffer, or AST).
+        Compiled target artifact string.
 
     Raises:
         NotImplementedError: Must be implemented by concrete backend subclasses.
     """
+    _ = proven
     raise NotImplementedError
+
+  def compile(self, graph: LogicalGraph) -> str:
+    """Lift a ``LogicalGraph`` into ``ProvenGraph[AcyclicSortedPhase]`` and delegate to ``compile_proven``.
+
+    Args:
+        graph: ``LogicalGraph`` to validate, topologically sort, and compile.
+
+    Returns:
+        Compiled output artifact string.
+    """
+    proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=self.ALLOW_CYCLE_FALLBACK)
+    return self.compile_proven(proven)

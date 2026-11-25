@@ -201,9 +201,7 @@ def test_cst_visitor_generic_fields() -> None:
       super().generic_visit(node)
 
   v = MockVisitor()
-  root = NodeA()
-  root.child = NodeA()
-  root.children = [NodeA(), "not a node"]
+  root = NodeA(child=NodeA(), children=[NodeA(), "not a node"])
   v.visit(root)
   assert v.visited_count == 3
 
@@ -261,11 +259,9 @@ def test_cst_transformer_generic_fields() -> None:
       return node
 
   t = MockTransformer()
-  root = NodeA(other=1)
   child1 = NodeA(other=2)
   child2 = NodeA(other=3)
-  root.child = child1
-  root.children = [child2, "not a node"]
+  root = NodeA(other=1, child=child1, children=[child2, "not a node"])
   res = t.transform(root)
   assert res.child is child1
   assert res.children[0] is child2

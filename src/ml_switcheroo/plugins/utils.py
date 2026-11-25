@@ -11,6 +11,7 @@ import libcst as cst
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant
+from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
 
 
 @typing.runtime_checkable
@@ -37,8 +38,113 @@ class _AliasContainerProtocol(typing.Protocol):
   alias: _ModelDumpProtocol | dict[str, JsonValue] | None
 
 
+@typing.runtime_checkable
+class _CurrentOpIdBearing(typing.Protocol):
+  """Protocol for hook contexts exposing ``current_op_id``."""
+
+  @property
+  def current_op_id(self) -> str | None:
+    """Return active abstract operation ID.
+
+    Returns:
+        Active abstract operation ID or ``None``.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _SemanticsAttrBearing(typing.Protocol):
+  """Protocol for hook contexts exposing ``semantics``."""
+
+  @property
+  def semantics(self) -> "SemanticsManager | PartialProtocol | None":
+    """Return bound ``SemanticsManager``.
+
+    Returns:
+        Bound ``SemanticsManager`` or ``None``.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _CurrentVariantBearing(typing.Protocol):
+  """Protocol for hook contexts exposing ``current_variant``."""
+
+  @property
+  def current_variant(self) -> FrameworkVariant | None:
+    """Return active ``FrameworkVariant`` if bound.
+
+    Returns:
+        Active ``FrameworkVariant`` or ``None``.
+    """
+    ...
+
+
+@typing.runtime_checkable
+class _SourceRegistryBearing(typing.Protocol):
+  """Protocol for semantics objects exposing ``_source_registry``."""
+
+  @property
+  def _source_registry(self) -> typing.Mapping[str, tuple[str, str]]:
+    """Return module-path source registry mapping.
+
+    Returns:
+        Source registry mapping.
+    """
+    ...
+
+
+def _has_current_op_id(obj: PartialProtocol) -> typing.TypeGuard[_CurrentOpIdBearing]:
+  """Return whether ``obj`` exposes ``current_op_id``.
+
+  Args:
+      obj: Candidate hook context.
+
+  Returns:
+      ``True`` if ``current_op_id`` is available.
+  """
+  return isinstance(obj, _CurrentOpIdBearing) or is_mock_with_attr(obj, "current_op_id")
+
+
+def _has_semantics_attr(obj: PartialProtocol) -> typing.TypeGuard[_SemanticsAttrBearing]:
+  """Return whether ``obj`` exposes ``semantics``.
+
+  Args:
+      obj: Candidate hook context.
+
+  Returns:
+      ``True`` if ``semantics`` is available.
+  """
+  return isinstance(obj, _SemanticsAttrBearing) or is_mock_with_attr(obj, "semantics")
+
+
+def _has_current_variant(obj: PartialProtocol) -> typing.TypeGuard[_CurrentVariantBearing]:
+  """Return whether ``obj`` exposes ``current_variant``.
+
+  Args:
+      obj: Candidate hook context.
+
+  Returns:
+      ``True`` if ``current_variant`` is available.
+  """
+  return isinstance(obj, _CurrentVariantBearing) or is_mock_with_attr(obj, "current_variant")
+
+
+def _has_source_registry(obj: PartialProtocol) -> typing.TypeGuard[_SourceRegistryBearing]:
+  """Return whether ``obj`` exposes ``_source_registry``.
+
+  Args:
+      obj: Candidate semantics object.
+
+  Returns:
+      ``True`` if ``_source_registry`` is available.
+  """
+  return isinstance(obj, _SourceRegistryBearing) or is_mock_with_attr(obj, "_source_registry")
+
+
 if typing.TYPE_CHECKING:
   from ml_switcheroo.core.hooks import HookContext
+  from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 def is_valid_dotted_api(api: str | None) -> typing.TypeGuard[str]:
@@ -72,10 +178,8 @@ def resolve_variant_api(
   Returns:
       Validated dotted API string if mapped in semantics, otherwise ``None``.
   """
-  try:
-    raw_op_id = ctx.current_op_id
-  except AttributeError:
-    raw_op_id = None
+  ctx_cand: HookContext | PartialProtocol = ctx
+  raw_op_id = ctx_cand.current_op_id if _has_current_op_id(ctx_cand) else None
 
   candidates: list[str] = []
   if isinstance(raw_op_id, str) and raw_op_id:
@@ -93,15 +197,9 @@ def resolve_variant_api(
     if is_valid_dotted_api(looked_up):
       return looked_up
 
-  try:
-    sem = ctx.semantics
-  except AttributeError:
-    sem = None
+  sem = ctx_cand.semantics if _has_semantics_attr(ctx_cand) else None
   if sem is None or not candidates:
-    try:
-      variant = ctx.current_variant
-    except AttributeError:
-      variant = None
+    variant = ctx_cand.current_variant if _has_current_variant(ctx_cand) else None
     if isinstance(variant, FrameworkVariant) and is_valid_dotted_api(variant.api):
       return variant.api
 
@@ -119,10 +217,8 @@ def resolve_variant_arg_name(ctx: "HookContext", std_name: str, default: str) ->
   Returns:
       Target parameter name string.
   """
-  try:
-    variant = ctx.current_variant
-  except AttributeError:
-    variant = None
+  ctx_cand: HookContext | PartialProtocol = ctx
+  variant = ctx_cand.current_variant if _has_current_variant(ctx_cand) else None
   if isinstance(variant, FrameworkVariant) and variant.args:
     mapped = variant.args.get(std_name)
     if isinstance(mapped, str) and mapped.isidentifier():
@@ -175,10 +271,8 @@ def _matches_semantics_namespace(name: str, ctx: "HookContext") -> bool:
     if isinstance(alias_info, dict) and alias_info.get("name") == name:
       return True
 
-  try:
-    source_registry = ctx.semantics._source_registry
-  except AttributeError:
-    source_registry = {}
+  sem_cand: SemanticsManager | PartialProtocol = ctx.semantics
+  source_registry = sem_cand._source_registry if _has_source_registry(sem_cand) else {}
   return any(name == mod_path.split(".")[0] for mod_path in source_registry)
 
 

@@ -9,10 +9,10 @@ This module provides the ``ASTEngine``, generating code via:
 Supports optional **Graph-Guided Rewriting** (Loopback).
 """
 
-import typing
 from dataclasses import dataclass, field
 
 import libcst as cst
+from ml_switcheroo_ir import Err
 
 from ml_switcheroo.analysis.linter import StructuralLinter
 from ml_switcheroo.config import (
@@ -26,12 +26,11 @@ from ml_switcheroo.core.compiler.ir import LogicalGraph
 
 # Compiler Components
 from ml_switcheroo.core.compiler.registry import (
-  _FRONTENDS,
-  FrontendSpec,
-  IsaFrontendProtocol,
+  FrontendEnv,
   get_backend_class,
   instantiate_backend,
   is_isa_source,
+  resolve_frontend_witness,
 )
 from ml_switcheroo.core.conversion_result import ConversionResult as ConversionResult
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -75,32 +74,6 @@ class EngineExecutionContext:
   """
 
   tracer: TraceLogger = field(default_factory=TraceLogger)
-
-
-@typing.runtime_checkable
-class _GraphFrontendProtocol(typing.Protocol):
-  """Protocol for graph frontends providing `parse_to_graph`."""
-
-  def parse_to_graph(self) -> LogicalGraph:
-    """Parse source code into a `LogicalGraph`.
-
-    Returns:
-        Constructed `LogicalGraph`.
-    """
-
-
-def _is_graph_frontend_factory(
-  entry: FrontendSpec | None,
-) -> typing.TypeGuard[typing.Callable[[str], _GraphFrontendProtocol]]:
-  """Check whether a `_FRONTENDS` entry instantiates a `_GraphFrontendProtocol`.
-
-  Args:
-      entry: Candidate frontend specification from `_FRONTENDS`.
-
-  Returns:
-      True when `entry` is a class exposing `parse_to_graph`.
-  """
-  return callable(entry) and isinstance(entry, _GraphFrontendProtocol)
 
 
 class ASTEngine:
@@ -214,44 +187,52 @@ class ASTEngine:
 
       try:
         if self.config.intermediate in ["ir", "ml_switcheroo_ir"]:
-          tracer.start_phase("Intermediate Pipeline", f"{self.source} -> IR -> {self.target}")
-          engine_to_ir = ASTEngine.from_options(
-            semantics=self.semantics,
-            source=self.source,
-            target="ir",
-            strict_mode=self.strict_mode,
-            hook_registry=self.hook_registry,
-          )
-          ir_result = engine_to_ir.run(code, execution_context=exec_ctx)
-          if not ir_result.success:
-            tracer.end_phase()
-            tracer.end_phase()
-            return ConversionResult(
-              code=ir_result.code,
-              errors=ir_result.errors,
-              warnings=ir_result.warnings,
-              success=False,
-              trace_events=tracer.export(),
-            )
+          from ml_switcheroo.core.monad import CompileError, CompileM, lift_conversion_result, step_to_conversion_result
+          from ml_switcheroo.core.strategies import CompileEnv
 
-          engine_from_ir = ASTEngine.from_options(
-            semantics=self.semantics,
-            source="ir",
-            target=self.target,
-            strict_mode=self.strict_mode,
-            hook_registry=self.hook_registry,
-          )
-          final_result = engine_from_ir.run(ir_result.code, execution_context=exec_ctx)
+          tracer.start_phase("Intermediate Pipeline", f"{self.source} -> IR -> {self.target}")
+          compile_env = CompileEnv(engine=self, tracer=tracer, hook_registry=self.hook_registry)
+
+          def _ir_hop_to(src_code: str) -> CompileM[CompileEnv, str, CompileError]:
+            """Run Hop 1 (`self.source -> ir`) and lift diagnostics into `CompileM`.
+
+            Args:
+                src_code: Original source code string.
+
+            Returns:
+                Monadic step yielding canonical IR text.
+            """
+            engine_to_ir = ASTEngine.from_options(
+              semantics=self.semantics,
+              source=self.source,
+              target="ir",
+              strict_mode=self.strict_mode,
+              hook_registry=self.hook_registry,
+            )
+            return lift_conversion_result(engine_to_ir.run(src_code, execution_context=exec_ctx))
+
+          def _ir_hop_from(ir_code: str) -> CompileM[CompileEnv, str, CompileError]:
+            """Run Hop 2 (`ir -> self.target`) and lift diagnostics into `CompileM`.
+
+            Args:
+                ir_code: Intermediate IR string produced by Hop 1.
+
+            Returns:
+                Monadic step yielding target source code.
+            """
+            engine_from_ir = ASTEngine.from_options(
+              semantics=self.semantics,
+              source="ir",
+              target=self.target,
+              strict_mode=self.strict_mode,
+              hook_registry=self.hook_registry,
+            )
+            return lift_conversion_result(engine_from_ir.run(ir_code, execution_context=exec_ctx))
+
+          chained_step = _ir_hop_to(code).and_then(_ir_hop_from).run(compile_env)
           tracer.end_phase()
           tracer.end_phase()
-          return ConversionResult(
-            code=final_result.code,
-            errors=final_result.errors,
-            warnings=final_result.warnings,
-            success=final_result.success,
-            trace_events=tracer.export(),
-            runtime_trace=final_result.runtime_trace,
-          )
+          return step_to_conversion_result(chained_step, tracer=tracer)
 
         from ml_switcheroo.core.strategies import STRATEGY_REGISTRY
 
@@ -393,21 +374,37 @@ class ASTEngine:
         graph = frontend.parse_to_graph()
 
     else:
-      # ISA / Graph Source logic via Compiler Registry _FRONTENDS
-      frontend_entry = _FRONTENDS.get(self.source)
-      if isinstance(frontend_entry, IsaFrontendProtocol):
-        graph = frontend_entry.lift_code(code)
-      elif _is_graph_frontend_factory(frontend_entry):
-        graph_frontend = frontend_entry(code)
-        graph = graph_frontend.parse_to_graph()
-      elif frontend_entry is not None:
-        source_adapter = get_adapter(self.source)
-        cst_tree = ingest_code(code, self.source, self.target, source_adapter, tracer)
-        code_for_graph = self.to_source(cst_tree)
-        frontend = PythonFrontend(code_for_graph)
-        graph = frontend.parse_to_graph()
-      else:
+      # ISA / Graph Source logic via uniform FrontendWitness
+      frontend_witness = resolve_frontend_witness(self.source)
+      if frontend_witness is None:
         raise NotImplementedError(f"No frontend for {self.source}")
+
+      def _ingest_text_to_graph(raw_src: str) -> LogicalGraph:
+        """Ingest MLIR/DSL text through CST ingestion into `PythonFrontend` graph lifting.
+
+        Args:
+            raw_src: Raw textual dialect source code.
+
+        Returns:
+            Lifted `LogicalGraph` instance.
+        """
+        source_adapter = get_adapter(self.source)
+        cst_tree = ingest_code(raw_src, self.source, self.target, source_adapter, tracer)
+        code_for_graph = self.to_source(cst_tree)
+        return PythonFrontend(code_for_graph).parse_to_graph()
+
+      lifted = frontend_witness.lift_to_graph(
+        code,
+        FrontendEnv(
+          source_framework=self.source,
+          target_framework=self.target,
+          semantics=self.semantics,
+          code_ingestor=_ingest_text_to_graph,
+        ),
+      )
+      if isinstance(lifted, Err):
+        raise lifted.error
+      graph = lifted.value.graph
 
     if graph is None:
       raise TranslationError(f"Frontend for '{self.source}' failed to produce a LogicalGraph.")
@@ -418,10 +415,12 @@ class ASTEngine:
 
       tracer.start_phase("Optimization", "Fusion")
       patterns = self.semantics.get_patterns()
-      optimizer = GraphOptimizer(patterns)
+      optimizer = GraphOptimizer(patterns, semantics=self.semantics)
       graph = optimizer.optimize(graph)
       if isinstance(graph, LogicalGraph):
-        run_multi_pass_optimizer(graph.model_copy(deep=True), self.config.opt_level, tracer)
+        from ml_switcheroo.core.compiler.ir import clone_logical_graph
+
+        run_multi_pass_optimizer(clone_logical_graph(graph), self.config.opt_level, tracer)
       tracer.log_mutation("Graph Optimization", "(Graph)", "(Optimized Graph)")
       tracer.log_snapshot("After Optimization", "graph TD; A-->B;", "...")
       tracer.end_phase()
@@ -556,23 +555,26 @@ class ASTEngine:
         provenance = extractor.node_map
 
         if original_graph.nodes:
-          # B. Optimization
+          # B. Optimization (Provenance-emitting Writer pass)
           patterns = self.semantics.get_patterns()
-          optimizer = GraphOptimizer(patterns)
-          optimized_graph = optimizer.optimize(original_graph)
+          optimizer = GraphOptimizer(patterns, semantics=self.semantics)
+          proven_opt, fusion_actions = optimizer.optimize_with_provenance(original_graph)
+          optimized_graph = proven_opt.graph
 
           if self.config.enable_sharding:
             from ml_switcheroo.core.compiler.sharding import apply_sharding_passes
 
             optimized_graph = apply_sharding_passes(optimized_graph, fuse=self._is_sharding_fusion_target())
 
-          # Run middle-end multi-pass optimizer on a copy for pass telemetry while preserving differ anchors
-          compiler_graph_copy = optimized_graph.model_copy(deep=True)
+          # Run middle-end multi-pass optimizer on a clone for pass telemetry while preserving differ anchors
+          from ml_switcheroo.core.compiler.ir import clone_logical_graph
+
+          compiler_graph_copy = clone_logical_graph(optimized_graph)
           run_multi_pass_optimizer(compiler_graph_copy, self.config.opt_level, tracer)
 
-          # C. Differ
-          differ = GraphDiffer()
-          plan = differ.diff(original_graph, optimized_graph)
+          # C. Differ (consumes optimizer PatchAction provenance directly)
+          differ = GraphDiffer(semantics=self.semantics)
+          plan = differ.diff(original_graph, optimized_graph, provenance_actions=fusion_actions)
 
           # D. Patching
           if plan:
@@ -608,7 +610,7 @@ class ASTEngine:
       symbol_table=None,
       runtime_trace=runtime_trace,
       hook_registry=self.hook_registry,
-    )
+    ).with_tracer(tracer)
 
     # Construct Pipeline
     pipeline = RewriterPipeline(

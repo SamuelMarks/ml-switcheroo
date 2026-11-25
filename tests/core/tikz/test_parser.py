@@ -135,7 +135,8 @@ def test_tikz_transformer_methods_and_branches() -> None:
 
   nested = TikzGraph([])
   wrapped = t.start([TriviaNode(f"% lead{_NL}"), [nested], TriviaNode(f"% trail{_NL}")])
-  assert wrapped is nested
+  assert wrapped is not nested
+  assert nested.leading_trivia == []
   assert len(wrapped.leading_trivia) == 1
   assert len(wrapped.trailing_trivia) == 1
 

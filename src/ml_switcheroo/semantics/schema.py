@@ -11,9 +11,17 @@ Updated to support:
 """
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PrivateAttr, model_validator
 
+from ml_switcheroo.core.dsl import (
+  ContainerType,
+  FrameworkVariant,
+  ImportReq,
+  Rule,
+  UnsupportedRewrite,
+)
 from ml_switcheroo.core.dsl import PatternDef as PatternDef
+from ml_switcheroo.core.dsl_variants import RawVariantFields, VariantRewrite, parse_variant_rewrite
 
 
 class VariantMappingModel(BaseModel):
@@ -42,6 +50,7 @@ class VariantMappingModel(BaseModel):
   """
 
   model_config = ConfigDict(extra="forbid")
+  _rewrite: VariantRewrite = PrivateAttr(default_factory=UnsupportedRewrite)
 
   api: str | None = None
   args: dict[str, str | None] | None = None
@@ -62,6 +71,60 @@ class VariantMappingModel(BaseModel):
   inject_args: dict[str, JsonValue] | None = None
   layout_map: dict[str, str] | None = None
   rule: list[dict[str, JsonValue]] | None = None
+
+  @model_validator(mode="after")
+  def _validate_and_bind_rewrite(self) -> "VariantMappingModel":
+    """Validate raw variant fields and bind canonical ``VariantRewrite`` ADT.
+
+    Returns:
+        Validated ``VariantMappingModel`` with ``_rewrite`` populated.
+    """
+    parsed_imports: list[str | ImportReq] = [
+      raw_imp if isinstance(raw_imp, str) else ImportReq.model_validate(raw_imp) for raw_imp in (self.imports or [])
+    ]
+
+    parsed_rules = tuple(Rule.model_validate(r) for r in (self.rule or []))
+    pack_container = ContainerType(self.pack_as) if self.pack_as is not None else ContainerType.TUPLE
+    coerced_args: dict[str, str | float | int | None] | None = (
+      {k: v for k, v in self.args.items()} if self.args is not None else None
+    )
+    coerced_arg_values: dict[str, dict[str, JsonValue] | JsonValue] = (
+      {k: dict(v) for k, v in self.arg_values.items()} if self.arg_values is not None else {}
+    )
+
+    self._rewrite = parse_variant_rewrite(
+      RawVariantFields(
+        api=self.api,
+        args=coerced_args,
+        arg_values=coerced_arg_values,
+        kwargs_map=dict(self.kwargs_map) if self.kwargs_map is not None else {},
+        inject_args=dict(self.inject_args) if self.inject_args is not None else {},
+        requires_plugin=self.requires_plugin,
+        dispatch_rules=parsed_rules,
+        pack_to_tuple=self.pack_to_tuple,
+        pack_as=pack_container,
+        layout_map=dict(self.layout_map) if self.layout_map is not None else None,
+        transformation_type=self.transformation_type,
+        operator=self.operator,
+        macro_template=self.macro_template,
+        output_select_index=self.output_select,
+        output_cast=self.output_cast,
+        min_version=self.min_version,
+        max_version=self.max_version,
+        required_imports=tuple(parsed_imports),
+        replace_with_graph=self.replace_With_graph,
+      )
+    )
+    return self
+
+  @property
+  def rewrite(self) -> VariantRewrite:
+    """Return the canonical closed ``VariantRewrite`` ADT for this variant mapping.
+
+    Returns:
+        Validated ``VariantRewrite`` sum-type member.
+    """
+    return self._rewrite
 
 
 class ParameterDefModel(BaseModel):
@@ -397,6 +460,25 @@ class SemanticsFile(BaseModel):
   frameworks: dict[str, FrameworkTraits] | None = Field(None, alias="__frameworks__")
   imports: dict[str, JsonValue] | None = Field(None, alias="__imports__")
   patterns: list[PatternDef] | None = Field(default_factory=list, alias="__patterns__")
+
+  @model_validator(mode="after")
+  def _validate_operation_variants(self) -> "SemanticsFile":
+    """Validate every operation ``variants`` entry against canonical ``VariantRewrite`` rules.
+
+    Returns:
+        Validated ``SemanticsFile`` instance.
+    """
+    extras = self.model_extra or {}
+    for key, entry in extras.items():
+      if key.startswith("__") or not isinstance(entry, dict):
+        continue
+      raw_variants = entry.get("variants")
+      if not isinstance(raw_variants, dict):
+        continue
+      for variant_val in raw_variants.values():
+        if isinstance(variant_val, dict):
+          FrameworkVariant.model_validate(variant_val)
+    return self
 
 
 def validate_yaml_schema(yaml_content: str) -> SemanticsFile:

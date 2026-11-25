@@ -8,8 +8,10 @@ import typing
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.core.dsl import OperationDef
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
+from ml_switcheroo.enums import OdlSpecValue
+from ml_switcheroo.semantics.schema import FrameworkTraits
+from ml_switcheroo.types import PartialProtocol
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -19,6 +21,88 @@ _TIER_SCORE_OFFSETS: dict[str, int] = {
   SemanticTier.NEURAL.value: -50,
   SemanticTier.EXTRAS.value: -100,
 }
+
+
+@typing.runtime_checkable
+class _ReverseIndexBearing(typing.Protocol):
+  """Protocol for managers exposing ``_reverse_index``.
+
+  Attributes:
+      _reverse_index: Reverse API-to-operation dictionary.
+  """
+
+  _reverse_index: dict[str, tuple[str, dict[str, JsonValue]]]
+
+
+@typing.runtime_checkable
+class _VariantCacheBearing(typing.Protocol):
+  """Protocol for managers exposing ``_variant_cache``.
+
+  Attributes:
+      _variant_cache: Variant lookup cache dictionary.
+  """
+
+  _variant_cache: dict[tuple[str, str], dict[str, JsonValue] | None]
+
+
+@typing.runtime_checkable
+class _TypedReverseIndexBearing(typing.Protocol):
+  """Protocol for managers exposing ``_typed_reverse_index``.
+
+  Attributes:
+      _typed_reverse_index: Typed reverse API-to-operation dictionary.
+  """
+
+  _typed_reverse_index: dict[str, tuple[str, OperationDef]]
+
+
+@typing.runtime_checkable
+class _TypedVariantCacheBearing(typing.Protocol):
+  """Protocol for managers exposing ``_typed_variant_cache``.
+
+  Attributes:
+      _typed_variant_cache: Typed variant lookup cache dictionary.
+  """
+
+  _typed_variant_cache: dict[tuple[str, str], FrameworkVariant | None]
+
+
+@typing.runtime_checkable
+class _OperationsMapBearing(typing.Protocol):
+  """Protocol for managers exposing ``operations``.
+
+  Attributes:
+      operations: Canonical ``OperationDef`` dictionary.
+  """
+
+  operations: dict[str, OperationDef]
+
+
+@typing.runtime_checkable
+class _SyncedIdsBearing(typing.Protocol):
+  """Protocol for managers exposing ``_synced_data_ids`` and ``_synced_rev_ids``.
+
+  Attributes:
+      _synced_data_ids: Mapping from operation ID to synced raw dictionary ``id()``.
+      _synced_rev_ids: Mapping from API string to synced reverse-index dictionary ``id()``.
+  """
+
+  _synced_data_ids: dict[str, int]
+  _synced_rev_ids: dict[str, int]
+
+
+@typing.runtime_checkable
+class _FrameworkTraitsMapBearing(typing.Protocol):
+  """Protocol for managers exposing ``framework_traits``."""
+
+  @property
+  def framework_traits(self) -> typing.Mapping[str, FrameworkTraits]:
+    """Return typed framework traits mapping.
+
+    Returns:
+        Framework traits mapping.
+    """
+    ...
 
 
 class IndexBuilder:
@@ -31,32 +115,37 @@ class IndexBuilder:
     Args:
         manager: Target ``SemanticsManager`` instance.
     """
-    try:
-      manager._reverse_index.clear()
-    except AttributeError:
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    if isinstance(mgr_cand, _ReverseIndexBearing):
+      mgr_cand._reverse_index.clear()
+    else:
       manager._reverse_index = {}
 
-    try:
-      manager._variant_cache.clear()
-    except AttributeError:
+    if isinstance(mgr_cand, _VariantCacheBearing):
+      mgr_cand._variant_cache.clear()
+    else:
       manager._variant_cache = {}
 
-    try:
-      manager._typed_reverse_index.clear()
-    except AttributeError:
+    if isinstance(mgr_cand, _TypedReverseIndexBearing):
+      mgr_cand._typed_reverse_index.clear()
+    else:
       manager._typed_reverse_index = {}
 
-    try:
-      manager._typed_variant_cache.clear()
-    except AttributeError:
+    if isinstance(mgr_cand, _TypedVariantCacheBearing):
+      mgr_cand._typed_variant_cache.clear()
+    else:
       manager._typed_variant_cache = {}
 
   @staticmethod
-  def _load_alias_map(framework_configs: typing.Mapping[str, dict[str, JsonValue]]) -> dict[str, str]:
-    """Build alias-to-module mapping from snapshot resources and registered framework configs.
+  def _load_alias_map(
+    framework_configs: typing.Mapping[str, dict[str, JsonValue]],
+    framework_traits: typing.Mapping[str, FrameworkTraits] | None = None,
+  ) -> dict[str, str]:
+    """Build alias-to-module mapping from snapshot resources, typed ``FrameworkTraits``, and legacy configs.
 
     Args:
-        framework_configs: Per-framework configuration dictionaries on ``SemanticsManager``.
+        framework_configs: Per-framework raw configuration dictionaries on ``SemanticsManager``.
+        framework_traits: Optional canonical ``FrameworkTraits`` store keyed by framework ID.
 
     Returns:
         Dictionary mapping short alias prefixes (e.g. ``'jnp'``) to full module paths (e.g. ``'jax.numpy'``).
@@ -69,6 +158,11 @@ class IndexBuilder:
           alias_map.update(json.load(f))
     except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError, ModuleNotFoundError):
       pass
+
+    if framework_traits is not None:
+      for traits in framework_traits.values():
+        if traits.alias is not None and traits.alias.module and traits.alias.name:
+          alias_map[traits.alias.name] = traits.alias.module
 
     for config in framework_configs.values():
       alias_conf = config.get("alias")
@@ -96,7 +190,7 @@ class IndexBuilder:
   @staticmethod
   def _get_priority(
     abs_id: str,
-    details: typing.Mapping[str, RuntimeTensorOrValue],
+    details: OperationDef | typing.Mapping[str, OdlSpecValue],
     tier: str | None,
     priority_scores: typing.Mapping[str, int],
   ) -> int:
@@ -104,17 +198,74 @@ class IndexBuilder:
 
     Args:
         abs_id: Abstract operation identifier string.
-        details: Operation definition dictionary containing variants.
+        details: Typed ``OperationDef`` or raw operation definition dictionary.
         tier: Semantic tier value string (``'array'``, ``'neural'``, ``'extras'``).
         priority_scores: Static base score overrides keyed by ``abs_id``.
 
     Returns:
-        Integer priority score (higher wins collisions in ``_reverse_index``).
+        Integer priority score (higher wins collisions in ``_typed_reverse_index`` and ``_reverse_index``).
     """
     score = priority_scores.get(abs_id, 0) + (_TIER_SCORE_OFFSETS.get(tier, 0) if tier is not None else 0)
+    if isinstance(details, OperationDef):
+      return int(score + len(details.variants))
     raw_vars_val = details.get("variants")
     raw_vars = raw_vars_val if isinstance(raw_vars_val, dict) else {}
     return int(score + len(raw_vars))
+
+  @staticmethod
+  def _expand_alias_candidates(api_name: str, alias_map: typing.Mapping[str, str]) -> list[str]:
+    """Expand ``api_name`` across bidirectional module/alias rewrites.
+
+    Args:
+        api_name: Concrete API path string.
+        alias_map: Mapping from short import aliases to canonical module paths.
+
+    Returns:
+        Ordered list of candidate API lookup strings.
+    """
+    candidates = [api_name]
+    parts = api_name.split(".")
+    if parts[0] in alias_map:
+      candidates.append(alias_map[parts[0]] + "." + ".".join(parts[1:]))
+    for alias_name, module_path in alias_map.items():
+      if api_name.startswith(module_path + "."):
+        candidates.append(alias_name + api_name[len(module_path) :])
+    return candidates
+
+  @classmethod
+  def _register_typed_operation_api(
+    cls,
+    manager: "SemanticsManager",
+    api_name: str,
+    abstract_id: str,
+    op_def: OperationDef,
+    score: int,
+    alias_map: typing.Mapping[str, str],
+    priority_scores: typing.Mapping[str, int],
+  ) -> None:
+    """Register ``api_name`` from a canonical ``OperationDef`` into typed and projected reverse indexes.
+
+    Args:
+        manager: Target ``SemanticsManager`` instance.
+        api_name: Concrete API path string from a ``FrameworkVariant``.
+        abstract_id: Canonical abstract operation identifier.
+        op_def: Validated ``OperationDef`` model.
+        score: Precomputed priority score for ``abstract_id``.
+        alias_map: Mapping from short import aliases to canonical module paths.
+        priority_scores: Static base score overrides.
+    """
+    projected_details = manager.data[abstract_id]
+    for cand in cls._expand_alias_candidates(api_name, alias_map):
+      if cand in manager._typed_reverse_index:
+        existing_id, existing_op = manager._typed_reverse_index[cand]
+        existing_tier = manager._key_origins.get(existing_id)
+        existing_score = cls._get_priority(existing_id, existing_op, existing_tier, priority_scores)
+        if score > existing_score:
+          manager._typed_reverse_index[cand] = (abstract_id, op_def)
+          manager._reverse_index[cand] = (abstract_id, projected_details)
+      else:
+        manager._typed_reverse_index[cand] = (abstract_id, op_def)
+        manager._reverse_index[cand] = (abstract_id, projected_details)
 
   @classmethod
   def _register_api_candidates(
@@ -127,7 +278,7 @@ class IndexBuilder:
     alias_map: typing.Mapping[str, str],
     priority_scores: typing.Mapping[str, int],
   ) -> None:
-    """Register ``api_name`` and its alias expansions into ``manager._reverse_index``.
+    """Register ``api_name`` from raw ``manager.data`` entries lacking a canonical ``OperationDef``.
 
     Args:
         manager: Target ``SemanticsManager`` instance.
@@ -138,20 +289,12 @@ class IndexBuilder:
         alias_map: Mapping from short import aliases to canonical module paths.
         priority_scores: Static base score overrides.
     """
-    candidates = [api_name]
-    parts = api_name.split(".")
-    if parts[0] in alias_map:
-      candidates.append(alias_map[parts[0]] + "." + ".".join(parts[1:]))
-    for alias_name, module_path in alias_map.items():
-      if api_name.startswith(module_path + "."):
-        candidates.append(alias_name + api_name[len(module_path) :])
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    op_model: OperationDef | None = (
+      mgr_cand.operations.get(abstract_id) if isinstance(mgr_cand, _OperationsMapBearing) else None
+    )
 
-    try:
-      op_model: OperationDef | None = manager.operations.get(abstract_id)
-    except AttributeError:
-      op_model = None
-
-    for cand in candidates:
+    for cand in cls._expand_alias_candidates(api_name, alias_map):
       if cand in manager._reverse_index:
         existing_id, existing_details = manager._reverse_index[cand]
         existing_tier = manager._key_origins.get(existing_id)
@@ -165,27 +308,117 @@ class IndexBuilder:
         if op_model is not None:
           manager._typed_reverse_index[cand] = (abstract_id, op_model)
 
-  @classmethod
-  def build_index(cls, manager: "SemanticsManager") -> None:
-    """Construct the reverse index mapping from concrete API endpoints back to their abstract definitions.
+  @staticmethod
+  def _is_canonical_op_stale(
+    abstract_id: str,
+    op_def: OperationDef,
+    raw_data: typing.Mapping[str, dict[str, JsonValue]],
+    synced_data: typing.Mapping[str, int],
+  ) -> bool:
+    """Return ``True`` if ``raw_data[abstract_id]`` was removed, replaced, or mutated in place since sync.
 
     Args:
-        manager: The SemanticsManager instance whose ``_reverse_index`` and ``_variant_cache`` will be populated.
-    """
-    cls._reset_caches(manager)
-    alias_map = cls._load_alias_map(manager.framework_configs)
-    priority_scores = cls._load_priority_scores()
+        abstract_id: Canonical operation identifier.
+        op_def: Currently stored ``OperationDef``.
+        raw_data: Manager ``data`` dictionary.
+        synced_data: Previously synced dictionary object IDs.
 
+    Returns:
+        ``True`` when ``op_def`` must be invalidated and re-indexed from ``raw_data``.
+    """
+    if abstract_id not in synced_data:
+      return False
+    raw_entry = raw_data.get(abstract_id)
+    if raw_entry is None or id(raw_entry) != synced_data[abstract_id]:
+      return True
+    raw_vars = raw_entry.get("variants")
+    return bool(isinstance(raw_vars, dict) and set(raw_vars.keys()) != set(op_def.variants.keys()))
+
+  @classmethod
+  def _index_raw_only_operations(
+    cls,
+    manager: "SemanticsManager",
+    ops_map: dict[str, OperationDef] | None,
+    indexed_canonical: set[str],
+    alias_map: typing.Mapping[str, str],
+    priority_scores: typing.Mapping[str, int],
+  ) -> None:
+    """Index operations present or mutated in ``manager.data`` that were not indexed canonically.
+
+    Args:
+        manager: Target ``SemanticsManager`` instance.
+        ops_map: Mutable ``manager.operations`` store if available, else ``None``.
+        indexed_canonical: Set of operation IDs already indexed from canonical ``OperationDef`` models.
+        alias_map: Mapping from short import aliases to canonical module paths.
+        priority_scores: Static base score overrides.
+    """
     for abstract_id, details in manager.data.items():
+      if abstract_id in indexed_canonical:
+        continue
       variants = details.get("variants", {})
       if not isinstance(variants, dict):
         continue
+      if ops_map is not None and abstract_id not in ops_map:
+        try:
+          payload = dict(details)
+          payload.setdefault("operation", abstract_id)
+          ops_map[abstract_id] = OperationDef.model_validate(payload)
+        except ValueError:
+          pass
       tier = manager._key_origins.get(abstract_id)
       score = cls._get_priority(abstract_id, details, tier, priority_scores)
-
       for impl in variants.values():
-        if not isinstance(impl, dict):
-          continue
-        api_name = impl.get("api")
-        if isinstance(api_name, str) and api_name:
-          cls._register_api_candidates(manager, api_name, abstract_id, details, score, alias_map, priority_scores)
+        if isinstance(impl, dict):
+          api_name = impl.get("api")
+          if isinstance(api_name, str) and api_name:
+            cls._register_api_candidates(manager, api_name, abstract_id, details, score, alias_map, priority_scores)
+
+  @classmethod
+  def build_index(cls, manager: "SemanticsManager") -> None:
+    """Construct reverse indexes directly from canonical ``OperationDef`` models and raw projections.
+
+    Args:
+        manager: The ``SemanticsManager`` instance whose ``_typed_reverse_index`` and ``_reverse_index`` will be built.
+    """
+    cls._reset_caches(manager)
+    mgr_cand: SemanticsManager | PartialProtocol = manager
+    ops_map_opt: dict[str, OperationDef] | None = (
+      mgr_cand.operations if isinstance(mgr_cand, _OperationsMapBearing) else None
+    )
+    ops_map: dict[str, OperationDef] = ops_map_opt if ops_map_opt is not None else {}
+    synced_data: dict[str, int] = mgr_cand._synced_data_ids if isinstance(mgr_cand, _SyncedIdsBearing) else {}
+    traits_map: typing.Mapping[str, FrameworkTraits] | None = (
+      mgr_cand.framework_traits if isinstance(mgr_cand, _FrameworkTraitsMapBearing) else None
+    )
+    alias_map = cls._load_alias_map(manager.framework_configs, traits_map)
+    priority_scores = cls._load_priority_scores()
+
+    indexed_canonical: set[str] = set()
+    for abstract_id, op_def in list(ops_map.items()):
+      if cls._is_canonical_op_stale(abstract_id, op_def, manager.data, synced_data):
+        ops_map.pop(abstract_id, None)
+        continue
+
+      tier = manager._key_origins.get(abstract_id)
+      score = cls._get_priority(abstract_id, op_def, tier, priority_scores)
+      if abstract_id not in manager.data:
+        manager.data[abstract_id] = op_def.model_dump(by_alias=True, exclude_none=True)
+
+      indexed_canonical.add(abstract_id)
+      for variant in op_def.variants.values():
+        if variant is not None and variant.api:
+          cls._register_typed_operation_api(
+            manager,
+            variant.api,
+            abstract_id,
+            op_def,
+            score,
+            alias_map,
+            priority_scores,
+          )
+
+    cls._index_raw_only_operations(manager, ops_map_opt, indexed_canonical, alias_map, priority_scores)
+
+    if isinstance(mgr_cand, _SyncedIdsBearing):
+      mgr_cand._synced_data_ids = {k: id(v) for k, v in manager.data.items()}
+      mgr_cand._synced_rev_ids = {k: id(v[1]) for k, v in manager._reverse_index.items()}

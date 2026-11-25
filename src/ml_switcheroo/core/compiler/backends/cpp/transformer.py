@@ -76,6 +76,38 @@ class CppCSTTransformer:
       raise DialectLoweringError(f"Expected {expected_cls.__name__}, got {type(res).__name__}.")
     return res
 
+  def _visit_compound_or_call(self, node: CppNode) -> CppNode:
+    """Traverse expression, call, block, and pybind child nodes.
+
+    Args:
+        node: Candidate ``CppNode`` child container.
+
+    Returns:
+        Transformed or original ``CppNode`` instance.
+    """
+    if isinstance(node, BinaryExpression):
+      new_left = self._visit_typed(node.left, Expression)
+      new_right = self._visit_typed(node.right, Expression)
+      if new_left is node.left and new_right is node.right:
+        return node
+      return node.model_copy(update={"left": new_left, "right": new_right})
+    if isinstance(node, MethodCall):
+      new_expr_args = [self._visit_typed(arg, Expression) for arg in node.arguments]
+      if all(a is b for a, b in zip(new_expr_args, node.arguments, strict=True)):
+        return node
+      return node.model_copy(update={"arguments": new_expr_args})
+    if isinstance(node, BlockStatement):
+      new_stmts = [self.visit(stmt) for stmt in node.statements]
+      if all(a is b for a, b in zip(new_stmts, node.statements, strict=True)):
+        return node
+      return node.model_copy(update={"statements": new_stmts})
+    if isinstance(node, PyBindModule):
+      new_defs = [self._visit_typed(d, PyBindDef) for d in node.defs]
+      if all(a is b for a, b in zip(new_defs, node.defs, strict=True)):
+        return node
+      return node.model_copy(update={"defs": new_defs})
+    return node
+
   def generic_visit(self, node: CppNode) -> CppNode:
     """Fallback visitor that traverses children.
 
@@ -87,32 +119,41 @@ class CppCSTTransformer:
 
     """
     if isinstance(node, CppModule):
-      node.includes = [self._visit_typed(inc, IncludeDirective) for inc in node.includes]
-      node.body = [self.visit(stmt) for stmt in node.body]
-    elif isinstance(node, FunctionDefinition):
-      node.return_type = self._visit_typed(node.return_type, TypeIdentifier)
-      node.arguments = [self._visit_typed(arg, FunctionArgument) for arg in node.arguments]
-      node.body = [self.visit(stmt) for stmt in node.body]
-    elif isinstance(node, FunctionArgument):
-      node.type_id = self._visit_typed(node.type_id, TypeIdentifier)
-    elif isinstance(node, VariableDeclaration):
-      node.type_id = self._visit_typed(node.type_id, TypeIdentifier)
-      if isinstance(node.initializer, CppNode):
-        node.initializer = self._visit_typed(node.initializer, Expression)
-    elif isinstance(node, ReturnStatement):
+      new_includes = [self._visit_typed(inc, IncludeDirective) for inc in node.includes]
+      new_body = [self.visit(stmt) for stmt in node.body]
+      if all(a is b for a, b in zip(new_includes, node.includes, strict=True)) and all(
+        a is b for a, b in zip(new_body, node.body, strict=True)
+      ):
+        return node
+      return node.model_copy(update={"includes": new_includes, "body": new_body})
+    if isinstance(node, FunctionDefinition):
+      new_ret = self._visit_typed(node.return_type, TypeIdentifier)
+      new_args = [self._visit_typed(arg, FunctionArgument) for arg in node.arguments]
+      new_body = [self.visit(stmt) for stmt in node.body]
+      if (
+        new_ret is node.return_type
+        and all(a is b for a, b in zip(new_args, node.arguments, strict=True))
+        and all(a is b for a, b in zip(new_body, node.body, strict=True))
+      ):
+        return node
+      return node.model_copy(update={"return_type": new_ret, "arguments": new_args, "body": new_body})
+    if isinstance(node, FunctionArgument):
+      new_type = self._visit_typed(node.type_id, TypeIdentifier)
+      return node if new_type is node.type_id else node.model_copy(update={"type_id": new_type})
+    if isinstance(node, VariableDeclaration):
+      new_type = self._visit_typed(node.type_id, TypeIdentifier)
+      new_init = (
+        self._visit_typed(node.initializer, Expression) if isinstance(node.initializer, CppNode) else node.initializer
+      )
+      if new_type is node.type_id and new_init is node.initializer:
+        return node
+      return node.model_copy(update={"type_id": new_type, "initializer": new_init})
+    if isinstance(node, ReturnStatement):
       if node.value:
-        node.value = self._visit_typed(node.value, Expression)
-    elif isinstance(node, BinaryExpression):
-      node.left = self._visit_typed(node.left, Expression)
-      node.right = self._visit_typed(node.right, Expression)
-    elif isinstance(node, MethodCall):
-      node.arguments = [self._visit_typed(arg, Expression) for arg in node.arguments]
-    elif isinstance(node, BlockStatement):
-      node.statements = [self.visit(stmt) for stmt in node.statements]
-    elif isinstance(node, PyBindModule):
-      node.defs = [self._visit_typed(d, PyBindDef) for d in node.defs]
-
-    return node
+        new_val = self._visit_typed(node.value, Expression)
+        return node if new_val is node.value else node.model_copy(update={"value": new_val})
+      return node
+    return self._visit_compound_or_call(node)
 
   def visit_CppModule(self, node: CppModule) -> CppNode:
     """Visit a CppModule node.

@@ -5,7 +5,7 @@ import typing
 import libcst as cst
 from pydantic import JsonValue
 
-from ml_switcheroo.core.dsl import Rule
+from ml_switcheroo.core.dsl import OperationDef, ParameterDef, Rule
 from ml_switcheroo.enums import LogicOp, RuntimeTensorOrValue
 
 if typing.TYPE_CHECKING:
@@ -99,26 +99,25 @@ def _is_rule_attrs(obj: RuleInput) -> typing.TypeGuard[_RuleAttrsProtocol]:
   return obj is not None and not isinstance(obj, (dict, list, str, int, float, bool))
 
 
-def evaluate_dispatch_rules(
-  rewriter: "RewriterHost | DispatchRewriterProtocol",
-  node: cst.Call,
-  rules: typing.Sequence[RuleInput],
-  details: typing.Mapping[str, RuntimeTensorOrValue],
-) -> str | None:
-  """Evaluate conditional dispatch rules against the current call arguments.
+def _extract_dispatch_context(
+  details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
+  src_fw: str,
+) -> tuple[dict[str, str], list[str]]:
+  """Extract ``(source_arg_map, std_args_order)`` from typed ``OperationDef`` or raw mapping.
 
   Args:
-      rewriter: The calling transformer object.
-      node: The Call node from libcst being evaluated.
-      rules: A list of conditional rules to evaluate.
-      details: A dictionary containing details for rule evaluation, including variants.
+      details: Typed ``OperationDef`` or raw details dictionary.
+      src_fw: Source framework identifier.
 
   Returns:
-      The string identifier of the API to dispatch to if a rule matches, otherwise None.
-
+      Tuple of ``(source_arg_map, std_args_order)``.
   """
+  if isinstance(details, OperationDef):
+    src_var = details.variants.get(src_fw)
+    src_args = {str(k): str(v) for k, v in src_var.args.items() if v is not None} if (src_var and src_var.args) else {}
+    return src_args, [p.name if isinstance(p, ParameterDef) else p for p in details.std_args]
+
   raw_variants = details.get("variants")
-  src_fw = str(rewriter.source_framework) if isinstance(rewriter, _SourceFrameworkProtocol) else ""
   source_variant = raw_variants.get(src_fw, {}) if isinstance(raw_variants, dict) else {}
   raw_src_args = source_variant.get("args", {}) if isinstance(source_variant, dict) else {}
   source_arg_map: dict[str, str] = (
@@ -137,6 +136,29 @@ def evaluate_dispatch_rules(
         std_args_order.append(name)
     else:
       std_args_order.append(str(item))
+  return source_arg_map, std_args_order
+
+
+def evaluate_dispatch_rules(
+  rewriter: "RewriterHost | DispatchRewriterProtocol",
+  node: cst.Call,
+  rules: typing.Sequence[RuleInput],
+  details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
+) -> str | None:
+  """Evaluate conditional dispatch rules against the current call arguments.
+
+  Args:
+      rewriter: The calling transformer object.
+      node: The Call node from libcst being evaluated.
+      rules: A list of conditional rules to evaluate.
+      details: Typed ``OperationDef`` or dictionary containing details for rule evaluation.
+
+  Returns:
+      The string identifier of the API to dispatch to if a rule matches, otherwise None.
+
+  """
+  src_fw = str(rewriter.source_framework) if isinstance(rewriter, _SourceFrameworkProtocol) else ""
+  source_arg_map, std_args_order = _extract_dispatch_context(details, src_fw)
 
   for rule in rules:
     if not _is_rule_attrs(rule):

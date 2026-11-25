@@ -259,9 +259,6 @@ def test_execute_strategy_plugins_missing_mappings_and_normalization_errors() ->
   class _ContextWithoutHook:
     """Minimal context lacking `hook_context`."""
 
-  class _NoOriginsSemantics:
-    """Semantics stub without `_key_origins`."""
-
   class _MinimalHost:
     """Minimal strategy host lacking `hook_context`, `_handle_variant_imports`, and `semantics`."""
 
@@ -300,9 +297,9 @@ def test_execute_strategy_plugins_missing_mappings_and_normalization_errors() ->
       """
 
   class _NoOriginsHost(_MinimalHost):
-    """Host exposing `semantics` without `_key_origins`."""
+    """Host exposing an empty `SemanticsManager` without populated `_key_origins`."""
 
-    semantics = _NoOriginsSemantics()
+    semantics = SemanticsManager.empty()
 
   min_res = execute_strategy(
     _MinimalHost(), _parse_call("f(x)"), _parse_call("f(x)"), {"api": "g"}, {"std_args": ["x"]}, "F"

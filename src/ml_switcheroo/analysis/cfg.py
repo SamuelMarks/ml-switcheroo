@@ -5,6 +5,8 @@ Control Flow Graphs from low-level assembly streams, replacing simple string
 heuristics with topological graph analysis.
 """
 
+import dataclasses
+
 from ml_switcheroo.core.compiler.isa.cst import IsaNode
 
 
@@ -130,3 +132,55 @@ class ControlFlowGraph:
 
     dfs(start)
     return result
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FrozenBasicBlock:
+  """Immutable snapshot of a `BasicBlock` in a `ControlFlowGraph`.
+
+  Attributes:
+      id: Unique block identifier.
+      instructions: Immutable tuple of instructions in this block.
+      successor_ids: Immutable tuple of outgoing block IDs.
+      predecessor_ids: Immutable tuple of incoming block IDs.
+  """
+
+  id: str
+  instructions: tuple[IsaNode | str, ...] = ()
+  successor_ids: tuple[str, ...] = ()
+  predecessor_ids: tuple[str, ...] = ()
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FrozenCFG:
+  """Immutable Control Flow Graph snapshot.
+
+  Attributes:
+      entry_block_id: Identifier of the entry block, or `None` if empty.
+      blocks: Immutable tuple of `FrozenBasicBlock` records in block registration order.
+  """
+
+  entry_block_id: str | None
+  blocks: tuple[FrozenBasicBlock, ...] = ()
+
+
+def freeze_cfg(cfg: ControlFlowGraph) -> FrozenCFG:
+  """Project a mutable `ControlFlowGraph` into an immutable `FrozenCFG`.
+
+  Args:
+      cfg: Source `ControlFlowGraph`.
+
+  Returns:
+      Immutable `FrozenCFG` snapshot.
+  """
+  frozen_blocks = tuple(
+    FrozenBasicBlock(
+      id=blk.id,
+      instructions=tuple(blk.instructions),
+      successor_ids=tuple(s.id for s in blk.successors),
+      predecessor_ids=tuple(p.id for p in blk.predecessors),
+    )
+    for blk in cfg.blocks.values()
+  )
+  entry_id = cfg.entry_block.id if cfg.entry_block is not None else None
+  return FrozenCFG(entry_block_id=entry_id, blocks=frozen_blocks)

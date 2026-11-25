@@ -14,17 +14,6 @@ from pydantic import JsonValue
 class GroundingEngineProtocol(typing.Protocol):
   """Protocol for GroundingEngine from ml_ecosystem_snapshots."""
 
-  def _discover_target_files(self, target: str) -> typing.Sequence[Path]:
-    """Discover snapshot files for target framework.
-
-    Args:
-        target: Target framework identifier.
-
-    Returns:
-        Sequence of discovered snapshot file paths.
-    """
-    ...
-
   def has_symbol(self, target: str, symbol: str) -> bool:
     """Check if symbol exists in target snapshot.
 

@@ -12,7 +12,7 @@ from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.mlir_backend import extract_mlir_node_trivia
 from ml_switcheroo.core.compiler.backends.mlir_printer import MlirPrinter
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalNode, ProvenGraph, project_json_attributes
 from ml_switcheroo.core.mlir.cst import (
   AttributeNode,
   BlockNode,
@@ -156,24 +156,24 @@ class StableHloBackend(CompilerBackend):
       leading_trivia=leading_triv,
     )
 
-  def compile(self, graph: LogicalGraph) -> str:
-    """Compile the graph to StableHLO-flavored MLIR.
+  def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to StableHLO-flavored MLIR.
 
     Args:
-        graph: The logical graph to compile.
+        proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        str: The generated MLIR code string using stablehlo dialect.
+        str: Generated MLIR code string using the ``stablehlo`` dialect.
     """
     from collections import defaultdict
 
     in_edges: dict[str, list[str]] = defaultdict(list)
-    for edge in graph.edges:
+    for edge in proven.graph.edges:
       in_edges[edge.target].append(edge.source)
 
     block = BlockNode(
       label="",
-      operations=[self._compile_node(node, in_edges[node.id]) for node in graph.nodes.values()],
+      operations=[self._compile_node(node, in_edges[node.id]) for node in proven.ordered_nodes],
     )
     module = ModuleNode(body=block)
     printer = MlirPrinter()
@@ -202,7 +202,7 @@ class StableHloBackend(CompilerBackend):
       report: "GroundingReport" = validate_stablehlo_op(
         op_name=clean_op,
         operand_types=operand_types or ["tensor<f32>", "tensor<f32>"],
-        attributes=attributes or {},
+        attributes=project_json_attributes(attributes),
       )
       return report
     except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):

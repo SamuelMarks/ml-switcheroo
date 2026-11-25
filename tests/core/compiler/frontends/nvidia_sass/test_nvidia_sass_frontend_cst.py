@@ -32,9 +32,9 @@ def test_nvidia_sass_register() -> None:
   reg_neg_abs: NvidiaSassRegister = NvidiaSassRegister(name="R3", negated=True, absolute=True)
   assert reg_neg_abs.to_text() == "-|R3|"
 
-  reg_trivia: NvidiaSassRegister = NvidiaSassRegister(name="R0")
-  reg_trivia.leading_trivia = [Trivia(" ")]
-  reg_trivia.trailing_trivia = [Trivia(" ")]
+  reg_trivia: NvidiaSassRegister = NvidiaSassRegister(
+    name="R0", leading_trivia=[Trivia(" ")], trailing_trivia=[Trivia(" ")]
+  )
   assert reg_trivia.to_text() == " R0 "
 
 
@@ -52,9 +52,9 @@ def test_nvidia_sass_predicate() -> None:
   pred_all: NvidiaSassPredicate = NvidiaSassPredicate(name="P3", negated=True, is_guard=True)
   assert pred_all.to_text() == "@!P3"
 
-  pred_trivia: NvidiaSassPredicate = NvidiaSassPredicate(name="P0")
-  pred_trivia.leading_trivia = [Trivia(" ")]
-  pred_trivia.trailing_trivia = [Trivia(" ")]
+  pred_trivia: NvidiaSassPredicate = NvidiaSassPredicate(
+    name="P0", leading_trivia=[Trivia(" ")], trailing_trivia=[Trivia(" ")]
+  )
   assert pred_trivia.to_text() == " P0 "
 
 
@@ -69,9 +69,9 @@ def test_nvidia_sass_immediate() -> None:
   imm_float_hex: NvidiaSassImmediate = NvidiaSassImmediate(value=15.0, is_hex=True)
   assert imm_float_hex.to_text() == "0xf"
 
-  imm_trivia: NvidiaSassImmediate = NvidiaSassImmediate(value=42)
-  imm_trivia.leading_trivia = [Trivia(" ")]
-  imm_trivia.trailing_trivia = [Trivia(" ")]
+  imm_trivia: NvidiaSassImmediate = NvidiaSassImmediate(
+    value=42, leading_trivia=[Trivia(" ")], trailing_trivia=[Trivia(" ")]
+  )
   assert imm_trivia.to_text() == " 42 "
 
 
@@ -92,9 +92,7 @@ def test_nvidia_sass_memory() -> None:
   mem_reg_no_offset: NvidiaSassMemory = NvidiaSassMemory(base=reg)
   assert mem_reg_no_offset.to_text() == "[R5]"
 
-  mem_trivia: NvidiaSassMemory = NvidiaSassMemory(base=reg)
-  mem_trivia.leading_trivia = [Trivia(" ")]
-  mem_trivia.trailing_trivia = [Trivia(" ")]
+  mem_trivia: NvidiaSassMemory = NvidiaSassMemory(base=reg, leading_trivia=[Trivia(" ")], trailing_trivia=[Trivia(" ")])
   assert mem_trivia.to_text() == " [R5] "
 
 
@@ -118,19 +116,18 @@ def test_nvidia_sass_instruction() -> None:
   assert inst2.to_text() == "@P0 MOV R0;"
 
   # Test trivia logic
-  pred.trailing_trivia = [Trivia(" ")]
+  pred_triv = pred.model_copy(update={"trailing_trivia": [Trivia(" ")]})
   inst3: NvidiaSassInstruction = NvidiaSassInstruction(
-    opcode="MOV", operands=[NvidiaSassRegister(name="R0")], predicate=pred
+    opcode="MOV", operands=[NvidiaSassRegister(name="R0")], predicate=pred_triv
   )
   assert inst3.to_text() == "@P0 MOV R0;"
 
-  inst3.trailing_trivia = [Trivia(" // comment")]
-  assert inst3.to_text() == "@P0 MOV R0 // comment"
+  inst3_comment = inst3.model_copy(update={"trailing_trivia": [Trivia(" // comment")]})
+  assert inst3_comment.to_text() == "@P0 MOV R0 // comment"
 
   # Operands spacing logic
   op1: NvidiaSassRegister = NvidiaSassRegister(name="R0")
-  op2: NvidiaSassRegister = NvidiaSassRegister(name="R1")
-  op2.leading_trivia = [Trivia(" ")]
+  op2: NvidiaSassRegister = NvidiaSassRegister(name="R1", leading_trivia=[Trivia(" ")])
   inst4: NvidiaSassInstruction = NvidiaSassInstruction(opcode="ADD", operands=[op1, op2])
   assert inst4.to_text() == "ADD R0 R1;"
 
@@ -140,9 +137,8 @@ def test_nvidia_sass_label() -> None:
   lbl: NvidiaSassLabel = NvidiaSassLabel(name="L0")
   assert lbl.to_text() == "L0:"
 
-  lbl.leading_trivia = [Trivia(" ")]
-  lbl.trailing_trivia = [Trivia(" ")]
-  assert lbl.to_text() == " L0: "
+  lbl_triv = lbl.model_copy(update={"leading_trivia": [Trivia(" ")], "trailing_trivia": [Trivia(" ")]})
+  assert lbl_triv.to_text() == " L0: "
 
 
 def test_nvidia_sass_directive() -> None:
@@ -153,9 +149,8 @@ def test_nvidia_sass_directive() -> None:
   dir2: NvidiaSassDirective = NvidiaSassDirective(name="reqntid", params=["128", "1", "1"])
   assert dir2.to_text() == ".reqntid 128, 1, 1"
 
-  dir1.leading_trivia = [Trivia(" ")]
-  dir1.trailing_trivia = [Trivia(" ")]
-  assert dir1.to_text() == " .headerflags "
+  dir1_triv = dir1.model_copy(update={"leading_trivia": [Trivia(" ")], "trailing_trivia": [Trivia(" ")]})
+  assert dir1_triv.to_text() == " .headerflags "
 
 
 def test_nvidia_sass_comment() -> None:
@@ -163,9 +158,8 @@ def test_nvidia_sass_comment() -> None:
   comm: NvidiaSassComment = NvidiaSassComment(text="test")
   assert comm.to_text() == "// test"
 
-  comm.leading_trivia = [Trivia(" ")]
-  comm.trailing_trivia = [Trivia(" ")]
-  assert comm.to_text() == " // test "
+  comm_triv = comm.model_copy(update={"leading_trivia": [Trivia(" ")], "trailing_trivia": [Trivia(" ")]})
+  assert comm_triv.to_text() == " // test "
 
 
 def test_nvidia_sass_module() -> None:
@@ -173,9 +167,8 @@ def test_nvidia_sass_module() -> None:
   mod: NvidiaSassModule = NvidiaSassModule(statements=[NvidiaSassLabel(name="L0")])
   assert mod.to_text() == "L0:"
 
-  mod.leading_trivia = [Trivia(" ")]
-  mod.trailing_trivia = [Trivia(" ")]
-  assert mod.to_text() == " L0: "
+  mod_triv = mod.model_copy(update={"leading_trivia": [Trivia(" ")], "trailing_trivia": [Trivia(" ")]})
+  assert mod_triv.to_text() == " L0: "
 
 
 def test_base_nodes() -> None:

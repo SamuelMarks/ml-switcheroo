@@ -15,8 +15,9 @@ from types import ModuleType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
+  DialectCapabilities,
   FrameworkSnapshot,
   GhostRef,
   ImportConfig,
@@ -86,6 +87,23 @@ class FlaxNNXAdapter(JAXStackMixin):
     )
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  @property
+  def capabilities(self) -> DialectCapabilities:
+    """Return full runtime `DialectCapabilities` witness bundle for Flax NNX.
+
+    Returns:
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+    """
+    return DialectCapabilities(
+      python_imports=self,
+      rng=self,
+      device=self,
+      serialization=self,
+      checkpoint=self,
+      harness=self,
+      wiring=self,
+    )
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:
     """Hydrate API ghosts from snapshot data.
@@ -272,7 +290,7 @@ class FlaxNNXAdapter(JAXStackMixin):
     defs["relu"] = StandardMap(api="flax.nnx.relu")
     return defs
 
-  def convert(self, data: RuntimeTensorOrValue) -> RuntimeTensorOrValue:
+  def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert generic data to framework-specific Pytree/arrays.
 
     Contains self-contained logic to ensure safe extraction by the Harness Generator which
@@ -293,7 +311,7 @@ class FlaxNNXAdapter(JAXStackMixin):
 
     if isinstance(data, (ArrayInterfaceProtocol, list, tuple)):
       try:
-        res: RuntimeTensorOrValue = jnp.array(data)
+        res: LiveRuntimeValue = jnp.array(data)
         return res
       except (TypeError, ValueError, AttributeError, RuntimeError) as exc:
         logging.getLogger(__name__).debug("jnp.array conversion failed in flax_nnx: %s", exc)
