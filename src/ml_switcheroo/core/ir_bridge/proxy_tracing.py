@@ -11,6 +11,7 @@ import importlib
 import logging
 import operator as _op
 import typing
+from collections.abc import Sequence
 
 from ml_switcheroo_ir import (
   DType,
@@ -19,6 +20,7 @@ from ml_switcheroo_ir import (
 )
 
 from ml_switcheroo.core.compiler.compiler_passes import ensure_compiler_and_zero_on_path
+from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
 from ml_switcheroo.exceptions import GraphExtractionError, MLSwitcherooError
 
 
@@ -82,25 +84,32 @@ class _ProxyTensorProtocol(typing.Protocol):
   """Protocol for ``ProxyTensor`` instances.
 
   Attributes:
-      id: The id (``str``).
-      shape: The shape (``list[int]``).
-      dtype: The dtype (``str``).
+      id: Node identifier string.
+      dtype: Data type string.
   """
 
   id: str
-  shape: list[int]
   dtype: str
+
+  @property
+  def shape(self) -> Sequence[int | str]:
+    """Return covariant tensor shape dimensions.
+
+    Returns:
+        Sequence of integer or symbolic string dimensions.
+    """
+    ...
 
 
 class _ProxyTensorCtorProtocol(typing.Protocol):
   """Protocol for ``ProxyTensor`` constructor."""
 
-  def __call__(self, *, id: str, shape: list[int], dtype: str) -> _ProxyTensorProtocol:
+  def __call__(self, *, id: str, shape: Sequence[int | str], dtype: str) -> _ProxyTensorProtocol:
     """Construct a ``ProxyTensor`` instance.
 
     Args:
         id: Node identifier.
-        shape: Tensor shape list.
+        shape: Tensor shape sequence.
         dtype: Data type string.
 
     Returns:
@@ -298,7 +307,7 @@ def trace_with_zero_proxy_tensors(
   finally:
     traced_graph: LogicalGraph = global_state.stop_tracing()
 
-  return traced_graph if traced_graph.nodes else None
+  return canonicalize_compiler_graph(traced_graph) if traced_graph.nodes else None
 
 
 __all__ = [

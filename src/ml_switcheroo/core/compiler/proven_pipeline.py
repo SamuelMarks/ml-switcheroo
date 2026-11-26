@@ -34,7 +34,7 @@ from ml_switcheroo_ir.validation.core import ValidationError, ValidationLevel
 from ml_switcheroo_ir.validation.grounding import SnapshotManifestType
 from ml_switcheroo_ir.validation.schema_validator import Validator
 
-from ml_switcheroo.core.compiler.ir import clone_logical_graph
+from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
 from ml_switcheroo.exceptions import (
   MLSwitcherooError,
   TopologicalSortError,
@@ -166,7 +166,7 @@ def lift_schema_valid(
   Returns:
       ``Ok(ProvenGraph[SchemaValidPhase])`` on valid schema, or ``Err(SchemaValidationError)``.
   """
-  isolated = clone_logical_graph(graph)
+  isolated = canonicalize_compiler_graph(graph)
   validator = Validator() if strict_unknown_ops else build_permissive_schema_validator(isolated)
   outcome = prove_schema_valid(isolated, validator=validator)
   if isinstance(outcome, Valid):
@@ -185,7 +185,7 @@ def lift_acyclic_sorted(
   Returns:
       ``Ok(ProvenGraph[AcyclicSortedPhase])`` with topologically sorted nodes, or ``Err(TopologicalSortError)``.
   """
-  isolated = clone_logical_graph(graph.graph)
+  isolated = canonicalize_compiler_graph(graph.graph)
   res = prove_acyclic_sorted(isolated)
   if isinstance(res, Ok):
     return Ok(res.value)
@@ -206,7 +206,7 @@ def lift_sharding_valid(
   Returns:
       ``Ok(ProvenGraph[ShardingValidPhase])`` or ``Err(ShardingError)``.
   """
-  outcome = prove_sharding_valid(clone_logical_graph(graph.graph), level=level)
+  outcome = prove_sharding_valid(canonicalize_compiler_graph(graph.graph), level=level)
   if isinstance(outcome, Valid):
     return Ok(ProvenGraph(graph=outcome.value.graph, ordered_nodes=graph.ordered_nodes))
   return Err(ShardingError(outcome.errors))
@@ -240,7 +240,7 @@ def lift_snapshot_grounded(
     if missing:
       return Err(SnapshotGroundingError(ungrounded_ops=tuple(dict.fromkeys(missing))))
 
-  cloned = clone_logical_graph(graph.graph)
+  cloned = canonicalize_compiler_graph(graph.graph)
   compute_nodes = {
     nid: LogicalNode(
       id=n.id,

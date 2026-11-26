@@ -31,7 +31,12 @@ from ml_switcheroo.core.compiler.compiler_passes import (
   ensure_compiler_and_zero_on_path,
   estimate_graph_telemetry,
 )
-from ml_switcheroo.core.compiler.ir import clone_logical_graph
+from ml_switcheroo.core.compiler.compiler_typeclasses import CONFORMED_IR_JSON_CODEC
+from ml_switcheroo.core.compiler.ir import (
+  canonicalize_compiler_graph,
+  clone_logical_graph,
+  rehydrate_compiler_subgraphs,
+)
 from ml_switcheroo.core.ir_bridge.lifting import ForwardGraphBuildRequest, build_hydrated_forward_graph
 from ml_switcheroo.core.ir_bridge.proxy_tracing import (
   _resolve_ir_dtype,
@@ -300,18 +305,19 @@ def synthesize_backward_vjp_graph(
   )
   bwd_graph: LogicalGraph | None = None
   try:
-    for nid, node in working_graph.nodes.items():
-      node.inputs = node.inputs or [e.source for e in working_graph.edges if e.target == nid]
+    rehydrated_working = rehydrate_compiler_subgraphs(working_graph)
+    for nid, node in rehydrated_working.nodes.items():
+      node.inputs = node.inputs or [e.source for e in rehydrated_working.edges if e.target == nid]
     autodiff_mod = importlib.import_module("ml_switcheroo_compiler.transforms.autodiff")
     if not isinstance(autodiff_mod, _GradModuleProtocol):
       raise ImportError("autodiff module missing grad")
-    bwd_graph = autodiff_mod.grad(working_graph, wrt=wrt_ids, output_id=loss_node_id)
+    bwd_graph = autodiff_mod.grad(rehydrated_working, wrt=wrt_ids, output_id=loss_node_id)
   except recoverable:
     bwd_graph = None
 
   final_bwd = bwd_graph if bwd_graph is not None else _build_fallback_vjp_graph(working_graph, wrt_ids, ir_dt)
   _run_shape_inference_hooks(final_bwd, observed_shapes)
-  return final_bwd
+  return canonicalize_compiler_graph(final_bwd)
 
 
 def evaluate_shared_backward_graph(
@@ -347,8 +353,9 @@ def evaluate_shared_backward_graph(
       raise ImportError("interpreter evaluator or tensor module incomplete")
     env: dict[str, _CompilerTensorProtocol] = {}
     default_shape = list(input_shapes[0]) if input_shapes else [2, 4]
-    for idx, (nid, node) in enumerate(backward_graph.nodes.items()):
-      node.inputs = node.inputs or [e.source for e in backward_graph.edges if e.target == nid]
+    eval_target = rehydrate_compiler_subgraphs(backward_graph)
+    for idx, (nid, node) in enumerate(eval_target.nodes.items()):
+      node.inputs = node.inputs or [e.source for e in eval_target.edges if e.target == nid]
       if node.op_type in ("Input", "Placeholder", "Parameter"):
         raw_shape = (
           [int(d) for d in node.shape_metadata if isinstance(d, int)]
@@ -359,7 +366,7 @@ def evaluate_shared_backward_graph(
         vals = _generate_seeded_values(_prod(shape), seed + idx * 19, dtype)
         env[nid] = tensor_mod.Tensor(vals, tensor_mod.TensorConfig(shape=tuple(shape), dtype=dtype))
 
-    results = eval_mod.evaluate_graph(backward_graph, env)
+    results = eval_mod.evaluate_graph(eval_target, env)
     for nid, val in results.items():
       evaluated_shapes[str(nid)] = [int(d) for d in val.shape]
   except eval_recoverable as exc:
@@ -429,7 +436,7 @@ def synthesize_target_backward_code(
     ir_to_ast_mod = importlib.import_module("ml_switcheroo_compiler.backends.ir_to_ast")
     if not isinstance(ir_to_ast_mod, _IrToAstModuleProtocol):
       raise ImportError("ir_to_ast module missing emit_ir_to_ast")
-    cst_mod = ir_to_ast_mod.emit_ir_to_ast(backward_graph, target_fw)
+    cst_mod = ir_to_ast_mod.emit_ir_to_ast(rehydrate_compiler_subgraphs(backward_graph), target_fw)
     raw_code = cst_mod.code.strip()
     if raw_code:
       indented = _NL.join(f"    {line}" for line in raw_code.splitlines())
@@ -587,8 +594,8 @@ def run_shared_ir_bridge(request: SharedIRBridgeRequest) -> SharedIRBridgeResult
     executed_passes=executed_passes,
     forward_ir_python=export_to_python(fwd_graph, function_name="build_forward_graph"),
     backward_ir_python=export_to_python(bwd_graph, function_name="build_backward_vjp_graph"),
-    forward_ir_json=fwd_graph.to_json(),
-    backward_ir_json=bwd_graph.to_json(),
+    forward_ir_json=CONFORMED_IR_JSON_CODEC.encode(fwd_graph),
+    backward_ir_json=CONFORMED_IR_JSON_CODEC.encode(bwd_graph),
     forward_mermaid=render_logical_graph_mermaid(fwd_graph, title="Forward LogicalGraph"),
     backward_mermaid=render_logical_graph_mermaid(
       bwd_graph, title=f"Backward VJP LogicalGraph (loss={request.loss_val:.4f})"

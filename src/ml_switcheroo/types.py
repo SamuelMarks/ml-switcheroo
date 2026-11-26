@@ -1,8 +1,9 @@
 """Zero-Cost Domain NewTypes and Smart Constructors for ml-switcheroo.
 
 Defines phantom-like nominal string identifiers (`FrameworkKey`, `AbstractOpId`,
-`QualifiedApiPath`, `NodeId`, and `PluginName`) and validated smart constructors
-to prevent primitive-obsession bugs across compiler, semantics, and plugin layers.
+`QualifiedApiPath`, `NodeId`, `PluginName`, `CompilerBackendKey`, and `PassName`)
+and validated smart constructors to prevent primitive-obsession bugs across
+compiler, semantics, and plugin layers.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ AbstractOpId = typing.NewType("AbstractOpId", str)
 QualifiedApiPath = typing.NewType("QualifiedApiPath", str)
 NodeId = typing.NewType("NodeId", str)
 PluginName = typing.NewType("PluginName", str)
+CompilerBackendKey = typing.NewType("CompilerBackendKey", str)
+PassName = typing.NewType("PassName", str)
 
 
 @typing.runtime_checkable
@@ -57,6 +60,28 @@ def is_mock_with_attr(
     if obj._mock_methods is not None:
       return required_attr in obj._mock_methods
   return True
+
+
+def has_protocol_attrs(
+  obj: PartialProtocol,
+  *required_attrs: str,
+) -> bool:
+  """Check that `obj` is either a non-mock instance or a mock with `required_attrs` configured.
+
+  Prevents Python 3.10/3.11 `@runtime_checkable` `Protocol` `isinstance` checks from
+  fabricating unconfigured child `MagicMock` attributes via dynamic `hasattr(...)`.
+
+  Args:
+      obj: Candidate runtime instance or `unittest.mock` test double.
+      *required_attrs: Attribute names that must be present in `dir(obj)` when `obj` is a mock.
+
+  Returns:
+      `True` if `obj` is not a `unittest.mock` instance or every `required_attr` is in `dir(obj)`.
+  """
+  if type(obj).__module__ != "unittest.mock":
+    return True
+  configured = frozenset(dir(obj))
+  return all(attr in configured for attr in required_attrs)
 
 
 def _require_non_empty(raw: str, label: str) -> str:
@@ -153,17 +178,52 @@ def make_plugin_name(raw: str) -> PluginName:
   return PluginName(_require_non_empty(raw, "PluginName"))
 
 
+def make_compiler_backend_key(raw: str) -> CompilerBackendKey:
+  """Construct a validated `CompilerBackendKey` for a registered `ml-switcheroo-compiler` backend.
+
+  Args:
+      raw: Raw backend registry key (e.g., `'webgpu'`, `'edge_wasm_simd'`, `'cuda'`).
+
+  Returns:
+      Validated `CompilerBackendKey` value.
+
+  Raises:
+      ConfigurationError: If `raw` is empty or whitespace-only.
+  """
+  return CompilerBackendKey(_require_non_empty(raw, "CompilerBackendKey"))
+
+
+def make_pass_name(raw: str) -> PassName:
+  """Construct a validated `PassName` for a named graph or CST compiler pass.
+
+  Args:
+      raw: Raw compiler pass identifier (e.g., `'constant_folding_pass'`).
+
+  Returns:
+      Validated `PassName` value.
+
+  Raises:
+      ConfigurationError: If `raw` is empty or whitespace-only.
+  """
+  return PassName(_require_non_empty(raw, "PassName"))
+
+
 __all__ = [
   "AbstractOpId",
+  "CompilerBackendKey",
   "FrameworkKey",
   "NodeId",
   "PartialProtocol",
+  "PassName",
   "PluginName",
   "QualifiedApiPath",
+  "has_protocol_attrs",
   "is_mock_with_attr",
   "make_abstract_op_id",
+  "make_compiler_backend_key",
   "make_framework_key",
   "make_node_id",
+  "make_pass_name",
   "make_plugin_name",
   "make_qualified_api_path",
 ]

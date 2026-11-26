@@ -15,6 +15,25 @@ from ml_switcheroo.frameworks.base import (
   RegisteredAdapterObject,
   resolve_dialect_capabilities,
 )
+from ml_switcheroo.types import has_protocol_attrs
+
+
+@typing.runtime_checkable
+class _ImportAliasProtocol(typing.Protocol):
+  """Protocol for partial adapters exposing ``import_alias``.
+
+  Attributes:
+      import_alias: Tuple of ``(package_path, alias_name)``.
+  """
+
+  @property
+  def import_alias(self) -> tuple[str, str]:
+    """Return adapter import alias tuple.
+
+    Returns:
+        Tuple of canonical module path and recommended alias.
+    """
+    ...
 
 
 @typing.runtime_checkable
@@ -50,15 +69,24 @@ def validate_transpilation(code: str, source_framework: str) -> tuple[bool, list
   adapter: FrameworkAdapter | RegisteredAdapterObject | None = get_adapter(source_framework)
   if adapter is not None:
     caps = resolve_dialect_capabilities(adapter)
-    if caps.python_imports is not None:
-      mod, _ = caps.python_imports.import_alias
+    imp_alias = (
+      caps.python_imports.import_alias
+      if caps.python_imports is not None
+      else (
+        adapter.import_alias
+        if has_protocol_attrs(adapter, "import_alias") and isinstance(adapter, _ImportAliasProtocol)
+        else None
+      )
+    )
+    if imp_alias is not None:
+      mod, _ = imp_alias
       forbidden.add(mod.split(".")[0])
 
-    if isinstance(adapter, _SearchModulesProtocol):
+    if has_protocol_attrs(adapter, "search_modules") and isinstance(adapter, _SearchModulesProtocol):
       for mod in adapter.search_modules:
         forbidden.add(str(mod).split(".")[0])
 
-    if isinstance(adapter, InheritanceBearing) and adapter.inherits_from:
+    if has_protocol_attrs(adapter, "inherits_from") and isinstance(adapter, InheritanceBearing) and adapter.inherits_from:
       forbidden.add(adapter.inherits_from)
 
   linter = StructuralLinter(forbidden)

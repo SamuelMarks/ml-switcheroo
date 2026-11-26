@@ -33,9 +33,21 @@ from ml_switcheroo_ir.typeclasses import endo_monoid
 
 from ml_switcheroo.config import OptimizationLevel
 from ml_switcheroo.core.bootstrap import ensure_compiler_and_zero_on_path as ensure_compiler_and_zero_on_path
-from ml_switcheroo.core.compiler.ir import clone_logical_graph, run_proven_graph_pass
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  ConformedTypedPass,
+  lift_endo_to_conformed_pass,
+)
+from ml_switcheroo.core.compiler.ir import (
+  PassExecutionError,
+  canonicalize_compiler_graph,
+  rehydrate_compiler_subgraphs,
+  run_proven_graph_pass,
+)
 from ml_switcheroo.core.compiler.sharding import ShardingInferencePass, estimate_tensor_memory
 from ml_switcheroo.core.tracer import TraceLogger
+from ml_switcheroo.types import PassName, make_pass_name
+
+_PhaseT = typing.TypeVar("_PhaseT")
 
 
 def _conditional_dce(graph: LogicalGraph) -> LogicalGraph:
@@ -105,9 +117,10 @@ def _sync_graph_with_pure_pass(graph: LogicalGraph, pass_fn: GraphTransformPass)
       graph: Target `LogicalGraph` boundary container.
       pass_fn: Pure `GraphTransformPass` witness.
   """
-  proven_in: ProvenGraph[str] = ProvenGraph(graph=clone_logical_graph(graph), ordered_nodes=tuple(graph.nodes.values()))
+  canon_in = canonicalize_compiler_graph(graph)
+  proven_in: ProvenGraph[str] = ProvenGraph(graph=canon_in, ordered_nodes=tuple(canon_in.nodes.values()))
   res = run_proven_graph_pass(proven_in, pass_fn)
-  updated = res.value.graph if isinstance(res, Ok) else pass_fn(clone_logical_graph(graph))
+  updated = res.value.graph if isinstance(res, Ok) else canonicalize_compiler_graph(pass_fn(canon_in))
   graph.replace_nodes(updated.nodes)
   graph.inputs = list(updated.inputs)
   graph.outputs = list(updated.outputs)
@@ -557,6 +570,61 @@ def _invoke_graph_pass(passes_mod: types.ModuleType, pass_name: str, graph: Logi
     return False
 
 
+def lift_compiler_pass_endo(pass_name: PassName | str) -> Endo[LogicalGraph]:
+  """Lift a named `ml_switcheroo_compiler.transforms.passes` callable into a pure `Endo[LogicalGraph]`.
+
+  Rehydrates control-flow subgraphs on an isolated clone prior to invoking the compiler
+  pass and projects the output back into `ml_switcheroo_ir` v0.0.8 normal form.
+
+  Args:
+      pass_name: Validated `PassName` or string identifier of the compiler pass.
+
+  Returns:
+      Pure `Endo[LogicalGraph]` suitable for `endo_monoid()` and `conformed_fixpoint_endo_pass`.
+  """
+  valid_name = make_pass_name(str(pass_name))
+
+  def _apply(graph: LogicalGraph) -> LogicalGraph:
+    """Apply `valid_name` purely to an isolated rehydrated clone of `graph`.
+
+    Args:
+        graph: Input `LogicalGraph`.
+
+    Returns:
+        Normal-form `LogicalGraph` after pass execution (or canonicalized input on skip/error).
+    """
+    passes_mod = _load_compiler_passes_module()
+    if passes_mod is None:
+      return canonicalize_compiler_graph(graph)
+    pass_fn = _lookup_graph_pass(passes_mod, str(valid_name))
+    if pass_fn is None:
+      return canonicalize_compiler_graph(graph)
+    working = rehydrate_compiler_subgraphs(graph)
+    try:
+      maybe_out = pass_fn(working)
+      out_graph = maybe_out if isinstance(maybe_out, LogicalGraph) else working
+      return canonicalize_compiler_graph(out_graph)
+    except (ValueError, TypeError, KeyError, IndexError, RuntimeError):
+      return canonicalize_compiler_graph(graph)
+
+  return Endo(app=_apply)
+
+
+def lift_compiler_pass_typed(
+  pass_name: PassName | str,
+) -> ConformedTypedPass[_PhaseT, _PhaseT, PassExecutionError]:
+  """Lift a named `ml_switcheroo_compiler.transforms.passes` pass into a phase-preserving `ConformedTypedPass`.
+
+  Args:
+      pass_name: Validated `PassName` or string identifier of the compiler pass.
+
+  Returns:
+      `ConformedTypedPass[_PhaseT, _PhaseT, PassExecutionError]` composable via `.and_then()` and `.to_compile_m()`.
+  """
+  valid_name = make_pass_name(str(pass_name))
+  return lift_endo_to_conformed_pass(valid_name, lift_compiler_pass_endo(valid_name))
+
+
 def _run_named_passes(
   passes_mod: types.ModuleType | None,
   pass_names: tuple[str, ...],
@@ -880,6 +948,8 @@ __all__ = [
   "build_optimization_endo",
   "ensure_compiler_and_zero_on_path",
   "estimate_graph_telemetry",
+  "lift_compiler_pass_endo",
+  "lift_compiler_pass_typed",
   "run_algebraic_simplification_passes",
   "run_canonicalization_passes",
   "run_fusion_and_scheduling_passes",

@@ -10,6 +10,7 @@ import ml_switcheroo.core.hooks as hooks
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.frameworks.jax import JaxCoreAdapter
+from ml_switcheroo.frameworks.typeclasses import SerializationCapable
 from ml_switcheroo.plugins.io_handler import _get_arg, _get_func_name, transform_io_calls
 from tests.conftest import TestRewriter as PivotRewriter
 
@@ -127,12 +128,13 @@ def test_missing_serialization_syntax(rewriter: PivotRewriter) -> None:
   ctx: MagicMock = MagicMock(spec=HookContext)
   ctx.target_framework = "jax"
   with patch("ml_switcheroo.plugins.io_handler.get_adapter") as mock_get:
-    mock_adapter: MagicMock = MagicMock()
+    mock_adapter: MagicMock = MagicMock(spec=SerializationCapable)
     mock_adapter.get_serialization_imports.return_value = []
     mock_adapter.get_serialization_syntax.return_value = None
     mock_get.return_value = mock_adapter
     res: cst.CSTNode = transform_io_calls(node, ctx)
     assert res is node
+    mock_adapter.get_serialization_syntax.assert_called_once()
 
 
 def test_get_arg_wrong_keyword() -> None:

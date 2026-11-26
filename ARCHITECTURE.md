@@ -209,7 +209,7 @@ Used for hardware assembly lowering/lifting, intermediate representations, visua
    * **CFG & Dominator Analysis:** Builds control-flow graphs and computes dominator trees to identify basic blocks, natural loops, and loop headers.
 2. **Graph Optimization & Hydration Passes:**
    * **`hydrate_graph_with_runtime_trace`:** Enriches `LogicalGraph` nodes and edges with concrete forward shapes, memory byte strides, and loop bounds captured during on-device execution.
-   * **`run_multi_pass_optimizer` (`compiler_passes.py`):** Runs `ml-switcheroo-compiler` middle-end passes (Constant Folding, Common Subexpression Elimination, Dead Code Elimination, Algebraic Simplification, Operator Fusion, and Memory Planning) according to `--opt-level` (`O0`–`O3`).
+   * **`run_multi_pass_optimizer` (`compiler_passes.py`, `compiler_typeclasses.py`):** Runs `ml-switcheroo-compiler` v0.0.3 middle-end passes (Constant Folding, Common Subexpression Elimination, Dead Code Elimination, Algebraic Simplification, Operator Fusion, and Memory Planning) lifted into pure `Endo[LogicalGraph]`, phase-indexed `ConformedTypedPass` Kleisli arrows, and `CompileM` computations across `--opt-level` (`O0`–`O3`), normalizing control-flow subgraphs and tensor attributes across `COMPILER_GRAPH_BOUNDARY_CODEC`.
    * **`ShardingInferencePass`:** Analyzes unannotated computational graphs and injects `LogicalMesh` and `PartitionSpec` annotations using column-parallel (`q_proj`, `k_proj`, `v_proj`, `gate_proj`, `up_proj`), row-parallel (`o_proj`, `down_proj`), and data-parallel heuristics.
    * **`QKVFusionPass` / `QKVDefusionPass`:** Detects and fuses separate Q, K, V projection layers into a unified multi-head projection (or unpacks them).
    * **`SwiGLUFusionPass` / `SwiGLUDefusionPass`:** Detects separate `gate_proj` and `up_proj` pairs in LLM feed-forward layers and fuses them into a single `SwiGLU` operator.
@@ -217,7 +217,7 @@ Used for hardware assembly lowering/lifting, intermediate representations, visua
    * **`GraphDiffer`:** Performs topological diffing between source and target graphs, producing structured `PatchAction` lists (`DeleteAction`, `ReplaceAction`).
 3. **Compiler Backends:**
    * **Hardware Emitters:** `NvidiaSassBackend` and `RdnaBackend` synthesize macro streams into valid machine instruction code (interweaving concrete loop bounds and byte strides when hydrated).
-   * **Bridged Compiler Backends (`CompilerGraphBackendAdapter`):** Delegates `LogicalGraph` compilation to `ml-switcheroo-compiler` (`WebGPU` WGSL shaders, `WASM SIMD` WAT kernels, `WebGL`, `CUDA`, `ROCm`, `Metal`, `LLVM C++`, `ONNX`, `CuPy`, `Dask`, `Numba`, `DPNP`, `Sparse`, `Awkward`, `PyArrow Compute`, and `Pure Python`).
+   * **Bridged Compiler Backends (`CompilerGraphBackendAdapter`, `ConformedBackendWitness`):** Conforms `ml-switcheroo-compiler` v0.0.3 `CodeEmitterTypeclass`, `AOTCompilerTypeclass`, `CoreEagerTypeclass`, `ScalarTangentElem` (`SCALAR_TANGENT_MONOID`), and wire `Codec`s over `ProvenGraph[AcyclicSortedPhase]` (`WebGPU` WGSL shaders, `WASM SIMD` WAT kernels, `WebGL`, `CUDA`, `ROCm`, `Metal`, `LLVM C++`, `ONNX`, `CuPy`, `Dask`, `Numba`, `DPNP`, `Sparse`, `Awkward`, `PyArrow Compute`, and `Pure Python`).
    * **Visual Backends:** Generates publication-ready `TikZ` diagrams, responsive `HTML` Grid CSS layouts, or `LaTeX` equations.
    * **Intermediate Representation Backends:** Serializes canonical JSON or Python CST graphs conforming to the `ml_switcheroo_ir` schema, or emits `MLIR` and `StableHLO` dialects.
 

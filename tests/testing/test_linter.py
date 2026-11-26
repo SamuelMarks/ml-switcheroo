@@ -153,6 +153,10 @@ def test_facade_flax_inheritance() -> None:
     assert not is_valid
     assert "Forbidden Import: 'jax'" in errors[0]
 
+    alias_valid, alias_errors = validate_transpilation("import flax.nnx as nnx", source_framework="flax_nnx")
+    assert not alias_valid
+    assert "Forbidden Import: 'flax'" in alias_errors[0]
+
 
 def test_facade_mlx_detection(tmp_path: pathlib.Path) -> None:
   """Verify `validate_transpilation` handles facade MLX detection as expected.

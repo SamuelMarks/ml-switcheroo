@@ -24,6 +24,7 @@ from ml_switcheroo.core.compiler.compiler_passes import (
   ensure_compiler_and_zero_on_path,
   run_multi_pass_optimizer,
 )
+from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
 from ml_switcheroo.core.graph import GraphExtractor
 from ml_switcheroo.core.ir_bridge.proxy_tracing import (
   _resolve_ir_dtype,
@@ -310,7 +311,7 @@ def build_hydrated_forward_graph(
     graph, opt_passes = run_multi_pass_optimizer(graph, opt_level=request.config.opt_level)
     executed_passes.extend(opt_passes)
 
-  return graph, executed_passes
+  return canonicalize_compiler_graph(graph), executed_passes
 
 
 __all__ = [

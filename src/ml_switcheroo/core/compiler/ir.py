@@ -16,6 +16,8 @@ from ml_switcheroo_ir import AcyclicSortedPhase as AcyclicSortedPhase
 from ml_switcheroo_ir import AttributeValue as AttributeValue
 from ml_switcheroo_ir import AttrTerm as AttrTerm
 from ml_switcheroo_ir import BaseFrontend as BaseFrontend
+from ml_switcheroo_ir import Codec as Codec
+from ml_switcheroo_ir import CodecError as CodecError
 from ml_switcheroo_ir import CompilerBackend as IrCompilerBackend
 from ml_switcheroo_ir import CyclicGraphError as CyclicGraphError
 from ml_switcheroo_ir import DeviceLikeProtocol as DeviceLikeProtocol
@@ -24,6 +26,7 @@ from ml_switcheroo_ir import DType as DType
 from ml_switcheroo_ir import DTypeLikeProtocol as DTypeLikeProtocol
 from ml_switcheroo_ir import EdgeList as EdgeList
 from ml_switcheroo_ir import Endo as Endo
+from ml_switcheroo_ir import EndoRewrite as EndoRewrite
 from ml_switcheroo_ir import Eq as Eq
 from ml_switcheroo_ir import Err as Err
 from ml_switcheroo_ir import GraphFrontend as GraphFrontend
@@ -71,6 +74,7 @@ from ml_switcheroo_ir import prove_grounded as prove_grounded
 from ml_switcheroo_ir import prove_schema_valid as prove_schema_valid
 from ml_switcheroo_ir import prove_sharding_valid as prove_sharding_valid
 from ml_switcheroo_ir import topological_sort as _ir_topological_sort
+from ml_switcheroo_ir.typeclasses import endo_monoid as endo_monoid
 from ml_switcheroo_ir.types import (
   AttrBool,
   AttrBytes,
@@ -301,24 +305,71 @@ def project_json_attributes(
   }
 
 
-def _clone_attribute_value(val: AttributeValue) -> AttributeValue:
+@typing.runtime_checkable
+class ToListProtocol(typing.Protocol):
+  """Structural protocol for array or tensor leaves providing `.tolist()`."""
+
+  def tolist(self) -> AttributeValue:
+    """Project array or tensor elements into nested Python lists or scalars.
+
+    Returns:
+        Nested Python list or scalar `AttributeValue`.
+    """
+
+
+def _transform_attribute_value(
+  val: AttributeValue | ToListProtocol,
+  graph_fn: typing.Callable[[LogicalGraph], LogicalGraph],
+) -> AttributeValue:
+  """Recursively clone or canonicalize ``val``, delegating nested ``LogicalGraph`` values to ``graph_fn``.
+
+  Args:
+      val: Candidate ``AttributeValue`` or ``ToListProtocol`` payload.
+      graph_fn: Recursive ``LogicalGraph`` transformation function.
+
+  Returns:
+      Isolated ``AttributeValue`` free of raw ``ToListProtocol`` wrappers.
+  """
+  if isinstance(val, LogicalGraph):
+    return graph_fn(val)
+  if isinstance(val, (bytes, bytearray)):
+    return copy.deepcopy(val)
+  if isinstance(val, ToListProtocol):
+    return str(val) if type(val).__module__ == "unittest.mock" else _transform_attribute_value(val.tolist(), graph_fn)
+  if isinstance(val, dict):
+    return {str(k): _transform_attribute_value(v, graph_fn) for k, v in val.items()}
+  if isinstance(val, list):
+    return [_transform_attribute_value(item, graph_fn) for item in val]
+  if isinstance(val, tuple):
+    return tuple(_transform_attribute_value(item, graph_fn) for item in val)
+  return copy.deepcopy(val)
+
+
+def _clone_attribute_value(val: AttributeValue | ToListProtocol) -> AttributeValue:
   """Deep-clone an ``AttributeValue``, delegating nested ``LogicalGraph`` values to ``clone_logical_graph``.
 
   Args:
-      val: Candidate ``AttributeValue`` payload.
+      val: Candidate ``AttributeValue`` or ``ToListProtocol`` payload.
 
   Returns:
       Isolated deep copy of ``val`` safe for nested ``NodeDict`` structures.
   """
-  if isinstance(val, LogicalGraph):
-    return clone_logical_graph(val)
-  if isinstance(val, dict):
-    return {str(k): _clone_attribute_value(v) for k, v in val.items()}
-  if isinstance(val, list):
-    return [_clone_attribute_value(item) for item in val]
-  if isinstance(val, tuple):
-    return tuple(_clone_attribute_value(item) for item in val)
-  return copy.deepcopy(val)
+  return _transform_attribute_value(val, clone_logical_graph)
+
+
+def canonicalize_attribute_value(val: AttributeValue | ToListProtocol) -> AttributeValue:
+  """Canonicalize an ``AttributeValue`` into JSON- and ``Eq``-safe normal form.
+
+  Projects array/tensor leaves (``.tolist()``) into pure Python nested lists or scalars
+  and recursively normalizes nested ``LogicalGraph`` instances.
+
+  Args:
+      val: Candidate ``AttributeValue`` or ``ToListProtocol`` from ``ml-switcheroo-compiler`` or IR passes.
+
+  Returns:
+      Canonicalized ``AttributeValue`` free of raw ``ndarray`` or ``Tensor`` wrappers.
+  """
+  return _transform_attribute_value(val, canonicalize_compiler_graph)
 
 
 _PhaseT = typing.TypeVar("_PhaseT")
@@ -374,6 +425,60 @@ def _clone_logical_node(node: LogicalNode) -> LogicalNode:
   )
 
 
+def _extract_node_subgraphs_and_attrs(
+  node: LogicalNode,
+) -> tuple[dict[str, LogicalGraph], dict[str, AttributeValue]]:
+  """Split ``node`` subgraphs and attributes into canonicalized ``(subgraphs, clean_attrs)`` maps.
+
+  Args:
+      node: Source ``LogicalNode`` instance.
+
+  Returns:
+      Tuple of ``(merged_subgraphs, clean_attrs)``.
+  """
+  merged_subgraphs: dict[str, LogicalGraph] = {
+    str(k): canonicalize_compiler_graph(sg) for k, sg in node.subgraphs.items() if isinstance(sg, LogicalGraph)
+  }
+  clean_attrs: dict[str, AttributeValue] = {}
+  for raw_key, raw_val in node.attributes.items():
+    key = str(raw_key)
+    if isinstance(raw_val, LogicalGraph):
+      merged_subgraphs[key] = canonicalize_compiler_graph(raw_val)
+    else:
+      clean_attrs[key] = canonicalize_attribute_value(raw_val)
+  return merged_subgraphs, clean_attrs
+
+
+def _canonicalize_logical_node(node: LogicalNode) -> LogicalNode:
+  """Canonicalize ``node`` by lifting ``LogicalGraph`` attributes into ``node.subgraphs``.
+
+  Args:
+      node: Source ``LogicalNode`` potentially carrying compiler branch subgraphs or ndarrays in ``attributes``.
+
+  Returns:
+      Normal-form ``LogicalNode`` safe for ``ml_switcheroo_ir`` proof constructors and ``Eq``.
+  """
+  merged_subgraphs, clean_attrs = _extract_node_subgraphs_and_attrs(node)
+  return LogicalNode(
+    id=node.id,
+    op_type=node.op_type,
+    domain=node.domain,
+    version=node.version,
+    attributes=clean_attrs,
+    inputs=list(node.inputs),
+    outputs=list(node.outputs),
+    shape_metadata=tuple(node.shape_metadata) if node.shape_metadata is not None else None,
+    source_ast_ref=node.source_ast_ref,
+    sharding=copy.deepcopy(node.sharding) if node.sharding is not None else None,
+    dtype=node.dtype,
+    output_specs=[copy.deepcopy(s) for s in node.output_specs],
+    subgraphs=merged_subgraphs,
+    device=copy.deepcopy(node.device) if node.device is not None else None,
+    stream=node.stream,
+    strides=node.strides,
+  )
+
+
 def clone_logical_graph(graph: LogicalGraph) -> LogicalGraph:
   """Create an isolated deep clone of ``graph`` purely without mutating ``graph``.
 
@@ -412,6 +517,78 @@ def clone_logical_graph(graph: LogicalGraph) -> LogicalGraph:
   return cloned
 
 
+def canonicalize_compiler_graph(graph: LogicalGraph) -> LogicalGraph:
+  """Project a compiler ``LogicalGraph`` into pure ``ml_switcheroo_ir`` v0.0.8 normal form.
+
+  Lifts nested ``LogicalGraph`` branch attributes (e.g., ``true_branch``, ``body_subgraph``)
+  into ``node.subgraphs`` and converts tensor/ndarray leaves into canonical Python lists/scalars.
+
+  Args:
+      graph: Source ``LogicalGraph`` to canonicalize without mutating ``graph``.
+
+  Returns:
+      Normal-form ``LogicalGraph`` satisfying ``Eq``, JSON serialization, and ``ProvenGraph`` proofs.
+  """
+  canon_nodes = {nid: _canonicalize_logical_node(node) for nid, node in graph.nodes.items()}
+  canon_sorted = (
+    [canon_nodes[n.id] if n.id in canon_nodes else _canonicalize_logical_node(n) for n in graph.sorted_nodes]
+    if graph.sorted_nodes is not None
+    else None
+  )
+  canon_metadata = {
+    str(k): copy.deepcopy(v) if isinstance(v, LoopOptionsProtocol) else canonicalize_attribute_value(v)
+    for k, v in graph.metadata.items()
+  }
+  canon = LogicalGraph(
+    name=graph.name,
+    nodes=canon_nodes,
+    inputs=list(graph.inputs),
+    input_specs={str(k): copy.deepcopy(v) for k, v in graph.input_specs.items()},
+    outputs=list(graph.outputs),
+    mesh=copy.deepcopy(graph.mesh) if graph.mesh is not None else None,
+    initializers=copy.deepcopy(graph.initializers),
+    pipeline_topology=copy.deepcopy(graph.pipeline_topology) if graph.pipeline_topology is not None else None,
+    attributes={str(k): canonicalize_attribute_value(v) for k, v in graph.attributes.items()},
+    annotations={str(k): canonicalize_attribute_value(v) for k, v in graph.annotations.items()},
+    metadata=canon_metadata,
+    sorted_nodes=canon_sorted,
+    loop_options=copy.deepcopy(graph.loop_options) if graph.loop_options is not None else None,
+  )
+  canon._edge_value_names = dict(graph._edge_value_names)
+  return canon
+
+
+def rehydrate_compiler_subgraphs(graph: LogicalGraph) -> LogicalGraph:
+  """Mirror ``node.subgraphs`` back into ``node.attributes`` on an isolated clone for ``ml-switcheroo-compiler``.
+
+  ``ml-switcheroo-compiler`` v0.0.3 visitors, autodiff rules, and evaluators inspect
+  control-flow branch subgraphs via ``node.attributes[key]``. This pure endomorphism
+  restores those entries without mutating the normal-form input ``graph``.
+
+  Args:
+      graph: Normal-form or raw ``LogicalGraph`` to prepare for ``ml-switcheroo-compiler``.
+
+  Returns:
+      Isolated ``LogicalGraph`` clone with ``node.subgraphs`` mirrored into ``node.attributes``.
+  """
+  rehydrated = canonicalize_compiler_graph(graph)
+  for orig_id, rehydrated_node in rehydrated.nodes.items():
+    sub_map, _ = _extract_node_subgraphs_and_attrs(graph.nodes[orig_id])
+    for sg_key, sg_val in sub_map.items():
+      mirrored_sg = rehydrate_compiler_subgraphs(sg_val)
+      rehydrated_node.subgraphs[sg_key] = mirrored_sg
+      rehydrated_node.attributes[sg_key] = mirrored_sg
+  return rehydrated
+
+
+COMPILER_TO_IR_NORMAL_FORM_ENDO: Endo[LogicalGraph] = Endo(app=canonicalize_compiler_graph)
+IR_TO_COMPILER_SUBGRAPH_ENDO: Endo[LogicalGraph] = Endo(app=rehydrate_compiler_subgraphs)
+COMPILER_GRAPH_BOUNDARY_CODEC: Codec[LogicalGraph, LogicalGraph] = Codec(
+  encode=rehydrate_compiler_subgraphs,
+  decode=lambda raw: Ok(canonicalize_compiler_graph(raw)),
+)
+
+
 def run_proven_graph_pass(
   graph: ProvenGraph[_PhaseT],
   pass_fn: GraphTransformPass,
@@ -426,9 +603,9 @@ def run_proven_graph_pass(
       ``Ok(ProvenGraph[_PhaseT])`` preserving topological node ordering, or ``Err(PassExecutionError)``.
   """
   try:
-    isolated_in = clone_logical_graph(graph.graph)
+    isolated_in = canonicalize_compiler_graph(graph.graph)
     transformed = pass_fn(isolated_in)
-    isolated_out = clone_logical_graph(transformed)
+    isolated_out = canonicalize_compiler_graph(transformed)
     ordered = tuple(_ir_topological_sort(isolated_out, strict=True))
     return Ok(ProvenGraph(graph=isolated_out, ordered_nodes=ordered))
   except (CyclicGraphError, ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
@@ -437,13 +614,18 @@ def run_proven_graph_pass(
 
 __all__ = [
   "CANONICAL_OPTIMIZE_PIPELINE",
+  "COMPILER_GRAPH_BOUNDARY_CODEC",
+  "COMPILER_TO_IR_NORMAL_FORM_ENDO",
   "CSE_PASS",
   "DCE_PASS",
+  "IR_TO_COMPILER_SUBGRAPH_ENDO",
   "SHAPE_CONSTANT_PROP_PASS",
   "AcyclicSortedPhase",
   "AttrTerm",
   "AttributeValue",
   "BaseFrontend",
+  "Codec",
+  "CodecError",
   "CyclicGraphError",
   "DType",
   "DTypeLikeProtocol",
@@ -451,6 +633,7 @@ __all__ = [
   "DimensionType",
   "EdgeList",
   "Endo",
+  "EndoRewrite",
   "Eq",
   "Err",
   "GraphFrontend",
@@ -489,13 +672,17 @@ __all__ = [
   "SymbolicNodeProtocol",
   "TensorShape",
   "TensorSpec",
+  "ToListProtocol",
   "Valid",
   "Validation",
   "ValidationError",
   "attr_term_to_json_value",
+  "canonicalize_attribute_value",
+  "canonicalize_compiler_graph",
   "clone_logical_graph",
   "compose_passes",
   "embed_attribute_value",
+  "endo_monoid",
   "extract_mesh_shape",
   "extract_partition_spec",
   "fixpoint_graph_pass",
@@ -508,6 +695,7 @@ __all__ = [
   "prove_grounded",
   "prove_schema_valid",
   "prove_sharding_valid",
+  "rehydrate_compiler_subgraphs",
   "run_proven_graph_pass",
   "topological_sort",
 ]

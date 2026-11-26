@@ -1,6 +1,7 @@
 """Comprehensive unit tests for orthogonal dialect typeclasses and capability witnesses."""
 
 from pathlib import Path
+from unittest.mock import MagicMock
 
 from ml_switcheroo_ir import Err, Ok
 
@@ -8,6 +9,8 @@ from ml_switcheroo.cli.handlers.convert_weights import WeightScriptGenerator
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.exceptions import SnapshotLoadError, UnsupportedCapabilityError
 from ml_switcheroo.frameworks.base import (
+  CapabilityBearingDialect,
+  DevicePlaceable,
   DialectCapabilities,
   RegisteredAdapterObject,
   get_capabilities,
@@ -140,3 +143,28 @@ def test_try_load_snapshot_for_adapter_result_branches(tmp_path: Path) -> None:
   loaded = try_load_snapshot_for_adapter("demo", snapshot_dir=tmp_path)
   assert isinstance(loaded, Ok)
   assert loaded.value == {"version": "3.0"}
+
+
+def test_resolve_dialect_capabilities_mock_isolation() -> None:
+  """Verify `resolve_dialect_capabilities` preserves `DialectCapabilities` return invariants on mocks."""
+  unspec_mock = MagicMock()
+  unspec_caps = resolve_dialect_capabilities(unspec_mock)
+  assert isinstance(unspec_caps, DialectCapabilities)
+  assert unspec_caps == DialectCapabilities()
+  assert "capabilities" not in dir(unspec_mock)
+
+  spec_cap_mock = MagicMock(spec=CapabilityBearingDialect)
+  fallback_caps = resolve_dialect_capabilities(spec_cap_mock)
+  assert isinstance(fallback_caps, DialectCapabilities)
+  assert fallback_caps == DialectCapabilities()
+
+  explicit_mock = MagicMock()
+  stub = _StructuralOnlyStub()
+  declared = DialectCapabilities(rng=stub)
+  explicit_mock.capabilities = declared
+  assert resolve_dialect_capabilities(explicit_mock) is declared
+
+  spec_dev_mock = MagicMock(spec=DevicePlaceable)
+  dev_caps = resolve_dialect_capabilities(spec_dev_mock)
+  assert dev_caps.device is spec_dev_mock
+  assert dev_caps.python_imports is None

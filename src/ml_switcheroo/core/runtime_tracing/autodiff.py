@@ -14,12 +14,14 @@ import typing
 import libcst as cst
 
 from ml_switcheroo.config import ExecutionBackend, RuntimeConfig
-from ml_switcheroo.core.compiler.ir import LogicalGraph
+from ml_switcheroo.core.compiler.compiler_typeclasses import CodeEmitterDictionary
+from ml_switcheroo.core.compiler.ir import LogicalGraph, rehydrate_compiler_subgraphs
 from ml_switcheroo.core.graph import GraphExtractor
 from ml_switcheroo.core.runtime_tensor import OnDeviceTraceTensor, _prod
 from ml_switcheroo.core.runtime_tracing.symbolic_executor import _ForwardSymbolicExecutor
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.exceptions import BackendEmissionError
+from ml_switcheroo.types import PartialProtocol, has_protocol_attrs
 
 _NL = chr(10)
 
@@ -101,8 +103,31 @@ class _ShapeInferenceModuleProtocol(typing.Protocol):
 
 
 @typing.runtime_checkable
+class _GradAutodiffModuleProtocol(typing.Protocol):
+  """Protocol for ``ml_switcheroo_compiler.transforms.autodiff`` v0.0.3 providing ``grad``."""
+
+  def grad(
+    self,
+    graph: LogicalGraph,
+    wrt: list[str] | str,
+    output_id: str | None = None,
+  ) -> LogicalGraph:
+    """Synthesize a reverse-mode VJP ``LogicalGraph`` differentiating ``output_id`` with respect to ``wrt``.
+
+    Args:
+        graph: Forward ``LogicalGraph``.
+        wrt: Input/parameter node IDs to differentiate with respect to.
+        output_id: Terminal output node identifier.
+
+    Returns:
+        Backward ``LogicalGraph``.
+    """
+    ...
+
+
+@typing.runtime_checkable
 class _BackwardGraphModuleProtocol(typing.Protocol):
-  """Protocol for ``ml_switcheroo_compiler.transforms.autodiff`` providing ``generate_backward_graph``."""
+  """Protocol for legacy ``ml_switcheroo_compiler.transforms.autodiff`` stubs providing ``generate_backward_graph``."""
 
   def generate_backward_graph(self, graph: LogicalGraph, output_id: str) -> LogicalGraph:
     """Generate a backward ``LogicalGraph`` from ``output_id``.
@@ -120,7 +145,7 @@ class _BackwardGraphModuleProtocol(typing.Protocol):
 class _CodeGeneratorInstanceProtocol(typing.Protocol):
   """Protocol for instantiated code generators."""
 
-  def generate(self, *args: LogicalGraph) -> str:
+  def generate(self, *args: LogicalGraph | PartialProtocol) -> str:
     """Generate kernel source string.
 
     Args:
@@ -135,7 +160,7 @@ class _CodeGeneratorInstanceProtocol(typing.Protocol):
 class _CodeGeneratorClassProtocol(typing.Protocol):
   """Protocol for code generator classes."""
 
-  def __call__(self, *args: LogicalGraph) -> _CodeGeneratorInstanceProtocol:
+  def __call__(self, *args: LogicalGraph | PartialProtocol) -> _CodeGeneratorInstanceProtocol:
     """Instantiate code generator with optional ``LogicalGraph``.
 
     Args:
@@ -148,8 +173,46 @@ class _CodeGeneratorClassProtocol(typing.Protocol):
 
 
 @typing.runtime_checkable
+class _WebGPUModuleProtocol(typing.Protocol):
+  """Protocol for ``ml_switcheroo_compiler.backends.edge.webgpu``.
+
+  Attributes:
+      WebGPUCodeGenerator: ``WebGPUCodeGenerator`` class.
+  """
+
+  WebGPUCodeGenerator: _CodeGeneratorClassProtocol
+
+
+@typing.runtime_checkable
+class _WasmModuleProtocol(typing.Protocol):
+  """Protocol for ``ml_switcheroo_compiler.backends.edge.wasm``.
+
+  Attributes:
+      WasmCodeGenerator: ``WasmCodeGenerator`` class.
+  """
+
+  WasmCodeGenerator: _CodeGeneratorClassProtocol
+
+
+@typing.runtime_checkable
+class _DebugShapesModuleProtocol(typing.Protocol):
+  """Protocol for ``ml_switcheroo_compiler.diagnostics.shape_debugger`` v0.0.3 providing ``debug_shapes``."""
+
+  def debug_shapes(self, graph: LogicalGraph) -> str:
+    """Format ``graph`` node shapes as a diagnostic table string.
+
+    Args:
+        graph: Target ``LogicalGraph``.
+
+    Returns:
+        Formatted shape table string.
+    """
+    ...
+
+
+@typing.runtime_checkable
 class _ShapeDebuggerModuleProtocol(typing.Protocol):
-  """Protocol for ``ml_switcheroo_compiler.diagnostics.shape_debugger``."""
+  """Protocol for legacy ``shape_debugger`` test stubs providing ``format_shape_table``."""
 
   def format_shape_table(self, graph: LogicalGraph) -> str:
     """Format ``graph`` shapes as a Markdown table.
@@ -218,7 +281,7 @@ def _is_codegen_cls(
 def _invoke_codegen(
   mod: types.ModuleType,
   cls_name: str,
-  graph: LogicalGraph,
+  graph: LogicalGraph | PartialProtocol,
 ) -> str:
   """Invoke a compiler code generator class supporting both 1-arg init and 0-arg init.
 
@@ -233,13 +296,25 @@ def _invoke_codegen(
   Raises:
       BackendEmissionError: If ``cls_name`` is missing or non-callable on ``mod``.
   """
-  gen_cls = dict(inspect.getmembers(mod)).get(cls_name)
+  gen_cls: _CodeGeneratorClassProtocol | type | types.FunctionType | None = None
+  if cls_name == "WebGPUCodeGenerator" and isinstance(mod, _WebGPUModuleProtocol):
+    gen_cls = mod.WebGPUCodeGenerator
+  elif cls_name == "WasmCodeGenerator" and isinstance(mod, _WasmModuleProtocol):
+    gen_cls = mod.WasmCodeGenerator
+  else:
+    gen_cls = dict(inspect.getmembers(mod)).get(cls_name)
+
   if not _is_codegen_cls(gen_cls):
     raise BackendEmissionError(f"Codegen class '{cls_name}' not found or not callable in '{mod.__name__}'.")
+
+  prepared_graph: LogicalGraph | PartialProtocol = (
+    rehydrate_compiler_subgraphs(graph) if isinstance(graph, LogicalGraph) else graph
+  )
   try:
-    return str(gen_cls(graph).generate())
+    emitter = CodeEmitterDictionary(generate_fn=lambda: str(gen_cls(prepared_graph).generate()))
+    return emitter.generate()
   except TypeError:
-    return str(gen_cls().generate(graph))
+    return str(gen_cls().generate(prepared_graph))
 
 
 def _synthesize_fallback_kernels(
@@ -325,11 +400,17 @@ def _try_compiler_codegen(
   shape_inf_mod.annotate_learned_shapes(graph, observed_shapes)
 
   raw_nodes = graph.nodes
-  if raw_nodes and isinstance(autodiff_mod, _BackwardGraphModuleProtocol):
+  bwd_graph = graph
+  if raw_nodes:
     last_node_id = str(list(raw_nodes.keys())[-1]) if isinstance(raw_nodes, dict) else str(raw_nodes[-1].id)
-    bwd_graph = autodiff_mod.generate_backward_graph(graph, last_node_id)
-  else:
-    bwd_graph = graph
+    if isinstance(autodiff_mod, _BackwardGraphModuleProtocol) and has_protocol_attrs(
+      autodiff_mod,
+      "generate_backward_graph",
+    ):
+      bwd_graph = autodiff_mod.generate_backward_graph(graph, last_node_id)
+    elif isinstance(autodiff_mod, _GradAutodiffModuleProtocol) and has_protocol_attrs(autodiff_mod, "grad"):
+      wrt_ids = list(graph.inputs) if graph.inputs else [str(next(iter(raw_nodes.keys())))]
+      bwd_graph = autodiff_mod.grad(rehydrate_compiler_subgraphs(graph), wrt=wrt_ids, output_id=last_node_id)
 
   if config.execution_backend == ExecutionBackend.WASM_SIMD:
     wasm_mod = importlib.import_module("ml_switcheroo_compiler.backends.edge.wasm")
@@ -342,8 +423,10 @@ def _try_compiler_codegen(
 
   shape_md = ""
   dbg_mod = importlib.import_module("ml_switcheroo_compiler.diagnostics.shape_debugger")
-  if isinstance(dbg_mod, _ShapeDebuggerModuleProtocol):
+  if isinstance(dbg_mod, _ShapeDebuggerModuleProtocol) and has_protocol_attrs(dbg_mod, "format_shape_table"):
     shape_md = str(dbg_mod.format_shape_table(graph))
+  elif isinstance(dbg_mod, _DebugShapesModuleProtocol) and has_protocol_attrs(dbg_mod, "debug_shapes"):
+    shape_md = str(dbg_mod.debug_shapes(graph))
   return fwd_kernel, bwd_kernel, shape_md
 
 

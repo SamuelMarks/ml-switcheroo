@@ -8,6 +8,7 @@ import pytest
 import ml_switcheroo.core.hooks as hooks
 import ml_switcheroo.plugins.device_checks as dc
 from ml_switcheroo.config import RuntimeConfig
+from ml_switcheroo.frameworks.typeclasses import DevicePlaceable
 from tests.conftest import TestRewriter as PivotRewriter
 
 
@@ -110,12 +111,13 @@ def test_device_checks_syntax_error(mock_get_adapter: MagicMock, rewriter: Pivot
       mock_get_adapter: Mock object for get adapter.
       rewriter: Configured CST rewriter test helper instance.
   """
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=DevicePlaceable)
   mock_adapter.get_device_check_syntax.return_value = "invalid syntax {{{"
   mock_get_adapter.return_value = mock_adapter
   code: str = "torch.cuda.is_available()"
   res: str = rewrite_code(rewriter, code)
   assert "torch.cuda.is_available()" in res
+  mock_adapter.get_device_check_syntax.assert_called_once()
 
 
 @patch("ml_switcheroo.plugins.device_checks.get_adapter")
@@ -126,12 +128,13 @@ def test_device_checks_not_implemented(mock_get_adapter: MagicMock, rewriter: Pi
       mock_get_adapter: Mock object for get adapter.
       rewriter: Configured CST rewriter test helper instance.
   """
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=DevicePlaceable)
   mock_adapter.get_device_check_syntax.side_effect = NotImplementedError()
   mock_get_adapter.return_value = mock_adapter
   code: str = "torch.cuda.is_available()"
   res: str = rewrite_code(rewriter, code)
   assert "torch.cuda.is_available()" in res
+  mock_adapter.get_device_check_syntax.assert_called_once()
 
 
 @patch("ml_switcheroo.plugins.device_checks.get_adapter")
@@ -156,12 +159,13 @@ def test_device_checks_empty_code(mock_get_adapter: MagicMock, rewriter: PivotRe
       mock_get_adapter: Mock object for get adapter.
       rewriter: Configured CST rewriter test helper instance.
   """
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=DevicePlaceable)
   mock_adapter.get_device_check_syntax.return_value = ""
   mock_get_adapter.return_value = mock_adapter
   code: str = "torch.cuda.is_available()"
   res: str = rewrite_code(rewriter, code)
   assert "torch.cuda.is_available()" in res
+  mock_adapter.get_device_check_syntax.assert_called_once()
 
 
 @patch("ml_switcheroo.plugins.device_checks.get_adapter")
@@ -172,12 +176,13 @@ def test_device_checks_adapter_exception(mock_get_adapter: MagicMock, rewriter: 
       mock_get_adapter: Mock object for get adapter.
       rewriter: Configured CST rewriter test helper instance.
   """
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=DevicePlaceable)
   mock_adapter.get_device_check_syntax.side_effect = RuntimeError()
   mock_get_adapter.return_value = mock_adapter
   code: str = "torch.cuda.is_available()"
   res: str = rewrite_code(rewriter, code)
   assert "torch.cuda.is_available()" in res
+  mock_adapter.get_device_check_syntax.assert_called_once()
 
 
 def test_device_checks_get_adapter_raises() -> None:

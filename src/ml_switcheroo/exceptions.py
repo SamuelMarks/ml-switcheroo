@@ -83,6 +83,14 @@ class BackendEmissionError(DialectLoweringError):
   """Raised when a compiler backend fails to lower or emit target code."""
 
 
+class CompilerPassError(MLSwitcherooError, RuntimeError):
+  """Raised or returned when a phase-indexed compiler pass or graph evaluator fails."""
+
+
+class CompilerCodecError(MLSwitcherooError, ValueError):
+  """Raised or returned when a bidirectional compiler IR or tensor archive codec fails to decode."""
+
+
 class SyntaxParseError(MLSwitcherooError, ValueError):
   """Raised when parsing source text into a domain CST fails."""
 
@@ -98,6 +106,8 @@ class VerificationExecutionError(MLSwitcherooError, ValueError):
 __all__ = [
   "BackendEmissionError",
   "CSTValidationError",
+  "CompilerCodecError",
+  "CompilerPassError",
   "ConfigurationError",
   "DialectLoweringError",
   "FrontendError",

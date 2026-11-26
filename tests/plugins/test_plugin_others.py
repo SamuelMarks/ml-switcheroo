@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext
+from ml_switcheroo.frameworks.typeclasses import DevicePlaceable
 
 
 def test_plugin_others() -> None:
@@ -32,7 +33,7 @@ def test_plugin_others() -> None:
   assert cst.Module(body=[]).code_for_node(res_dev) == "torch.device(a, a)"
 
   with patch("ml_switcheroo.plugins.device_checks.get_adapter") as mock_get:
-    mock_adapter: MagicMock = MagicMock()
+    mock_adapter: MagicMock = MagicMock(spec=DevicePlaceable)
     mock_adapter.get_device_check_syntax.side_effect = NotImplementedError()
     mock_get.return_value = mock_adapter
     assert transform_cuda_check(node, get_dummy_ctx(target_framework="jax")) is node

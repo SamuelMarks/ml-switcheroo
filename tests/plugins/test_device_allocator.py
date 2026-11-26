@@ -12,6 +12,7 @@ from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
 from ml_switcheroo.frameworks.jax import JaxCoreAdapter
 from ml_switcheroo.frameworks.numpy import NumpyAdapter
+from ml_switcheroo.frameworks.typeclasses import DevicePlaceable
 from ml_switcheroo.plugins.device_allocator import _parse_device_args, transform_device_allocator
 from tests.conftest import TestRewriter as PivotRewriter
 
@@ -188,11 +189,12 @@ def test_device_allocator_syntax_error(rewriter: PivotRewriter) -> None:
   ctx = MagicMock()
   ctx.target_framework = "jax"
   with patch("ml_switcheroo.plugins.device_allocator.get_adapter") as mock_get:
-    mock_adapter = MagicMock()
+    mock_adapter = MagicMock(spec=DevicePlaceable)
     mock_adapter.get_device_syntax.return_value = "invalid syntax {{ {"
     mock_get.return_value = mock_adapter
     res: cst.CSTNode = transform_device_allocator(node, ctx)
     assert res is node
+    mock_adapter.get_device_syntax.assert_called_once()
 
 
 def test_device_allocator_adapter_exception(rewriter: PivotRewriter) -> None:
@@ -205,11 +207,12 @@ def test_device_allocator_adapter_exception(rewriter: PivotRewriter) -> None:
   ctx = MagicMock()
   ctx.target_framework = "jax"
   with patch("ml_switcheroo.plugins.device_allocator.get_adapter") as mock_get:
-    mock_adapter = MagicMock()
+    mock_adapter = MagicMock(spec=DevicePlaceable)
     mock_adapter.get_device_syntax.side_effect = RuntimeError("Adapter error")
     mock_get.return_value = mock_adapter
     res: cst.CSTNode = transform_device_allocator(node, ctx)
     assert res is node
+    mock_adapter.get_device_syntax.assert_called_once()
 
 
 def test_device_allocator_invalid_colon_index(rewriter: PivotRewriter) -> None:
@@ -250,11 +253,12 @@ def test_device_allocator_adapter_exception_extra() -> None:
   semantics_mock = MagicMock()
   ctx = HookContext(semantics=semantics_mock, config=config)
 
-  mock_adapter = MagicMock()
+  mock_adapter = MagicMock(spec=DevicePlaceable)
   mock_adapter.get_device_syntax.side_effect = RuntimeError("Adapter failure")
   with patch("ml_switcheroo.plugins.device_allocator.get_adapter", return_value=mock_adapter):
     res = transform_device_allocator(cst.ensure_type(node, cst.Call), ctx)
     assert res is node
+    mock_adapter.get_device_syntax.assert_called_once()
 
 
 def test_device_allocator_value_error() -> None:

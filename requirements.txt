@@ -11,6 +11,7 @@ rich>=13.0
 hypothesis>=6
 cdd @ https://github.com/offscale/cdd-python/releases/download/v0.0.99rc46/cdd-0.0.99rc46-py3-none-any.whl
 ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.8/ml_switcheroo_ir-0.0.8-py3-none-any.whl
+ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/v0.0.3/ml_switcheroo_compiler-0.0.3-py3-none-any.whl
 griffe @ git+https://github.com/SamuelMarks/griffe.git@rest
 lark>=1.1.9
 texsoup

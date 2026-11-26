@@ -19,6 +19,24 @@ from ml_switcheroo_ir.typeclasses import (
   lexical_pair_ord,
 )
 
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  CONFORMED_LOGICAL_GRAPH_EQ as CONFORMED_LOGICAL_GRAPH_EQ,
+)
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  CONFORMED_LOGICAL_GRAPH_PRETTY as CONFORMED_LOGICAL_GRAPH_PRETTY,
+)
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  CONFORMED_LOGICAL_NODE_EQ as CONFORMED_LOGICAL_NODE_EQ,
+)
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  FROZEN_TENSOR_ARCHIVE_EQ as FROZEN_TENSOR_ARCHIVE_EQ,
+)
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  SCALAR_TANGENT_EQ as SCALAR_TANGENT_EQ,
+)
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  SCALAR_TANGENT_MONOID as SCALAR_TANGENT_MONOID,
+)
 from ml_switcheroo.core.cst.base import CSTNode, Trivia
 from ml_switcheroo.core.html.nodes import HtmlNode
 from ml_switcheroo.core.latex.nodes import LatexNode
@@ -92,6 +110,9 @@ ORD_SEMANTIC_TIER: Ord[SemanticTier] = contramap_ord(
 EQ_SEMANTIC_TIER: Eq[SemanticTier] = ORD_SEMANTIC_TIER.eq_witness
 
 __all__ = [
+  "CONFORMED_LOGICAL_GRAPH_EQ",
+  "CONFORMED_LOGICAL_GRAPH_PRETTY",
+  "CONFORMED_LOGICAL_NODE_EQ",
   "EQ_CST_NODE",
   "EQ_HTML_NODE",
   "EQ_LATEX_NODE",
@@ -100,6 +121,7 @@ __all__ = [
   "EQ_SEMANTIC_TIER",
   "EQ_TIKZ_GRAPH",
   "EQ_TRIVIA",
+  "FROZEN_TENSOR_ARCHIVE_EQ",
   "ORD_SEMANTIC_TIER",
   "PRETTY_CST_NODE",
   "PRETTY_HTML_NODE",
@@ -108,6 +130,8 @@ __all__ = [
   "PRETTY_MLIR_TYPE",
   "PRETTY_TIKZ_GRAPH",
   "PRETTY_TRIVIA",
+  "SCALAR_TANGENT_EQ",
+  "SCALAR_TANGENT_MONOID",
   "semantic_tier_precedence",
   "semantic_tier_sort_key",
 ]

@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, JsonValue
 from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
+from ml_switcheroo.types import has_protocol_attrs
 
 
 class ImportConfig(BaseModel):
@@ -500,18 +501,66 @@ def resolve_dialect_capabilities(
   Returns:
       Frozen `DialectCapabilities` bundle describing supported typeclasses.
   """
-  if isinstance(adapter, CapabilityBearingDialect):
-    return adapter.capabilities
+  if has_protocol_attrs(adapter, "capabilities") and isinstance(adapter, CapabilityBearingDialect):
+    declared = adapter.capabilities
+    if isinstance(declared, DialectCapabilities):
+      return declared
 
   return DialectCapabilities(
-    python_imports=adapter if isinstance(adapter, PythonImportable) else None,
-    rng=adapter if isinstance(adapter, ExplicitRng) else None,
-    device=adapter if isinstance(adapter, DevicePlaceable) else None,
-    serialization=adapter if isinstance(adapter, SerializationCapable) else None,
-    checkpoint=adapter if isinstance(adapter, Checkpointable) else None,
-    harness=adapter if isinstance(adapter, HarnessExecutable) else None,
-    wiring=adapter if isinstance(adapter, SnapshotWirable) else None,
-    custom_syntax=adapter if isinstance(adapter, CustomSyntaxDialect) else None,
+    python_imports=(
+      adapter
+      if has_protocol_attrs(adapter, "import_alias", "import_namespaces", "declared_magic_args")
+      and isinstance(adapter, PythonImportable)
+      else None
+    ),
+    rng=(
+      adapter
+      if has_protocol_attrs(adapter, "rng_seed_methods", "get_rng_split_syntax") and isinstance(adapter, ExplicitRng)
+      else None
+    ),
+    device=(
+      adapter
+      if has_protocol_attrs(adapter, "get_device_syntax", "get_device_check_syntax")
+      and isinstance(adapter, DevicePlaceable)
+      else None
+    ),
+    serialization=(
+      adapter
+      if has_protocol_attrs(adapter, "get_serialization_imports", "get_serialization_syntax")
+      and isinstance(adapter, SerializationCapable)
+      else None
+    ),
+    checkpoint=(
+      adapter
+      if has_protocol_attrs(
+        adapter,
+        "get_serialization_imports",
+        "get_serialization_syntax",
+        "get_weight_conversion_imports",
+        "get_weight_load_code",
+        "get_weight_save_code",
+        "get_tensor_to_numpy_expr",
+      )
+      and isinstance(adapter, Checkpointable)
+      else None
+    ),
+    harness=(
+      adapter
+      if has_protocol_attrs(
+        adapter,
+        "convert",
+        "test_config",
+        "harness_imports",
+        "get_harness_init_code",
+        "get_to_numpy_code",
+      )
+      and isinstance(adapter, HarnessExecutable)
+      else None
+    ),
+    wiring=(adapter if has_protocol_attrs(adapter, "apply_wiring") and isinstance(adapter, SnapshotWirable) else None),
+    custom_syntax=(
+      adapter if has_protocol_attrs(adapter, "create_parser") and isinstance(adapter, CustomSyntaxDialect) else None
+    ),
   )
 
 

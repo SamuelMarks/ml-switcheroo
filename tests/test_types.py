@@ -8,15 +8,20 @@ import pytest
 from ml_switcheroo.exceptions import ConfigurationError
 from ml_switcheroo.types import (
   AbstractOpId,
+  CompilerBackendKey,
   FrameworkKey,
   NodeId,
   PartialProtocol,
+  PassName,
   PluginName,
   QualifiedApiPath,
+  has_protocol_attrs,
   is_mock_with_attr,
   make_abstract_op_id,
+  make_compiler_backend_key,
   make_framework_key,
   make_node_id,
+  make_pass_name,
   make_plugin_name,
   make_qualified_api_path,
 )
@@ -29,12 +34,16 @@ def test_smart_constructors_normalize_and_validate() -> None:
   api: QualifiedApiPath = make_qualified_api_path("  torch.nn.Linear  ")
   nid: NodeId = make_node_id("  node_0  ")
   plug: PluginName = make_plugin_name("  topk_rewriter  ")
+  backend: CompilerBackendKey = make_compiler_backend_key("  webgpu  ")
+  p_name: PassName = make_pass_name("  constant_folding_pass  ")
 
   assert fw == "torch"
   assert op == "Linear"
   assert api == "torch.nn.Linear"
   assert nid == "node_0"
   assert plug == "topk_rewriter"
+  assert backend == "webgpu"
+  assert p_name == "constant_folding_pass"
 
 
 @pytest.mark.parametrize(
@@ -61,6 +70,10 @@ def test_smart_constructors_reject_blank_identifiers(raw_value: str) -> None:
     make_node_id(raw_value)
   with pytest.raises(ConfigurationError, match="PluginName"):
     make_plugin_name(raw_value)
+  with pytest.raises(ConfigurationError, match="CompilerBackendKey"):
+    make_compiler_backend_key(raw_value)
+  with pytest.raises(ConfigurationError, match="PassName"):
+    make_pass_name(raw_value)
 
 
 @typing.runtime_checkable
@@ -103,3 +116,13 @@ def test_matches_runtime_protocol_branches() -> None:
   deleted_mock = MagicMock()
   del deleted_mock.alpha
   assert is_mock_with_attr(deleted_mock, "alpha") is False
+
+  assert has_protocol_attrs(_EmptyImpl(), "alpha") is True
+  bare_mock = MagicMock()
+  assert has_protocol_attrs(bare_mock, "alpha") is False
+  assert "alpha" not in dir(bare_mock)
+  configured_mock = MagicMock()
+  configured_mock.alpha = 42
+  assert has_protocol_attrs(configured_mock, "alpha") is True
+  assert has_protocol_attrs(MagicMock(spec=_RealImpl), "alpha") is True
+  assert has_protocol_attrs(MagicMock(spec=_EmptyImpl), "alpha") is False
