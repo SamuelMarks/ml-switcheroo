@@ -49,6 +49,7 @@ from ml_switcheroo_ir import (
   ProvenGraph,
   Valid,
 )
+from typing_extensions import assert_never
 
 from ml_switcheroo.core.compiler.backends.compiler_bridge import (
   REGISTERED_BACKEND_ALGEBRA_BUNDLES,
@@ -479,7 +480,7 @@ def _sample_inputs_for_canonical_op(op: CanonicalOp) -> tuple[OnDeviceTraceTenso
     return (t_a, t_b)
   if isinstance(op, WhereSelectOp):
     return (t_cond, t_a, t_b)
-  typing.assert_never(op)
+  assert_never(op)
 
 
 def test_canonical_op_evaluation_determinism_law() -> None:

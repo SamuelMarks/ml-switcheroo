@@ -37,11 +37,10 @@ from ml_switcheroo.frameworks.dialect_contracts import (
 )
 from ml_switcheroo.frameworks.loader import load_definitions
 
-tf: ModuleType | None
 try:
   import tensorflow as _tf_mod
 
-  tf = _tf_mod
+  tf: ModuleType | None = _tf_mod
 except (ImportError, AttributeError, TypeError, ValueError) as exc:
   logging.getLogger(__name__).debug("Failed to import tensorflow: %s", exc)
   tf = None

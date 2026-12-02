@@ -1,12 +1,14 @@
 """Validated Nominal Domain NewTypes and Pure Smart Constructors for ml-switcheroo.
 
 Unifies nominal identifier types across the three upstream algebraic foundations:
-- `ml_switcheroo_ir.identifiers`: `NodeId`, `OpName`, `DialectDomain` (`DomainName`),
-  `SsaValueName`, `MeshAxisName` (`Result[IdentifierParseError, ...]`)
-- `ml_ecosystem_snapshots.identifiers`: `FrameworkId`, `ApiPath`, `CategoryName`,
-  `Sha256Hex`, `SnapshotVersion`, `SymbolPath` (`Result[IdentifierValidationFault, ...]`)
-- Native `ml-switcheroo` identifiers: `AbstractOpId`, `PluginName`, `CompilerBackendKey`,
-  `PassName` (`Result[IdentifierParseError, ...]`)
+
+- ``ml_switcheroo_ir.identifiers``: ``NodeId``, ``OpName``, ``DialectDomain`` (``DomainName``),
+  ``SsaValueName``, ``MeshAxisName`` (``Result[IdentifierParseError, ...]``)
+- ``ml_ecosystem_snapshots.identifiers``: ``FrameworkId``, ``ApiPath``, ``CategoryName``,
+  ``Sha256Hex``, ``SnapshotVersion``, ``SymbolPath`` (``Result[IdentifierValidationFault, ...]``)
+- Native ``ml-switcheroo`` identifiers: ``AbstractOpId``, ``PluginName``, ``CompilerBackendKey``,
+  ``PassName`` (``Result[IdentifierParseError, ...]``)
+
 without raising exceptions inside pure compilation or validation pipelines.
 """
 

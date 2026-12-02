@@ -1,4 +1,4 @@
-"""Hardware Instruction Set Architecture (ISA) CST, Register Allocator, Printer, Synthesizer, & `CheckedIso`s."""
+"""Hardware Instruction Set Architecture (ISA) CST, Register Allocator, Printer, Synthesizer, & ``CheckedIso`` bridges."""
 
 from __future__ import annotations
 

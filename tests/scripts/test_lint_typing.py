@@ -24,10 +24,17 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       '"""Clean module."""',
       "import collections",
       "from collections import deque",
-      "from typing import Sequence",
+      "from typing import Generic, Sequence, TypedDict, TypeVar",
+      "import typing_extensions as te",
+      "from typing_extensions import assert_never",
       "from builtins import int",
       "from operator import add",
       "from os import path",
+      "_T = TypeVar('_T')",
+      "class SingleTD(TypedDict):",
+      "  a: int",
+      "class GenericTD(te.TypedDict, Generic[_T]):",
+      "  a: _T",
       "x: int = 1",
       "d = collections.OrderedDict()",
       "r = ([1][0]).bit_length()",
@@ -70,7 +77,7 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
   bad_code = nl.join(
     [
       '"""Bad module."""',
-      "from typing import Any, cast as c_alias, Hashable",
+      "from typing import Any, Generic, TypedDict as StdTD, TypeVar, assert_never as an_alias, cast as c_alias, Hashable",
       "from builtins import delattr, getattr as ga_alias, AttributeError as AE",
       "from contextlib import suppress as sup_err, nullcontext",
       "import contextlib as clib",
@@ -86,6 +93,13 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "h3: collections.abc.Hashable = 4",
       "o: object = object()",
       "y: t.Any = t.cast(int, x)",
+      "_BT = TypeVar('_BT')",
+      "class BadTD1(StdTD, Generic[_BT]):",
+      "  k: _BT",
+      "class BadTD2(t.TypedDict, t.Generic[_BT]):",
+      "  k: _BT",
+      "t.assert_never(x)",
+      "an_alias(x)",
       "y2 = c_alias(int, x)",
       "z = b.getattr(x, 'real')",
       "z2 = ga_alias(x, 'real')",
@@ -127,6 +141,9 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
   assert any("async def __getattribute__" in v for v in violations)
   assert any("collections.abc.Hashable" in v for v in violations)
   assert any("Forbidden reference 'typing.Any'" in v for v in violations)
+  assert any("Forbidden import 'typing.assert_never'" in v for v in violations)
+  assert any("Forbidden Python 3.11+ reference 'typing.assert_never'" in v for v in violations)
+  assert sum("Forbidden multi-base 'typing.TypedDict' subclass" in v for v in violations) == 2
   assert any("Forbidden builtin reference 'builtins.getattr'" in v for v in violations)
   assert any("Forbidden operator reflection reference 'operator.attrgetter'" in v for v in violations)
   assert any("c_alias()" in v for v in violations)

@@ -1,8 +1,8 @@
 """Topological Diff & Provenance Consumption Engine.
 
-Produces ordered `PatchAction` plans either directly from `GraphOptimizer`'s
-emitted `tuple[PatchAction, ...]` provenance log (zero string heuristics) or
-from explicit `"anchor"` metadata on `LogicalNode.attributes`.
+Produces ordered ``PatchAction`` plans either directly from ``GraphOptimizer``
+emitted ``tuple[PatchAction, ...]`` provenance logs (zero string heuristics) or
+from explicit ``"anchor"`` metadata on ``LogicalNode.attributes``.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ class GraphDiffer:
 
     When `provenance_actions` is provided (emitted directly by
     `GraphOptimizer.optimize_with_provenance`), those typed actions are consumed
-    directly without heuristic ID parsing, supplemented with `DeleteAction`s for
+    directly without heuristic ID parsing, supplemented with ``DeleteAction`` entries for
     any additional source nodes pruned by downstream passes.
 
     Args:

@@ -71,11 +71,10 @@ def _is_numpy_convertible(obj: LiveRuntimeValue) -> typing.TypeGuard[NumpyConver
   return isinstance(obj, NumpyConvertibleProtocol)
 
 
-np: ModuleType | None = None
 try:
   import numpy as _np
 
-  np = _np
+  np: ModuleType | None = _np
 except (ImportError, AttributeError, TypeError, ValueError) as exc:
   logging.getLogger(__name__).debug("Failed to import numpy: %s", exc)
   np = None

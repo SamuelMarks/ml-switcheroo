@@ -2,6 +2,7 @@
 
 Eliminates boolean blindness in ``ConversionResult`` via the sealed
 ``ConversionOutcome`` sum type:
+
 - :class:`CleanSuccess`: 100% translated output with zero escape hatches or errors.
 - :class:`DegradedWithEscapeHatches`: Syntactically valid output containing escape hatches
   or non-fatal statement degradation diagnostics.

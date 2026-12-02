@@ -441,7 +441,7 @@ class EquivalenceRunner:
     *,
     adapt_spatial_layout: bool = True,
   ) -> npt.NDArray[np.float32]:
-    """Convert a NumPy-backed tensor between `source_framework` and `target_framework` `FrontendDialectContract`s.
+    """Convert a NumPy-backed tensor between ``source_framework`` and ``target_framework`` ``FrontendDialectContract`` records.
 
     Args:
         source_framework: Source dialect key.
@@ -475,7 +475,7 @@ class EquivalenceRunner:
     return arr
 
   def align_dialect_seed(self, source_framework: str, target_framework: str, seed: int) -> int:
-    """Convert a canonical PRNG seed across `FrontendDialectContract`s.
+    """Convert a canonical PRNG seed across ``FrontendDialectContract`` records.
 
     Args:
         source_framework: Source dialect key.

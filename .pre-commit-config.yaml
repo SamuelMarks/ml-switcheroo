@@ -12,14 +12,14 @@ repos:
     hooks:
       - id: ruff
         name: ruff
-        entry: uv run ruff check src scripts docs tests typings
+        entry: uvx ruff check src scripts docs tests typings
         language: system
         pass_filenames: false
         always_run: true
 
       - id: ruff-format
         name: ruff-format
-        entry: uv run ruff format --check src scripts docs tests typings
+        entry: uvx ruff format --check src scripts docs tests typings
         language: system
         pass_filenames: false
         always_run: true

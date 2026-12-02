@@ -194,7 +194,7 @@ class StaticSafetyScanner(cst.CSTVisitor):
 
 
 def analyze_static_safety(module: cst.Module) -> tuple[StaticSafetyDiagnostic, ...]:
-  """Pure functional entry point scanning `module` and returning immutable `StaticSafetyDiagnostic`s.
+  """Pure functional entry point scanning ``module`` and returning immutable ``StaticSafetyDiagnostic`` records.
 
   Args:
       module: Parsed LibCST `Module` to inspect.

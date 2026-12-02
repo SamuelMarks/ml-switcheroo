@@ -1,11 +1,12 @@
 """Parser and Cumulative Certification Pipeline for Ghost Protocol v2 & `ProvenSnapshot` (`v0.0.9`).
 
-Integrates `ml_ecosystem_snapshots` `v0.0.9` codecs, semigroups, and cumulative proof witnesses:
-- `SNAPSHOT_ENVELOPE_JSON_CODEC` and `GHOST_REF_JSON_CODEC` wire serialization
-- `GHOST_REF_CONSOLIDATION_SEMIGROUP` alias/overload consolidation
-- Cumulative `ProvenSnapshot` phases (`prove_envelope_valid` -> `upgrade_to_hydrated` ->
-  `upgrade_to_deterministic` -> `certify_snapshot_pipeline`)
-- Ghost Protocol v2 domain specializations (`GhostPythonRef`, `GhostIsaRef`, `GhostMlirRef`)
+Integrates ``ml_ecosystem_snapshots`` ``v0.0.9`` codecs, semigroups, and cumulative proof witnesses:
+
+- ``SNAPSHOT_ENVELOPE_JSON_CODEC`` and ``GHOST_REF_JSON_CODEC`` wire serialization
+- ``GHOST_REF_CONSOLIDATION_SEMIGROUP`` alias/overload consolidation
+- Cumulative ``ProvenSnapshot`` phases (``prove_envelope_valid`` -> ``upgrade_to_hydrated`` ->
+  ``upgrade_to_deterministic`` -> ``certify_snapshot_pipeline``)
+- Ghost Protocol v2 domain specializations (``GhostPythonRef``, ``GhostIsaRef``, ``GhostMlirRef``)
 """
 
 from __future__ import annotations

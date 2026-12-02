@@ -20,7 +20,7 @@ import typing
 from collections.abc import Callable, Iterable
 
 from ml_switcheroo_ir import BoundedLattice, Eq, Ok, Pretty
-from typing_extensions import override
+from typing_extensions import assert_never, override
 
 from ml_switcheroo.types import (
   ApiPath,
@@ -279,7 +279,7 @@ def _canonicalize_atom(sym: SymbolType) -> SymbolType:
     case UnknownSymbolType() | UnionSymbolType() | TopSymbolType():
       return sym
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def _flatten_non_bottom_members(sym: SymbolType) -> tuple[bool, frozenset[SymbolType]]:
@@ -307,7 +307,7 @@ def _flatten_non_bottom_members(sym: SymbolType) -> tuple[bool, frozenset[Symbol
     case UnknownSymbolType() | TensorSymbolType() | ModuleSymbolType() | FunctionSymbolType():
       return False, frozenset({_canonicalize_atom(sym)})
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def _from_atom_set(atoms: frozenset[SymbolType]) -> SymbolType:
@@ -430,7 +430,7 @@ def fold_symbol_type(
       )
       return on_union(folded_members)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def render_symbol_type(sym: SymbolType) -> str:

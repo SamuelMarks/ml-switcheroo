@@ -34,13 +34,14 @@ docs_all:
 	BUILD_ALL_DOCS=1 $(PYTHON) scripts/build_docs.py --build-all
 
 lint:
-	uv run ruff check src scripts docs tests typings
-	uv run ruff format --check src scripts docs tests typings
+	uvx ruff check src scripts docs tests typings
+	uvx ruff format --check src scripts docs tests typings
 	uv run python scripts/lint_typing.py src scripts docs tests typings
 	uv run python scripts/lint_architecture.py src scripts
 
 typecheck:
 	uv run --all-extras mypy --strict src scripts docs tests typings
+	uv run --all-extras mypy --python-version 3.10 --strict src scripts docs tests typings
 
 doccheck:
 	uv run --all-extras interrogate -c pyproject.toml --fail-under=100 -vv src scripts docs tests

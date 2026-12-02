@@ -1,12 +1,13 @@
 """Pure Provenance-Emitting Graph-Level Rewriter for Pattern Fusion.
 
-Implements `GraphOptimizer`, performing subgraph pattern fusion over
-`LogicalGraph` / `ProvenGraph[AcyclicSortedPhase]` as a pure `Writer` over
-typed `PatchAction` provenance records:
-- Zero in-place `LogicalNode` mutation.
-- Zero implicit `"fused_"` node ID prefix conventions.
-- Explicit statefulness metadata resolved from `OperationDef.op_type == OpType.CLASS`
-  when a `SemanticsManager` catalog is provided.
+Implements ``GraphOptimizer``, performing subgraph pattern fusion over
+``LogicalGraph`` / ``ProvenGraph[AcyclicSortedPhase]`` as a pure ``Writer`` over
+typed ``PatchAction`` provenance records:
+
+- Zero in-place ``LogicalNode`` mutation.
+- Zero implicit ``"fused_"`` node ID prefix conventions.
+- Explicit statefulness metadata resolved from ``OperationDef.op_type == OpType.CLASS``
+  when a ``SemanticsManager`` catalog is provided.
 """
 
 from __future__ import annotations

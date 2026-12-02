@@ -221,7 +221,7 @@ SwitcherooDomainError: typing.TypeAlias = (
 )
 
 
-class SwitcherooErrorHandlers(typing.TypedDict, typing.Generic[_R]):
+class SwitcherooErrorHandlers(typing_extensions.TypedDict, typing.Generic[_R]):
   """Total keyword-argument eliminator dictionary for `fold_switcheroo_error`.
 
   Attributes:
@@ -292,7 +292,7 @@ def fold_switcheroo_error(
     case BatchDomainFault() as f:
       return handlers["on_batch"](f)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      typing_extensions.assert_never(unreachable)
 
 
 def _format_cst_location(fault: CstSyntaxFault) -> str:
@@ -389,7 +389,7 @@ def _switcheroo_error_eq(lhs: SwitcherooDomainError, rhs: SwitcherooDomainError)
     ):
       return lhs == rhs
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      typing_extensions.assert_never(unreachable)
 
 
 SWITCHEROO_DOMAIN_ERROR_PRETTY: Pretty[SwitcherooDomainError] = Pretty(render=format_switcheroo_error)

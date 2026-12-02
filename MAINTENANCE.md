@@ -170,11 +170,20 @@ python3 scripts/audit_against_snapshots.py --report-md audit_report.md --report-
 ### Upgrading Core Ecosystem Wheels (`ml-ecosystem-snapshots`, `ml-switcheroo-ir`, `ml-switcheroo-compiler`)
 
 When new versioned wheels are released under `SamuelMarks/ml-ecosystem-snapshots` (currently `v0.0.9`), `SamuelMarks/ml-switcheroo-ir` (currently `v0.0.9`), or `SamuelMarks/ml-switcheroo-compiler` (currently `v0.0.4`):
-1. Update the wheel URLs in both `requirements.txt` and `[tool.uv] override-dependencies` in `pyproject.toml`:
-   ```toml
+1. Update the wheel URLs in `requirements.txt`:
+   ```text
    ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/vX.Y.Z/ml_switcheroo_ir-X.Y.Z-py3-none-any.whl
    ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/vX.Y.Z/ml_switcheroo_compiler-X.Y.Z-py3-none-any.whl
    ml_ecosystem_snapshots @ https://github.com/SamuelMarks/ml-ecosystem-snapshots/releases/download/vX.Y.Z/ml_ecosystem_snapshots-X.Y.Z-py3-none-any.whl
+   ```
+   and in `[tool.uv]` `override-dependencies` in `pyproject.toml`:
+   ```toml
+   [tool.uv]
+   override-dependencies = [
+       "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/vX.Y.Z/ml_switcheroo_ir-X.Y.Z-py3-none-any.whl",
+       "ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/vX.Y.Z/ml_switcheroo_compiler-X.Y.Z-py3-none-any.whl",
+       "ml_ecosystem_snapshots @ https://github.com/SamuelMarks/ml-ecosystem-snapshots/releases/download/vX.Y.Z/ml_ecosystem_snapshots-X.Y.Z-py3-none-any.whl",
+   ]
    ```
 2. Synchronize the environment, refresh bundled WASM documentation wheels (`docs/_static/wheels.json`), and rebuild the local SQLite FTS5 symbol index cache (`uv.lock` is intentionally gitignored):
    ```bash

@@ -53,6 +53,7 @@ from ml_switcheroo_ir import (
   ShardingValidationBatchError,
   TranslationIsoError,
 )
+from typing_extensions import assert_never
 
 from ml_switcheroo.errors import (
   BatchDomainFault,
@@ -230,7 +231,7 @@ def _project_ir_error(
     case ShapeUnificationError():
       return CompilerPassError(message, domain_error=envelope)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def _project_snapshot_error(
@@ -265,7 +266,7 @@ def _project_snapshot_error(
     ):
       return SnapshotLoadError(message, domain_error=envelope)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def _project_compiler_error(
@@ -304,7 +305,7 @@ def _project_compiler_error(
     ):
       return CompilerPassError(message, domain_error=envelope)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 def to_switcheroo_exception(err: SwitcherooDomainError) -> MLSwitcherooError:
@@ -344,7 +345,7 @@ def to_switcheroo_exception(err: SwitcherooDomainError) -> MLSwitcherooError:
       head_exc = to_switcheroo_exception(batch.head)
       return type(head_exc)(msg, domain_error=err)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 @typing.overload
@@ -373,7 +374,7 @@ def raise_switcheroo_boundary(res: Result[SwitcherooDomainError, _T]) -> _T:
     case Err(error=err):
       raise to_switcheroo_exception(err)
     case _ as unreachable:
-      typing.assert_never(unreachable)
+      assert_never(unreachable)
 
 
 __all__ = [

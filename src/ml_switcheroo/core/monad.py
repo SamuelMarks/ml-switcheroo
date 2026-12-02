@@ -350,7 +350,7 @@ class CompileM(typing.Generic[_Env, _T, _E]):
     return CompileM(_mapped_err)
 
   def and_then(self, fn: Callable[[_T], CompileM[_Env, _U, _E]]) -> CompileM[_Env, _U, _E]:
-    """Monadic bind (`>>=`): sequence `fn` on `Ok`, monoidally concatenating `DiagnosticLog`s.
+    """Monadic bind (``>>=``): sequence ``fn`` on ``Ok``, monoidally concatenating ``DiagnosticLog`` entries.
 
     Args:
         fn: Kleisli arrow `T -> CompileM[Env, U, E]`.
@@ -382,7 +382,7 @@ class CompileM(typing.Generic[_Env, _T, _E]):
     other: CompileM[_Env, _U, _E],
     fn: Callable[[_T, _U], _V],
   ) -> CompileM[_Env, _V, _E]:
-    """Applicative combination of `self` and `other` via `fn`, concatenating `DiagnosticLog`s.
+    """Applicative combination of ``self`` and ``other`` via ``fn``, concatenating ``DiagnosticLog`` entries.
 
     Args:
         other: Second `CompileM` computation.
@@ -403,7 +403,7 @@ def kleisli_pipeline(
       steps: Ordered sequence of monadic pass functions.
 
   Returns:
-      Composed Kleisli arrow threading values and `DiagnosticLog`s across all steps.
+      Composed Kleisli arrow threading values and ``DiagnosticLog`` entries across all steps.
   """
   frozen_steps = tuple(steps)
 

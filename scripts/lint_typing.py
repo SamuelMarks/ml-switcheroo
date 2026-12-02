@@ -9,6 +9,7 @@ Enforces zero usage of:
 - Dynamic ``def __getattr__`` / ``async def __getattr__`` definitions
 - ``typing.Any``, ``typing_extensions.Any``, ``typing.Hashable``, ``collections.abc.Hashable``
 - ``typing.cast``, ``typing_extensions.cast``
+- Python 3.11+ ``typing.*`` symbols (``assert_never``, ``Self``, ``Never``, ``Unpack``, ``Required``, ``NotRequired``, ``TypeVarTuple``, ``LiteralString``, ``override``, ``ReadOnly``, ``TypeIs``, ``TypeAliasType``) and multi-base ``typing.TypedDict`` subclasses (must use ``typing_extensions`` for Python 3.10 compatibility)
 - Standalone ``except AttributeError:`` and ``contextlib.suppress(AttributeError)`` duck-typing probes
 - Module or symbol import aliases attempting to disguise any of the above
 - ``# type: ignore`` comments
@@ -73,6 +74,22 @@ _FORBIDDEN_DUNDER_DEFS: frozenset[str] = frozenset(
 
 _TYPING_MODULES: frozenset[str] = frozenset({"typing", "typing_extensions", "collections.abc"})
 _FORBIDDEN_TYPING_NAMES: frozenset[str] = frozenset({"Any", "cast", "Hashable"})
+_STDLIB_TYPING_311_ONLY: frozenset[str] = frozenset(
+  {
+    "LiteralString",
+    "Never",
+    "NotRequired",
+    "ReadOnly",
+    "Required",
+    "Self",
+    "TypeAliasType",
+    "TypeIs",
+    "TypeVarTuple",
+    "Unpack",
+    "assert_never",
+    "override",
+  }
+)
 _FORBIDDEN_BARE_NAMES: frozenset[str] = frozenset({"Any", "object", "Hashable"})
 _MOCK_MODULES: frozenset[str] = frozenset({"unittest.mock", "mock"})
 
@@ -101,6 +118,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
       forbidden_aliases: Set of local identifiers bound to forbidden imported symbols.
       attr_error_aliases: Set of local identifiers bound to ``AttributeError``.
       suppress_aliases: Set of local identifiers bound to ``contextlib.suppress``.
+      stdlib_typeddict_aliases: Set of local identifiers bound to ``typing.TypedDict``.
   """
 
   def __init__(self, file_path: Path) -> None:
@@ -116,6 +134,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     self.forbidden_aliases: set[str] = set()
     self.attr_error_aliases: set[str] = {"AttributeError"}
     self.suppress_aliases: set[str] = set()
+    self.stdlib_typeddict_aliases: set[str] = set()
 
   def _record(self, lineno: int, col_offset: int, message: str) -> None:
     """Record a lint violation.
@@ -206,6 +225,50 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         self._record(node.lineno, node.col_offset, f"Forbidden import '{prefix}.{alias.name}'")
         self.forbidden_aliases.add(alias.asname or alias.name)
 
+  def _handle_typing_import_from(self, node: ast.ImportFrom, module: str) -> None:
+    """Check typing-module imports and track stdlib ``typing.TypedDict`` aliases.
+
+    Args:
+        node: ImportFrom AST node.
+        module: Canonical typing module name.
+    """
+    self._record_forbidden_aliases(node, module, _FORBIDDEN_TYPING_NAMES)
+    if module == "typing":
+      self._record_forbidden_aliases(node, "typing", _STDLIB_TYPING_311_ONLY)
+      for alias in node.names:
+        if alias.name == "TypedDict":
+          self.stdlib_typeddict_aliases.add(alias.asname or "TypedDict")
+
+  def _is_stdlib_typeddict_base(self, base: ast.expr) -> bool:
+    """Return whether ``base`` references stdlib ``typing.TypedDict`` directly or via alias.
+
+    Args:
+        base: Base-class AST expression node.
+
+    Returns:
+        ``True`` when ``base`` resolves to ``typing.TypedDict``.
+    """
+    if isinstance(base, ast.Name):
+      return base.id in self.stdlib_typeddict_aliases
+    if isinstance(base, ast.Attribute):
+      return self._resolve_module_expr(base.value) == "typing" and base.attr == "TypedDict"
+    return False
+
+  @override
+  def visit_ClassDef(self, node: ast.ClassDef) -> None:
+    """Ban multi-base ``typing.TypedDict`` subclasses that fail at runtime on Python 3.10.
+
+    Args:
+        node: ``ClassDef`` AST node.
+    """
+    if len(node.bases) > 1 and any(self._is_stdlib_typeddict_base(base) for base in node.bases):
+      self._record(
+        node.lineno,
+        node.col_offset,
+        "Forbidden multi-base 'typing.TypedDict' subclass; use 'typing_extensions.TypedDict' for Python 3.10",
+      )
+    self.generic_visit(node)
+
   @override
   def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
     """Check forbidden symbol imports and track module/symbol aliases (`from collections import abc as c`).
@@ -217,7 +280,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     if self.is_production:
       self._check_production_import_from(node, module)
     if module in _TYPING_MODULES:
-      self._record_forbidden_aliases(node, module, _FORBIDDEN_TYPING_NAMES)
+      self._handle_typing_import_from(node, module)
     elif module == "collections":
       for alias in node.names:
         if alias.name == "abc":
@@ -288,6 +351,32 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         return f"{parent}.{expr.attr}"
     return None
 
+  def _check_resolved_module_attr(self, node: ast.Attribute, resolved_mod: str | None) -> None:
+    """Check attribute references against resolved module names.
+
+    Args:
+        node: Attribute AST node.
+        resolved_mod: Canonical module path string if recognized, otherwise ``None``.
+    """
+    if resolved_mod in _TYPING_MODULES and node.attr in _FORBIDDEN_TYPING_NAMES:
+      self._record(node.lineno, node.col_offset, f"Forbidden reference '{resolved_mod}.{node.attr}'")
+    elif resolved_mod == "typing" and node.attr in _STDLIB_TYPING_311_ONLY:
+      self._record(
+        node.lineno,
+        node.col_offset,
+        f"Forbidden Python 3.11+ reference 'typing.{node.attr}'; use 'typing_extensions.{node.attr}'",
+      )
+    elif resolved_mod == "builtins" and node.attr in _FORBIDDEN_BUILTIN_CALLS:
+      self._record(node.lineno, node.col_offset, f"Forbidden builtin reference 'builtins.{node.attr}'")
+    elif resolved_mod in _OPERATOR_MODULES and node.attr in _FORBIDDEN_OPERATOR_NAMES:
+      self._record(
+        node.lineno,
+        node.col_offset,
+        f"Forbidden operator reflection reference '{resolved_mod}.{node.attr}'",
+      )
+    elif resolved_mod == "inspect" and node.attr == "getattr_static":
+      self._record(node.lineno, node.col_offset, "Forbidden reflection reference 'inspect.getattr_static'")
+
   @override
   def visit_Attribute(self, node: ast.Attribute) -> None:
     """Check forbidden typing/builtin/operator references (including aliases) and dunder attributes.
@@ -305,19 +394,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
       if not is_super_dunder:
         self._record(node.lineno, node.col_offset, f"Forbidden dunder attribute access '.{node.attr}'")
     else:
-      resolved_mod = self._resolve_module_expr(node.value)
-      if resolved_mod in _TYPING_MODULES and node.attr in _FORBIDDEN_TYPING_NAMES:
-        self._record(node.lineno, node.col_offset, f"Forbidden reference '{resolved_mod}.{node.attr}'")
-      elif resolved_mod == "builtins" and node.attr in _FORBIDDEN_BUILTIN_CALLS:
-        self._record(node.lineno, node.col_offset, f"Forbidden builtin reference 'builtins.{node.attr}'")
-      elif resolved_mod in _OPERATOR_MODULES and node.attr in _FORBIDDEN_OPERATOR_NAMES:
-        self._record(
-          node.lineno,
-          node.col_offset,
-          f"Forbidden operator reflection reference '{resolved_mod}.{node.attr}'",
-        )
-      elif resolved_mod == "inspect" and node.attr == "getattr_static":
-        self._record(node.lineno, node.col_offset, "Forbidden reflection reference 'inspect.getattr_static'")
+      self._check_resolved_module_attr(node, self._resolve_module_expr(node.value))
     self.generic_visit(node)
 
   @override

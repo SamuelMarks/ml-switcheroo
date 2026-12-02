@@ -137,7 +137,7 @@ class ControlFlowGraph:
         start_block: Optional block to begin traversal from (defaults to `self.entry_block`).
 
     Returns:
-        Ordered list of reachable `BasicBlock`s in DFS pre-order.
+        Ordered list of reachable ``BasicBlock`` instances in DFS pre-order.
 
     Raises:
         ValueError: If no `start_block` is provided and `self.entry_block` is `None`.

@@ -2,12 +2,13 @@
 
 Replaces ad-hoc in-place dictionary clobbering with purely functional,
 associative, and unital knowledge-base composition:
-- `TRAIT_OVERLAY_SEMIGROUP`: Granular `Semigroup[FrameworkTraits]` combining
-  `structural_traits`, `plugin_traits`, `tiers`, `stateful_call`, `rng_seed_methods`,
-  and `magic_args` without clobbering sibling fields.
-- `KNOWLEDGE_OVERLAY_MONOID`: Associative `Monoid[KnowledgeOverlay]` resolving
-  operation envelope conflicts deterministically via `(ORD_SEMANTIC_TIER, explicit_flag, arity)`
-  while uniting per-framework `variants` maps left-to-right.
+
+- ``TRAIT_OVERLAY_SEMIGROUP``: Granular ``Semigroup[FrameworkTraits]`` combining
+  ``structural_traits``, ``plugin_traits``, ``tiers``, ``stateful_call``, ``rng_seed_methods``,
+  and ``magic_args`` without clobbering sibling fields.
+- ``KNOWLEDGE_OVERLAY_MONOID``: Associative ``Monoid[KnowledgeOverlay]`` resolving
+  operation envelope conflicts deterministically via ``(ORD_SEMANTIC_TIER, explicit_flag, arity)``
+  while uniting per-framework ``variants`` maps left-to-right.
 """
 
 from __future__ import annotations
