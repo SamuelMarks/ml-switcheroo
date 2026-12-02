@@ -83,6 +83,20 @@ jobs:
           python scripts/validate_snapshot_grounding.py --strict
           python scripts/validate_odl_json.py
 
+      - name: Build Wheel
+        if: matrix.python-version == '3.12'
+        run: |
+          rm -rf dist
+          uv build --wheel
+
+      - name: Upload Wheel Artifact
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.whl
+          archive: false
+          if-no-files-found: error
+
 # This code works but is disabled as I'm doing manual doc releases:
 #
 #      - name: Doc build
