@@ -178,3 +178,76 @@ def forward(x):
   )
   out_t = ex.execute_module(early_ret_mod)
   assert out_t.shape == (6, 4)
+
+
+def test_symbolic_loop_bound_lifting_and_lowering_helpers() -> None:
+  """Verify `unify_lifted_loop_bound_expr`, `resolve_lowering_loop_bound`, and `build_hydrated_forward_graph` loop bounds."""
+  from unittest.mock import patch
+
+  from ml_switcheroo_ir import Err, LogicalGraph, LogicalNode, Ok, SymBinaryOp, SymConst, SymVar
+
+  from ml_switcheroo.core.ir_bridge.lifting import (
+    ForwardGraphBuildRequest,
+    build_hydrated_forward_graph,
+    unify_lifted_loop_bound_expr,
+  )
+  from ml_switcheroo.core.ir_bridge.lowering import resolve_lowering_loop_bound
+
+  # Lifting loop bound helpers
+  assert unify_lifted_loop_bound_expr(4) == Ok(SymConst(4))
+  assert unify_lifted_loop_bound_expr(SymVar("B"), {"B": 5}) == Ok(SymConst(5))
+  assert unify_lifted_loop_bound_expr("2 * B", {"B": 3}) == Ok(SymConst(6))
+  assert isinstance(unify_lifted_loop_bound_expr(True), Err)
+  assert isinstance(unify_lifted_loop_bound_expr("??bad"), Err)
+  assert isinstance(unify_lifted_loop_bound_expr(-2), Err)
+
+  # Lowering loop bound helpers
+  assert resolve_lowering_loop_bound(5) == Ok(5)
+  assert resolve_lowering_loop_bound(SymVar("N"), {"N": 7}) == Ok(7)
+  poly_str = resolve_lowering_loop_bound("N + N")
+  assert isinstance(poly_str, Ok)
+  assert "2*N" in str(poly_str.value) or "2 * N" in str(poly_str.value)
+  div_str = resolve_lowering_loop_bound(SymBinaryOp("//", SymVar("N"), SymConst(2)))
+  assert isinstance(div_str, Ok)
+  assert isinstance(resolve_lowering_loop_bound(False), Err)
+  assert isinstance(resolve_lowering_loop_bound("??bad"), Err)
+  assert isinstance(resolve_lowering_loop_bound(-1), Err)
+
+  # Hydrated forward graph resolving `loop_trip_expr` via `resolve_symbolic_bounds`
+  code = "def f(x):\n    return x\n"
+  mod = cst.parse_module(code)
+  seeded_graph = LogicalGraph(
+    nodes={
+      "x": LogicalNode(id="x", op_type="Input", shape_metadata=("B", 4)),
+      "loop0": LogicalNode(
+        id="loop0",
+        op_type="Loop",
+        inputs=["x"],
+        shape_metadata=("B", 4),
+        attributes={"loop_trip_expr": "2 * B"},
+      ),
+      "loop_sym": LogicalNode(
+        id="loop_sym",
+        op_type="Loop",
+        inputs=["x"],
+        shape_metadata=(3, 4),
+        attributes={"loop_trip_expr": "2 * C"},
+      ),
+    }
+  )
+  seeded_graph.add_edge("x", "loop0")
+  seeded_graph.inputs = ["x"]
+  seeded_graph.outputs = ["loop0"]
+  with patch("ml_switcheroo.core.ir_bridge.lifting._extract_initial_forward_graph", return_value=seeded_graph):
+    built, _ = build_hydrated_forward_graph(
+      ForwardGraphBuildRequest(
+        code=code,
+        tree=mod,
+        input_shapes=[(3, 4)],
+        output_shape=(3, 4),
+        dtype="float32",
+        config=RuntimeConfig(source_framework="torch", target_framework="jax"),
+        observed_shapes={"loop0": [3, 4]},
+      )
+    )
+    assert built.nodes["loop0"].attributes.get("loop_trip_count") == 6

@@ -178,11 +178,8 @@ def _inject_method_receiver(
   Returns:
       True if the receiver expression was injected into ``found_args``, False otherwise.
   """
-  is_method_call = isinstance(original_node.func, cst.Attribute)
-  if isinstance(original_node.func, cst.Attribute) and is_module_alias_fn(original_node.func.value):
-    is_method_call = False
-
-  if not is_method_call:
+  func = original_node.func
+  if not isinstance(func, cst.Attribute) or is_module_alias_fn(func.value):
     return False
 
   if std_args_order:
@@ -196,11 +193,11 @@ def _inject_method_receiver(
           arg_provided = True
           break
 
-    if not arg_provided and isinstance(original_node.func, cst.Attribute):
-      found_args[first_std_arg] = cst.Arg(value=original_node.func.value)
+    if not arg_provided:
+      found_args[first_std_arg] = cst.Arg(value=func.value)
       return True
-  elif isinstance(original_node.func, cst.Attribute):
-    extra_args.append(cst.Arg(value=original_node.func.value))
+  else:
+    extra_args.append(cst.Arg(value=func.value))
 
   return False
 

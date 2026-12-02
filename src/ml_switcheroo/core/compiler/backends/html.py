@@ -11,6 +11,8 @@ extension (`ml_switcheroo.sphinx_ext`) and not an artifact produced by this back
 
 import typing
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
 from ml_switcheroo.core.compiler.ir import (
@@ -50,6 +52,7 @@ class HtmlBackend(CompilerBackend):
     """
     super().__init__(semantics=semantics)
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into an HTML string document.
 

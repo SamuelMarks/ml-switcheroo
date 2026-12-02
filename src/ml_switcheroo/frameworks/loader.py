@@ -67,7 +67,7 @@ def load_definitions(framework: str) -> dict[str, StandardMap]:
   """
   try:
     file_path = _resolve_resource_file(framework)
-  except (ImportError, ModuleNotFoundError, OSError, TypeError, RuntimeError):
+  except (OSError, TypeError, RuntimeError):
     return {}
   if not file_path.is_file():
     return {}
@@ -100,5 +100,5 @@ def get_definitions_path(framework: str) -> Path:
   try:
     fp = importlib.resources.files("ml_ecosystem_snapshots.snapshots").joinpath(f"{framework}.json")
     return Path(str(fp))
-  except (ImportError, ModuleNotFoundError, OSError, TypeError, ValueError, AttributeError, RuntimeError):
+  except (OSError, TypeError, ValueError, AttributeError, RuntimeError):
     return Path(f"{framework}.json")

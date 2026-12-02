@@ -9,7 +9,8 @@ from __future__ import annotations
 import typing
 
 import libcst as cst
-from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider
+from libcst.metadata import CodeRange, MetadataWrapper, PositionProvider, ProviderT
+from typing_extensions import override
 
 from ml_switcheroo.core.runtime_models import (
   BranchResolutionRecord,
@@ -67,9 +68,13 @@ _BINARY_FUNC_OPS: dict[str, typing.Callable[[OnDeviceTraceTensor, OnDeviceTraceT
 
 
 class _ForwardSymbolicExecutor(cst.CSTVisitor):
-  """Line-accurate CST evaluator that executes forward statements on ``OnDeviceTraceTensor``."""
+  """Line-accurate CST evaluator that executes forward statements on ``OnDeviceTraceTensor``.
 
-  METADATA_DEPENDENCIES = (PositionProvider,)
+  Attributes:
+      METADATA_DEPENDENCIES: Required LibCST metadata provider tuple (`PositionProvider`).
+  """
+
+  METADATA_DEPENDENCIES: typing.ClassVar[typing.Collection[ProviderT]] = (PositionProvider,)
 
   def __init__(
     self,
@@ -596,6 +601,7 @@ class _ForwardSymbolicExecutor(cst.CSTVisitor):
         self.env = env
         self.found: list[list[int]] = []
 
+      @override
       def visit_Name(self, node: cst.Name) -> None:
         """Record tensor shape if ``node.value`` is in ``self.env``.
 

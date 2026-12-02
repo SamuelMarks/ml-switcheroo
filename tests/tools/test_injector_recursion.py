@@ -1,6 +1,7 @@
 """Test suite for the Injector Recursion module."""
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.tools.injector_fw import convert_to_cst_literal
 
@@ -31,6 +32,7 @@ def test_primitive_recursion() -> None:
   class CustomObj:
     """Custom obj."""
 
+    @override
     def __str__(self) -> str:
       """Str.
 

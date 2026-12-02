@@ -15,6 +15,7 @@ import dataclasses
 import typing
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.hooks import get_hook
@@ -40,6 +41,7 @@ def _is_loop_return(
 class AuxiliaryPass(RewriterPass):
   """Pas dealing with auxiliary syntax constructs: decorators and control flow."""
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Execute the auxiliary transformation logic.
 
@@ -163,6 +165,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     """
     self.context.current_stmt_warnings.append(reason)
 
+  @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
     """Push enclosing class name onto `self.context`'s lexical environment stack.
 
@@ -175,6 +178,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, enclosing_class_name=node.name.value))
     return True
 
+  @override
   def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
     """Pop enclosing class lexical environment symmetrically.
 
@@ -189,6 +193,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     self.context.pop_lexical_env()
     return updated_node
 
+  @override
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
     """Push an isolated per-statement diagnostic scope.
 
@@ -202,6 +207,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     self.context.enter_statement_scope()
     return True
 
+  @override
   def leave_SimpleStatementLine(
     self,
     original_node: cst.SimpleStatementLine,
@@ -231,6 +237,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
 
   # --- Decorator Logic ---
 
+  @override
   def leave_Decorator(
     self, original_node: cst.Decorator, updated_node: cst.Decorator
   ) -> cst.Decorator | cst.RemovalSentinel:
@@ -285,6 +292,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
 
   # --- Control Flow Logic ---
 
+  @override
   def leave_For(
     self, original_node: cst.For, updated_node: cst.For
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:

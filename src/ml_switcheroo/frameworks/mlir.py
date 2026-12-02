@@ -4,14 +4,18 @@ Provides pure `DialectIdentity` and `SemanticSpecProvider` metadata for MLIR
 without fake Python runtime, RNG, or weight checkpoint stubs.
 """
 
+from ml_ecosystem_snapshots.models import GhostMlirRef
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.frameworks.base import (
   CapabilityBearingDialect,
   DialectCapabilities,
   FrameworkAdapter,
+  FrameworkSnapshot,
   InitMode,
   OperationDef,
+  SnapshotBackedAdapter,
   StandardMap,
   register_framework,
 )
@@ -35,9 +39,26 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
   _mode: InitMode = InitMode.GHOST
 
   def __init__(self) -> None:
-    """Initialize the MLIR framework adapter."""
+    """Initialize the MLIR framework adapter with optional `FrameworkSnapshot` backing."""
+    self._snapshot = SnapshotBackedAdapter("mlir", is_live_available=False)
+    self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  def get_operation_specs(self) -> dict[str, GhostMlirRef]:
+    """Return Ghost Protocol v2 `GhostMlirRef` (`domain_type` `'mlir'` or `'operation'`) records.
+
+    Returns:
+        Dictionary mapping MLIR operation names to `GhostMlirRef` models.
+    """
+    if self._snapshot_data is None:
+      return {}
+    out: dict[str, GhostMlirRef] = {}
+    for ref in self._snapshot_data.mlir_operations():
+      out[ref.name] = ref
+      out[ref.api_path or ref.name] = ref
+    return out
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return empty runtime `DialectCapabilities` witness bundle for MLIR.
 
@@ -47,6 +68,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return DialectCapabilities()
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Identify the semantic tiers supported by the MLIR adapter.
 
@@ -56,6 +78,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return [SemanticTier.ARRAY_API, SemanticTier.NEURAL]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Return the structural traits configuration for MLIR.
 
@@ -65,6 +88,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return StructuralTraits()
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Return the plugin traits configuration for MLIR.
 
@@ -74,6 +98,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Load and return operation definitions registered for MLIR.
 
@@ -83,6 +108,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return load_definitions("mlir")
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get inline `OperationDef` specifications for MLIR.
 
@@ -91,6 +117,7 @@ class MlirAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """
     return {}
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Retrieve documentation URL for a specific MLIR API call.
 
@@ -117,6 +144,7 @@ sw.module {
     }
 }"""
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Return tiered examples mapped to individual semantic tiers.
 

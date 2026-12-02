@@ -7,6 +7,7 @@ produced by `runtime_tracer` when executing models on-device via `zero-*` and
 
 import libcst as cst
 from pydantic import BaseModel, ConfigDict, Field
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 
@@ -274,6 +275,7 @@ class InputShapeInferenceVisitor(cst.CSTVisitor):
     self.declared_layers: dict[str, DeclaredLayerSpec] = {}
     self._in_init: bool = False
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
     """Inspect function definitions for `__init__`/`setup` or shape annotations.
 
@@ -295,6 +297,7 @@ class InputShapeInferenceVisitor(cst.CSTVisitor):
           self.inferred_shape = dims
     return True
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef) -> None:
     """Reset `__init__`/`setup` state upon leaving a function definition.
 
@@ -304,6 +307,7 @@ class InputShapeInferenceVisitor(cst.CSTVisitor):
     if original_node.name.value in ("__init__", "setup"):
       self._in_init = False
 
+  @override
   def visit_Assign(self, node: cst.Assign) -> bool:
     """Inspect `self.<layer> = <LayerCall>(...)` assignments inside `__init__`/`setup`.
 
@@ -325,6 +329,7 @@ class InputShapeInferenceVisitor(cst.CSTVisitor):
         self._record_layer_call(layer_name, node.value)
     return True
 
+  @override
   def visit_Call(self, node: cst.Call) -> bool:
     """Inspect `self.create_child('<layer>', <LayerCall>(...))` calls in Praxis `setup`.
 

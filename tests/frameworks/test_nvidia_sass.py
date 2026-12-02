@@ -4,6 +4,7 @@ import typing
 
 from ml_switcheroo_ir import Err
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.frameworks.base import (
   DialectCapabilities,
@@ -86,6 +87,7 @@ def test_nvidia_sass_parse_bra_single_part() -> None:
   class MockLine(str):
     """Mock line string that returns length 1 on `BRA ` split."""
 
+    @override
     def strip(self, chars: str | None = None) -> "MockLine":
       """Return `self` unchanged on `strip`.
 
@@ -97,6 +99,7 @@ def test_nvidia_sass_parse_bra_single_part() -> None:
       """
       return self
 
+    @override
     def split(self, sep: str | None = None, maxsplit: typing.SupportsIndex = -1) -> list[str]:
       """Split with special case for `BRA ` delimiter.
 
@@ -114,6 +117,7 @@ def test_nvidia_sass_parse_bra_single_part() -> None:
   class MockSass(str):
     """Mock SASS input string."""
 
+    @override
     def splitlines(self, keepends: bool = False) -> list[str]:
       """Split into lines returning `MockLine`.
 

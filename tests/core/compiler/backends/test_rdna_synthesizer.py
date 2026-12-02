@@ -9,6 +9,7 @@ import libcst as cst
 import pytest
 from ml_switcheroo_ir import AttributeValue
 from pydantic import JsonValue
+from typing_extensions import override
 
 import ml_switcheroo.core.compiler.backends.rdna.synthesizer as synth_mod
 from ml_switcheroo.core.compiler.backends.rdna.synthesizer import RdnaBackend, RdnaSynthesizer
@@ -29,7 +30,11 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 class _RawRdnaOperand(RdnaOperand):
-  """Custom `RdnaOperand` emitting a raw string for `to_python` operand sanitization tests."""
+  """Custom `RdnaOperand` emitting a raw string for `to_python` operand sanitization tests.
+
+  Attributes:
+      raw: Configured `str` attribute on `_RawRdnaOperand`.
+  """
 
   raw: str = ""
 
@@ -41,6 +46,7 @@ class _RawRdnaOperand(RdnaOperand):
     """
     super().__init__(raw=raw)
 
+  @override
   def __str__(self) -> str:
     """Return `self.raw`.
 
@@ -49,6 +55,7 @@ class _RawRdnaOperand(RdnaOperand):
     """
     return self.raw
 
+  @override
   def to_text(self) -> str:
     """Return `self.raw`.
 

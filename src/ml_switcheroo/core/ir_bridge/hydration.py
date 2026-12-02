@@ -7,11 +7,30 @@ from __future__ import annotations
 
 import contextlib
 
-from ml_switcheroo_ir import LogicalGraph, LogicalNode, TensorSpec
+from ml_switcheroo_ir import LogicalGraph, LogicalNode, Ok, SymConst, SymExpr, SymPiecewise, TensorSpec
+from ml_switcheroo_ir.shapes import parse_symbolic_expr_result, resolve_symbolic_bounds
 
 from ml_switcheroo.core.ir_bridge.proxy_tracing import _resolve_ir_dtype
-from ml_switcheroo.core.runtime_models import NodeRuntimeTelemetry, RuntimeTraceReport
+from ml_switcheroo.core.runtime_models import BranchResolutionRecord, NodeRuntimeTelemetry, RuntimeTraceReport
 from ml_switcheroo.core.runtime_tensor import _prod
+
+
+def build_branch_condition_sym_expr(record: BranchResolutionRecord) -> SymExpr:
+  """Construct a closed `SymPiecewise` expression representing a traced dynamic branch condition.
+
+  Args:
+      record: `BranchResolutionRecord` capturing `condition_src` and `taken_branch`.
+
+  Returns:
+      Simplified `SymExpr` (`SymConst(1)` / `SymConst(0)` or `SymPiecewise` AST).
+  """
+  taken_node = SymConst(1 if record.taken_branch == "true" else 0)
+  untaken_node = SymConst(0 if record.taken_branch == "true" else 1)
+  parsed = parse_symbolic_expr_result(record.condition_src.strip())
+  cond = parsed.value if isinstance(parsed, Ok) else (record.taken_branch == "true")
+  piecewise = SymPiecewise(cases=[(cond, taken_node)], default=untaken_node)
+  simplified = piecewise.simplify()
+  return simplified if isinstance(simplified, (SymConst, SymPiecewise)) else taken_node
 
 
 def _format_node_runtime_comment(
@@ -229,5 +248,19 @@ def hydrate_graph_with_runtime_trace(
       dynamic_reason=matched_tel.dynamic_reason if matched_tel is not None else None,
     )
 
+  if trace.resolved_branches:
+    branch_exprs = [str(build_branch_condition_sym_expr(rec)) for rec in trace.resolved_branches]
+    for out_id in graph.outputs:
+      if out_id in graph.nodes:
+        graph.nodes[out_id].attributes["branch_conditions"] = branch_exprs
 
-__all__ = ["_format_node_runtime_comment", "hydrate_graph_with_runtime_trace"]
+  observed_telemetry = {nid: list(tel.output_shape) for nid, tel in trace.node_telemetry.items()}
+  if observed_telemetry:
+    resolve_symbolic_bounds(graph, observed_telemetry)
+
+
+__all__ = [
+  "_format_node_runtime_comment",
+  "build_branch_condition_sym_expr",
+  "hydrate_graph_with_runtime_trace",
+]

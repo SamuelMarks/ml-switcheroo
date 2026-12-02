@@ -12,6 +12,7 @@ Enforces zero usage of:
 - Standalone ``except AttributeError:`` and ``contextlib.suppress(AttributeError)`` duck-typing probes
 - Module or symbol import aliases attempting to disguise any of the above
 - ``# type: ignore`` comments
+- ``# pragma: no cover`` comments inside production ``src/``, ``scripts/``, and ``docs/`` files
 """
 
 import ast
@@ -20,6 +21,8 @@ import sys
 import tokenize
 from pathlib import Path
 from typing import Sequence
+
+from typing_extensions import override
 
 _FORBIDDEN_BUILTIN_CALLS: frozenset[str] = frozenset(
   {
@@ -139,6 +142,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
       )
     self.generic_visit(node)
 
+  @override
   def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
     """Check synchronous function definitions for ``__getattr__`` / ``__getattribute__``.
 
@@ -147,6 +151,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     """
     self._check_func_def(node)
 
+  @override
   def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
     """Check asynchronous function definitions for ``__getattr__`` / ``__getattribute__``.
 
@@ -155,6 +160,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     """
     self._check_func_def(node)
 
+  @override
   def visit_Import(self, node: ast.Import) -> None:
     """Record module aliases (`import typing as t`, `import builtins as b`, `import collections.abc as cabc`).
 
@@ -200,6 +206,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         self._record(node.lineno, node.col_offset, f"Forbidden import '{prefix}.{alias.name}'")
         self.forbidden_aliases.add(alias.asname or alias.name)
 
+  @override
   def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
     """Check forbidden symbol imports and track module/symbol aliases (`from collections import abc as c`).
 
@@ -245,6 +252,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
       return self._resolve_module_expr(expr.value) == "builtins" and expr.attr == "AttributeError"
     return False
 
+  @override
   def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
     """Ban standalone ``except AttributeError:`` blocks used as ``hasattr`` substitutes.
 
@@ -280,6 +288,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         return f"{parent}.{expr.attr}"
     return None
 
+  @override
   def visit_Attribute(self, node: ast.Attribute) -> None:
     """Check forbidden typing/builtin/operator references (including aliases) and dunder attributes.
 
@@ -311,6 +320,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         self._record(node.lineno, node.col_offset, "Forbidden reflection reference 'inspect.getattr_static'")
     self.generic_visit(node)
 
+  @override
   def visit_Call(self, node: ast.Call) -> None:
     """Check direct calls to forbidden builtins, operator helpers, dunder invocations, and ``suppress(AttributeError)``.
 
@@ -353,6 +363,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
           self._record(node.lineno, node.col_offset, f"Forbidden direct dunder method call '.{attr}()'")
     self.generic_visit(node)
 
+  @override
   def visit_Name(self, node: ast.Name) -> None:
     """Check bare ``Any``, ``object``, ``Hashable``, and aliased forbidden symbol references.
 
@@ -380,28 +391,31 @@ def check_source(source: str, file_path: Path) -> list[str]:
 
   tokens = tokenize.generate_tokens(io.StringIO(source).readline)
   for tok in tokens:
-    if tok.type == tokenize.COMMENT and "type: ignore" in tok.string:
-      visitor._record(tok.start[0], tok.start[1], "Forbidden '# type: ignore' comment")
+    if tok.type == tokenize.COMMENT:
+      if "type: ignore" in tok.string:
+        visitor._record(tok.start[0], tok.start[1], "Forbidden '# type: ignore' comment")
+      if visitor.is_production and "pragma: no cover" in tok.string:
+        visitor._record(tok.start[0], tok.start[1], "Forbidden '# pragma: no cover' comment in production code")
 
   return visitor.violations
 
 
 def collect_python_files(paths: Sequence[str | Path]) -> list[Path]:
-  """Resolve file and directory arguments into sorted Python file paths.
+  """Resolve file and directory arguments into sorted Python (``.py`` and ``.pyi``) file paths.
 
   Args:
       paths: Sequence of file or directory path strings or Path objects.
 
   Returns:
-      Sorted list of ``.py`` files.
+      Sorted list of ``.py`` and ``.pyi`` files.
   """
   collected: list[Path] = []
   for raw in paths:
     path = Path(raw)
-    if path.is_file() and path.suffix == ".py":
+    if path.is_file() and path.suffix in (".py", ".pyi"):
       collected.append(path)
     elif path.is_dir():
-      collected.extend(sorted(path.rglob("*.py")))
+      collected.extend(sorted((*path.rglob("*.py"), *path.rglob("*.pyi"))))
   return sorted(set(collected))
 
 
@@ -409,13 +423,13 @@ def main(argv: Sequence[str] | None = None) -> int:
   """Run the AST typing and anti-reflection linter across target paths.
 
   Args:
-      argv: Command-line arguments (defaults to ``src``, ``scripts``, ``docs``, ``tests``).
+      argv: Command-line arguments (defaults to ``src``, ``scripts``, ``docs``, ``tests``, ``typings``).
 
   Returns:
       Exit code (0 if clean, 1 if violations found).
   """
   args = list(argv) if argv is not None else sys.argv[1:]
-  targets = args if args else ["src", "scripts", "docs", "tests"]
+  targets = args if args else ["src", "scripts", "docs", "tests", "typings"]
   files = collect_python_files(targets)
 
   all_violations: list[str] = []

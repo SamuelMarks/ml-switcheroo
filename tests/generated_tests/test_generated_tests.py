@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+from typing_extensions import override
+
 
 def test_generator_empty_semantics(tmp_path: Path) -> None:
   """Verify TestCaseGenerator does not emit an output file when given empty semantics.
@@ -29,6 +31,7 @@ def test_templates_exception() -> None:
     def __init__(self) -> None:
       """Initialize test helper."""
 
+    @override
     def get_test_template(self, fw: str) -> dict[str, str] | None:
       """Execute `ValueError` to support get test template in generated tests tests.
 
@@ -37,6 +40,9 @@ def test_templates_exception() -> None:
 
       Returns:
           Resulting `dict[str, str] | None` from get test template.
+
+      Raises:
+          ValueError: Raised intentionally during `get_test_template` test execution.
       """
       raise ValueError("fail")
 
@@ -172,6 +178,7 @@ def test_templates_is_static_arg() -> None:
     def __init__(self) -> None:
       """Initialize test helper."""
 
+    @override
     def get_test_template(self, fw: str) -> dict[str, str] | None:
       """Execute `get_test_template` on `GoodManager` for generated tests tests.
 

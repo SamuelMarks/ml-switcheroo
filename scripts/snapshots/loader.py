@@ -1,6 +1,6 @@
 """Snapshot finding and loading utilities."""
 
-import importlib
+import ast
 import importlib.resources
 import json
 import re
@@ -8,51 +8,15 @@ import sys
 import typing
 from pathlib import Path
 
+from ml_ecosystem_snapshots import (
+  STUB_MODULE_PRETTY,
+  TYPE_STR_SANITIZE_ENDO,
+  EnvelopeAndHydratedPhase,
+  ProvenSnapshot,
+)
+from ml_ecosystem_snapshots.grounding.engine import GroundingEngine as GroundingEngine
+from ml_ecosystem_snapshots.models import SnapshotEnvelope
 from pydantic import JsonValue
-
-
-class GroundingEngineProtocol(typing.Protocol):
-  """Protocol for GroundingEngine from ml_ecosystem_snapshots."""
-
-  def has_symbol(self, target: str, symbol: str) -> bool:
-    """Check if symbol exists in target snapshot.
-
-    Args:
-        target: Target framework identifier.
-        symbol: Symbol path to check.
-
-    Returns:
-        True if symbol exists in snapshot.
-    """
-    ...
-
-  def suggest_closest_symbol(self, target: str, symbol: str) -> str | None:
-    """Suggest closest matching symbol in target snapshot.
-
-    Args:
-        target: Target framework identifier.
-        symbol: Symbol path to match.
-
-    Returns:
-        Suggested symbol string or None.
-    """
-    ...
-
-
-class GroundingEngineCtorProtocol(typing.Protocol):
-  """Protocol for GroundingEngine constructor."""
-
-  def __call__(self, base_dirs: typing.Sequence[str | Path] | None = None) -> GroundingEngineProtocol:
-    """Construct a GroundingEngine instance.
-
-    Args:
-        base_dirs: Optional sequence of snapshot base directories.
-
-    Returns:
-        Constructed GroundingEngineProtocol instance.
-    """
-    ...
-
 
 _DTYPE_PREFIXES: dict[str, str] = {
   "torch": "torch",
@@ -399,51 +363,205 @@ def _augment_framework_aliases(fw: str, fw_snap: dict[str, dict[str, JsonValue]]
     )
 
 
-def _is_grounding_engine_ctor(
-  obj: GroundingEngineCtorProtocol | type | None,
-) -> typing.TypeGuard[GroundingEngineCtorProtocol]:
-  """Check if `obj` is a callable GroundingEngine constructor.
+def build_grounding_engine_from_proven(
+  snapshots: typing.Sequence[ProvenSnapshot[EnvelopeAndHydratedPhase]],
+  base_dirs: typing.Sequence[str | Path] | None = None,
+) -> GroundingEngine:
+  """Construct a `GroundingEngine` via `from_proven_snapshot` and `register_proven_snapshot`.
 
   Args:
-      obj: Candidate object.
+      snapshots: Sequence of hydrated/certified `ProvenSnapshot` instances to register.
+      base_dirs: Optional fallback directory sequence when `snapshots` is empty.
 
   Returns:
-      True if callable.
+      Configured `GroundingEngine` with all proven snapshots registered in memory.
   """
-  return callable(obj)
+  if not snapshots:
+    resolved_dirs = [str(d) for d in base_dirs] if base_dirs is not None else None
+    return GroundingEngine(base_dirs=resolved_dirs)
+  engine = GroundingEngine.from_proven_snapshot(snapshots[0])
+  for extra_snap in snapshots[1:]:
+    engine.register_proven_snapshot(extra_snap)
+  return engine
 
 
-def _resolve_grounding_engine() -> GroundingEngineCtorProtocol | None:
-  """Resolve GroundingEngine class from ml_ecosystem_snapshots package.
+def sanitize_snapshot_type_str(type_str: str) -> str:
+  """Normalize raw Python/C-extension type strings via `TYPE_STR_SANITIZE_ENDO`.
+
+  Args:
+      type_str: Raw annotation string.
 
   Returns:
-      The GroundingEngine class if resolvable, otherwise None.
+      Sanitized canonical type annotation string.
   """
-  import inspect
+  return str(TYPE_STR_SANITIZE_ENDO(type_str))
 
-  try:
-    mod = importlib.import_module("ml_ecosystem_snapshots.grounding.engine")
-    cls_obj = dict(inspect.getmembers(mod)).get("GroundingEngine")
-    if _is_grounding_engine_ctor(cls_obj):
-      return cls_obj
-  except (ImportError, AttributeError):
-    pass
 
-  try:
-    parent_src = Path(__file__).resolve().parent.parent.parent / "ml-ecosystem-snapshots" / "src"
-    if parent_src.exists() and str(parent_src) not in sys.path:
-      sys.path.insert(0, str(parent_src))
-    mod = importlib.import_module("ml_ecosystem_snapshots.grounding.engine")
-    cls_obj2 = dict(inspect.getmembers(mod)).get("GroundingEngine")
-    if _is_grounding_engine_ctor(cls_obj2):
-      return cls_obj2
-  except (ImportError, AttributeError):
-    pass
+def render_snapshot_stubs(envelope: SnapshotEnvelope) -> str:
+  """Render `.pyi` stub modules from `envelope` via `STUB_MODULE_PRETTY`.
 
+  Args:
+      envelope: Validated `SnapshotEnvelope` model.
+
+  Returns:
+      Deterministically formatted `.pyi` stub string.
+  """
+  return str(STUB_MODULE_PRETTY.render(envelope))
+
+
+def _ast_head_name(expr: ast.expr | None) -> str | None:
+  """Extract the root class/type identifier from a type annotation AST node.
+
+  Args:
+      expr: Optional AST expression node representing a base class or type annotation.
+
+  Returns:
+      Extracted identifier string (unwrapping ``Final[...]``), or ``None``.
+  """
+  if isinstance(expr, ast.Name):
+    return expr.id
+  if isinstance(expr, ast.Attribute):
+    return expr.attr
+  if isinstance(expr, ast.Subscript):
+    head = _ast_head_name(expr.value)
+    return _ast_head_name(expr.slice) if head == "Final" else head
   return None
 
 
-GroundingEngine: GroundingEngineCtorProtocol | None = _resolve_grounding_engine()
+def _index_ir_symbol(
+  ir_snap: dict[str, dict[str, JsonValue]],
+  mod_path: str,
+  qualified_suffix: str,
+) -> None:
+  """Register a grounded ``ml_switcheroo_ir`` symbol and its canonical aliases into ``ir_snap``.
+
+  Args:
+      ir_snap: Mutable flattened ``ir`` snapshot dictionary.
+      mod_path: Fully qualified ``ml_switcheroo_ir`` module path.
+      qualified_suffix: Symbol or ``Class.member`` suffix within ``mod_path``.
+  """
+  full_path = f"{mod_path}.{qualified_suffix}"
+  entry: dict[str, JsonValue] = {
+    "name": qualified_suffix,
+    "api_path": full_path,
+    "params": [],
+  }
+  ir_snap.setdefault(full_path, entry)
+  if mod_path == "ml_switcheroo_ir":
+    ir_snap.setdefault(qualified_suffix, entry)
+    ir_snap.setdefault(f"sw_ir.{qualified_suffix}", entry)
+    ir_snap.setdefault(f"ir.{qualified_suffix}", entry)
+
+
+def _collect_ir_class_def(
+  stmt: ast.ClassDef,
+  mod_path: str,
+  syms: set[str],
+  symbol_types: dict[tuple[str, str], str],
+  class_bases: dict[str, set[str]],
+  class_members: dict[str, set[str]],
+) -> None:
+  """Extract public methods, annotated fields, and base classes from an ``ast.ClassDef``.
+
+  Args:
+      stmt: Public class AST node.
+      mod_path: Enclosing module path.
+      syms: Mutable set of symbols declared in ``mod_path``.
+      symbol_types: Mutable mapping from ``(mod_path, symbol)`` to class name.
+      class_bases: Mutable mapping from class name to base class names.
+      class_members: Mutable mapping from class name to public member names.
+  """
+  syms.add(stmt.name)
+  symbol_types[(mod_path, stmt.name)] = stmt.name
+  bases = {b for base in stmt.bases if (b := _ast_head_name(base)) is not None}
+  class_bases.setdefault(stmt.name, set()).update(bases)
+  members = class_members.setdefault(stmt.name, set())
+  for item in stmt.body:
+    if isinstance(item, ast.FunctionDef) and not item.name.startswith("_"):
+      members.add(item.name)
+    elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name) and not item.target.id.startswith("_"):
+      members.add(item.target.id)
+
+
+def _collect_ir_module_stmt(
+  stmt: ast.stmt,
+  mod_path: str,
+  syms: set[str],
+  symbol_types: dict[tuple[str, str], str],
+  class_bases: dict[str, set[str]],
+  class_members: dict[str, set[str]],
+  reexports: dict[tuple[str, str], tuple[str, str]],
+) -> None:
+  """Process a single top-level AST statement inside an ``ml_switcheroo_ir`` module.
+
+  Args:
+      stmt: Top-level AST statement node.
+      mod_path: Enclosing ``ml_switcheroo_ir`` module path.
+      syms: Mutable set of symbols declared in ``mod_path``.
+      symbol_types: Mutable mapping from ``(mod_path, symbol)`` to class name.
+      class_bases: Mutable mapping from class name to base class names.
+      class_members: Mutable mapping from class name to public member names.
+      reexports: Mutable mapping from ``(dst_mod, bound_name)`` to ``(src_mod, orig_name)``.
+  """
+  if isinstance(stmt, ast.ClassDef) and not stmt.name.startswith("_"):
+    _collect_ir_class_def(stmt, mod_path, syms, symbol_types, class_bases, class_members)
+  elif isinstance(stmt, ast.FunctionDef) and not stmt.name.startswith("_"):
+    syms.add(stmt.name)
+  elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and not stmt.target.id.startswith("_"):
+    syms.add(stmt.target.id)
+    t_name = _ast_head_name(stmt.annotation)
+    if t_name is not None:
+      symbol_types[(mod_path, stmt.target.id)] = t_name
+  elif (
+    isinstance(stmt, ast.ImportFrom)
+    and stmt.level == 0
+    and stmt.module is not None
+    and stmt.module.startswith("ml_switcheroo_ir")
+  ):
+    for alias in stmt.names:
+      bound = alias.asname or alias.name
+      if not bound.startswith("_"):
+        syms.add(bound)
+        reexports[(mod_path, bound)] = (stmt.module, alias.name)
+
+
+def _index_ir_package_ast(ir_pkg_dir: Path, ir_snap: dict[str, dict[str, JsonValue]]) -> None:
+  """Parse ``ml_switcheroo_ir`` package modules via AST to index submodules, methods, and witness fields.
+
+  Args:
+      ir_pkg_dir: Filesystem root directory of the installed ``ml_switcheroo_ir`` package.
+      ir_snap: Mutable flattened ``ir`` snapshot dictionary.
+  """
+  class_members: dict[str, set[str]] = {}
+  class_bases: dict[str, set[str]] = {}
+  module_symbols: dict[str, set[str]] = {}
+  symbol_types: dict[tuple[str, str], str] = {}
+  reexports: dict[tuple[str, str], tuple[str, str]] = {}
+
+  for py_file in sorted(ir_pkg_dir.rglob("*.py")):
+    rel_parts = py_file.relative_to(ir_pkg_dir).with_suffix("").parts
+    mod_parts = ("ml_switcheroo_ir", *rel_parts[:-1]) if rel_parts[-1] == "__init__" else ("ml_switcheroo_ir", *rel_parts)
+    mod_path = ".".join(mod_parts)
+    syms = module_symbols.setdefault(mod_path, set())
+    tree = ast.parse(py_file.read_text(encoding="utf-8"))
+    for stmt in tree.body:
+      _collect_ir_module_stmt(stmt, mod_path, syms, symbol_types, class_bases, class_members, reexports)
+
+  for _ in range(4):
+    for cls_name, bases in class_bases.items():
+      for base_cls in bases:
+        class_members.setdefault(cls_name, set()).update(class_members.get(base_cls, set()))
+    for dst_key, src_key in reexports.items():
+      if dst_key not in symbol_types and src_key in symbol_types:
+        symbol_types[dst_key] = symbol_types[src_key]
+
+  for mod_path, syms in module_symbols.items():
+    for sym in syms:
+      _index_ir_symbol(ir_snap, mod_path, sym)
+      sym_cls = symbol_types.get((mod_path, sym))
+      if sym_cls is not None:
+        for member_name in class_members.get(sym_cls, set()):
+          _index_ir_symbol(ir_snap, mod_path, f"{sym}.{member_name}")
 
 
 def _hydrate_ir_snapshot(flat_snapshots: dict[str, dict[str, dict[str, JsonValue]]]) -> None:
@@ -459,46 +577,33 @@ def _hydrate_ir_snapshot(flat_snapshots: dict[str, dict[str, dict[str, JsonValue
   if sibling_ir_src.exists() and str(sibling_ir_src) not in sys.path:
     sys.path.insert(0, str(sibling_ir_src))
 
-  try:
-    import ml_switcheroo_ir
-    from ml_switcheroo_ir.schema.custom_ops import CUSTOM_OPS_REGISTRY
-    from ml_switcheroo_ir.schema.framework_registries import (
-      CHEX_REGISTRY,
-      GRAIN_REGISTRY,
-      OPTAX_REGISTRY,
-      ORBAX_REGISTRY,
-    )
-    from ml_switcheroo_ir.schema.onnx_registry import ONNX_REGISTRY
-  except ImportError:
-    return
+  import ml_switcheroo_ir
+  from ml_ecosystem_snapshots.frameworks.ir import collect_api
+  from ml_switcheroo_ir.schema.custom_ops import CUSTOM_OPS_REGISTRY
+  from ml_switcheroo_ir.schema.framework_registries import (
+    CHEX_REGISTRY,
+    GRAIN_REGISTRY,
+    OPTAX_REGISTRY,
+    ORBAX_REGISTRY,
+  )
+  from ml_switcheroo_ir.schema.ghost import SemanticTier
+  from ml_switcheroo_ir.schema.onnx_registry import ONNX_REGISTRY
 
   ir_snap = flat_snapshots.setdefault("ir", {})
 
-  try:
-    from ml_ecosystem_snapshots.frameworks.ir import collect_api
-    from ml_switcheroo_ir.schema.ghost import SemanticTier
-
-    for ref in collect_api(SemanticTier.ARRAY_API):
-      dumped: dict[str, JsonValue] = ref.model_dump()
-      api_path = str(dumped["api_path"])
-      name = str(dumped["name"])
-      ir_snap.setdefault(api_path, dumped)
-      ir_snap.setdefault(name, dumped)
-      ir_snap.setdefault(f"sw_ir.{name}", dumped)
-      ir_snap.setdefault(f"ir.{name}", dumped)
-  except ImportError:
-    pass
+  for ref in collect_api(SemanticTier.ARRAY_API):
+    dumped: dict[str, JsonValue] = ref.model_dump()
+    api_path = str(dumped["api_path"])
+    name = str(dumped["name"])
+    ir_snap.setdefault(api_path, dumped)
+    ir_snap.setdefault(name, dumped)
+    ir_snap.setdefault(f"sw_ir.{name}", dumped)
+    ir_snap.setdefault(f"ir.{name}", dumped)
 
   for export_name in ml_switcheroo_ir.__all__:
-    entry: dict[str, JsonValue] = {
-      "name": str(export_name),
-      "api_path": f"ml_switcheroo_ir.{export_name}",
-      "params": [],
-    }
-    ir_snap.setdefault(str(export_name), entry)
-    ir_snap.setdefault(f"ml_switcheroo_ir.{export_name}", entry)
-    ir_snap.setdefault(f"sw_ir.{export_name}", entry)
-    ir_snap.setdefault(f"ir.{export_name}", entry)
+    _index_ir_symbol(ir_snap, "ml_switcheroo_ir", str(export_name))
+
+  _index_ir_package_ast(Path(str(ml_switcheroo_ir.__file__)).resolve().parent, ir_snap)
 
   for op_name, schema in {
     **ONNX_REGISTRY,
@@ -794,7 +899,7 @@ def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path
   try:
     snap_res = importlib.resources.files("ml_ecosystem_snapshots.snapshots")
     dirs_to_search.append(Path(str(snap_res)))
-  except (ImportError, ModuleNotFoundError, TypeError):
+  except (TypeError, OSError):
     pass
   semantics_dir = repo_parent / "src" / "ml_switcheroo" / "semantics"
   if semantics_dir.exists():

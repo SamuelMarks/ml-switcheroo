@@ -57,6 +57,9 @@ def test_exact_match(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Returns:
         Resulting `types.ModuleType` from import side effect.
+
+    Raises:
+        ImportError: Raised intentionally during `import_side_effect` test execution.
     """
     if name == "mock_fw":
       return mod_root
@@ -91,6 +94,9 @@ def test_normalized_match(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Returns:
         Resulting `types.ModuleType` from side effect.
+
+    Raises:
+        ImportError: Raised intentionally during `side_effect` test execution.
     """
     if name == "mock_fw.nn":
       return mod_nn
@@ -176,6 +182,9 @@ def test_import_error_handled_gracefully(monkeypatch: pytest.MonkeyPatch) -> Non
 
     Returns:
         Resulting `types.ModuleType | None` from side effect.
+
+    Raises:
+        ImportError: Raised intentionally during `side_effect` test execution.
     """
     if name == "bad_mod":
       raise ImportError("Broken")
@@ -209,6 +218,9 @@ def test_fuzzy_match_import_error(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Returns:
         Resulting `types.ModuleType | None` from side effect.
+
+    Raises:
+        ImportError: Raised intentionally during `side_effect` test execution.
     """
     if name == "bad_mod":
       raise ImportError("Broken")
@@ -234,6 +246,9 @@ def test_fuzzy_match_no_candidates() -> None:
 
     Args:
         name: Identifier or operation name string.
+
+    Raises:
+        ImportError: Raised intentionally during `side_effect` test execution.
     """
     raise ImportError("Broken")
 

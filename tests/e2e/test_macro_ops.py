@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -31,6 +32,7 @@ class MacroSemantics(SemanticsManager):
     self._inject("Swish", ["x"], source="torch.swish", target_macro="{x} * jax.nn.sigmoid({x})")
     self._inject("Mish", ["x"], source="torch.mish", target_macro="{x} * jax.numpy.tanh(jax.nn.softplus({x}))")
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Gets all rng methods.
 
@@ -39,6 +41,7 @@ class MacroSemantics(SemanticsManager):
     """
     return set()
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Gets framework configuration.
 
@@ -67,6 +70,7 @@ class MacroSemantics(SemanticsManager):
     }
     self._reverse_index[source] = (name, self.data[name])
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get definition.
 
@@ -78,6 +82,7 @@ class MacroSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, aid: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve_variant.
 

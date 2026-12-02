@@ -80,10 +80,10 @@ Operations are authored as atomic YAML files conforming to the **Operation Defin
 
 ### 1. Exporting Schema
 
-Export the official JSON Schema to validate YAML files during authoring or configure LLM generation constraints:
+Export the official `OperationDef` JSON Schema to validate YAML/JSON files during authoring or configure LLM generation constraints:
 
 ```bash
-ml_switcheroo schema > src/ml_switcheroo/semantics/schema.json
+ml_switcheroo schema > odl_schema.json
 ```
 
 ### 2. Suggesting Unmapped APIs
@@ -167,24 +167,27 @@ python3 scripts/audit_against_snapshots.py
 python3 scripts/audit_against_snapshots.py --report-md audit_report.md --report-json audit_report.json
 ```
 
-### Upgrading `ml-ecosystem-snapshots` Releases
+### Upgrading Core Ecosystem Wheels (`ml-ecosystem-snapshots`, `ml-switcheroo-ir`, `ml-switcheroo-compiler`)
 
-When a new versioned wheel is released under `SamuelMarks/ml-ecosystem-snapshots`:
-1. Update the dependency URL in `requirements.txt`:
-   ```
+When new versioned wheels are released under `SamuelMarks/ml-ecosystem-snapshots` (currently `v0.0.9`), `SamuelMarks/ml-switcheroo-ir` (currently `v0.0.9`), or `SamuelMarks/ml-switcheroo-compiler` (currently `v0.0.4`):
+1. Update the wheel URLs in both `requirements.txt` and `[tool.uv] override-dependencies` in `pyproject.toml`:
+   ```toml
+   ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/vX.Y.Z/ml_switcheroo_ir-X.Y.Z-py3-none-any.whl
+   ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/vX.Y.Z/ml_switcheroo_compiler-X.Y.Z-py3-none-any.whl
    ml_ecosystem_snapshots @ https://github.com/SamuelMarks/ml-ecosystem-snapshots/releases/download/vX.Y.Z/ml_ecosystem_snapshots-X.Y.Z-py3-none-any.whl
    ```
-2. Reinstall, update lockfile, and rebuild the local SQLite FTS5 symbol index cache:
+2. Synchronize the environment, refresh bundled WASM documentation wheels (`docs/_static/wheels.json`), and rebuild the local SQLite FTS5 symbol index cache (`uv.lock` is intentionally gitignored):
    ```bash
-   uv pip install --reinstall https://github.com/SamuelMarks/ml-ecosystem-snapshots/releases/download/vX.Y.Z/ml_ecosystem_snapshots-X.Y.Z-py3-none-any.whl
-   uv lock
+   uv sync --all-extras
    uv run ml-ecosystem-snapshots index --rebuild
+   uv run python scripts/build_docs.py
    ```
-3. Run the strict audit suite:
+3. Run the strict snapshot grounding and catalog audit suites:
    ```bash
-   python scripts/audit_against_snapshots.py --strict
+   uv run python scripts/validate_snapshot_grounding.py --strict
+   uv run python scripts/audit_against_snapshots.py --strict
    ```
-4. Verify 100% test branch coverage and 100% docstring coverage.
+4. Run `make check` to verify strict typing (`mypy --strict`, `lint_typing.py`), architectural boundaries (`lint_architecture.py`), 100% docstring coverage (`interrogate`, `check_docstrings.py`), and 100% line, branch, function, and module test coverage (`pytest-cov`, `check_function_coverage.py`).
 
 
 ### Auditing IR Dialects (MLIR & StableHLO)
@@ -285,13 +288,13 @@ python3 scripts/build_docs.py
 
 | Artifact Path | Classification | Role & Purpose | Maintenance Tool |
 | :--- | :--- | :--- | :--- |
-| `src/ml_switcheroo/semantics/odl/*.yaml` | **Hub (ODL)** | Discrete, human-readable YAML specifications for 3,290+ abstract operations. | `ml_switcheroo define`, `drain_quarantine.py` |
+| `src/ml_switcheroo/semantics/odl/*.yaml` | **Hub (ODL)** | Discrete, human-readable YAML specifications for 3,290 abstract operations. | `ml_switcheroo define`, `drain_quarantine.py` |
 | `src/ml_switcheroo/semantics/odl.json` | **Hub (Catalog)** | Compiled, deterministic JSON database of all operations used at runtime. | `scripts/compile_odl_catalog.py` |
-| `src/ml_switcheroo/semantics/quarantine.yaml` | **Triage Buffer** | Staging ground for non-standard, ambiguous, or unverified operations. | `scripts/drain_quarantine.py` |
-| `src/ml_switcheroo/semantics/nvidia_sass_isa.yaml` | **Hardware Spec** | Declarative instruction set architecture schema for NVIDIA SASS (Ampere/Hopper). | `scripts/expand_variant_parity.py` |
-| `src/ml_switcheroo/semantics/rdna_isa.yaml` | **Hardware Spec** | Declarative instruction set architecture schema for AMD RDNA (GFX10/GFX11). | `scripts/expand_variant_parity.py` |
-| `src/ml_switcheroo/semantics/schema.yaml` | **Schema** | Formal JSON/YAML schema for `SemanticsFile` and `OperationDef` validation. | `ml_switcheroo schema` |
-| `snapshots/{fw}_v*.json` | **Ghost Snapshot** | Serialized API symbols, arguments, and type hierarchies from ground-truth environments. | `scripts/audit_against_snapshots.py` |
+| `src/ml_switcheroo/semantics/quarantine.yaml` (`& .json`) | **Triage Buffer** | Staging ground for non-standard, ambiguous, or unverified operations. | `scripts/drain_quarantine.py` |
+| `src/ml_switcheroo/semantics/nvidia_sass_isa.yaml` (`& .json`) | **Hardware Spec** | Declarative instruction set architecture schema for NVIDIA SASS (Ampere/Hopper). | `scripts/expand_variant_parity.py` |
+| `src/ml_switcheroo/semantics/rdna_isa.yaml` (`& .json`) | **Hardware Spec** | Declarative instruction set architecture schema for AMD RDNA (GFX10/GFX11/GFX12/GFX12.5). | `scripts/expand_variant_parity.py` |
+| `src/ml_switcheroo/semantics/schema.yaml` | **Schema** | Formal YAML schema for `SemanticsFile` validation (`ml_switcheroo schema` exports the `OperationDef` JSON Schema). | `ml_switcheroo schema` |
+| `ml-ecosystem-snapshots` (`v0.0.9` Ghost Envelopes) | **Ghost Snapshot** | Certified Ghost Protocol v2 `ProvenSnapshot[FullyCertifiedSnapshotPhase]` envelopes (overrideable via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`). | `scripts/validate_snapshot_grounding.py`, `scripts/audit_against_snapshots.py` |
 
 ---
 
@@ -305,32 +308,35 @@ The `scripts/` directory provides essential automation tools for auditing, catal
 | `audit_jsons.py` | Audits and normalizes ODL YAML definitions and quarantine JSON artifacts (`std_args` and `variants` structure). | `python scripts/audit_jsons.py` |
 | `audit_mlir_spec.py` | Audits MLIR dialect implementations against official LLVM/MLIR TableGen ODS specifications. | `python scripts/audit_mlir_spec.py` |
 | `audit_stablehlo_spec.py` | Audits StableHLO dialect implementations against official OpenXLA TableGen specifications. | `python scripts/audit_stablehlo_spec.py` |
+| `parse_td.py` | Parses LLVM/MLIR `.td` TableGen operation definitions into JSON inventories for dialect spec auditing. | `python scripts/parse_td.py` |
 | `bootstrap.sh` | End-to-end shell script to audit dependencies, import upstream specs, run consensus, and hydrate snapshots. | `bash scripts/bootstrap.sh` |
-| `compile_odl_catalog.py` | Compiles discrete ODL YAML definitions in `src/ml_switcheroo/semantics/odl/` into the unified `odl.json` database. | `python scripts/compile_odl_catalog.py` |
-| `validate_odl_json.py` | Validates compiled `odl.json` against the official Pydantic schema model. | `python scripts/validate_odl_json.py` |
+| `compile_odl_catalog.py` | Compiles discrete ODL YAML definitions in `src/ml_switcheroo/semantics/odl/` into `odl.json` (or verifies sync with `--verify-only`). | `python scripts/compile_odl_catalog.py --verify-only` |
+| `validate_odl_json.py` | Validates compiled `odl.json` against strict Pydantic models (`extra="forbid"`). | `python scripts/validate_odl_json.py` |
 | `drain_quarantine.py` | Triages and graduates verified operations from `quarantine.yaml` into discrete `odl/*.yaml` files. | `python scripts/drain_quarantine.py` |
-| `hydrate_odl_signatures.py` | Hydrates parameter names and default values into ODL YAML files using live library introspection. | `python scripts/hydrate_odl_signatures.py --in-place` |
+| `hydrate_odl_signatures.py` | Hydrates parameter names and default values into ODL YAML files using live library or snapshot introspection. | `python scripts/hydrate_odl_signatures.py --in-place` |
 | `expand_variant_parity.py` | Discovers missing framework counterparts across high-level frameworks and hardware ISAs. | `python scripts/expand_variant_parity.py` |
 | `ensure_ops.py` | Asserts that required operational primitives exist in the catalog across all supported tiers. | `python scripts/ensure_ops.py` |
 | `checkoff_ops.py` | Marks completed operator items (`[x]`) in markdown checklist plans. | `python scripts/checkoff_ops.py --plan-file TODO_PLAN.md` |
-| `lint_typing.py` | AST-based static typing and anti-reflection linter banning `Any`, `cast`, `getattr`/`setattr`/`hasattr`/`vars`/`globals`, and direct dunder calls across `src`, `scripts`, and `tests`. | `python scripts/lint_typing.py src scripts tests` |
+| `lint_typing.py` | AST-based static typing and anti-reflection linter scanning `.py` and `.pyi` files to ban `Any`, `object`, `Hashable`, `cast`, `# type: ignore`, `# pragma: no cover`, reflection builtins/attrs, and direct dunder calls. | `python scripts/lint_typing.py src scripts docs tests typings` |
+| `lint_architecture.py` | AST-based architectural boundary linter banning hardcoded framework literals in core/plugins, cross-layer imports, unauthorized `sys` mutations, `ImportError`/`find_spec` shims around core algebraic wheels, and `MLSwitcherooError` raises in pure compiler/analysis modules. | `python scripts/lint_architecture.py src scripts` |
+| `prevent_hardcoded_frameworks.sh` | Shell entrypoint wrapper delegating directly to `scripts/lint_architecture.py`. | `bash scripts/prevent_hardcoded_frameworks.sh src scripts` |
 | `check_python_loc.sh` | Enforces the "Data over Code" mandate by failing if any Python file exceeds 1,500 lines of code. | `bash scripts/check_python_loc.sh src/**/*.py` |
-| `prevent_hardcoded_frameworks.sh` | Linter script that verifies core rewriting logic relies on `PluginTraits` and semantic tiers rather than brittle framework string checks. | `bash scripts/prevent_hardcoded_frameworks.sh` |
+| `check_docstrings.py` | Enforces 100% Google-style docstring coverage (`Args:`, `Returns:`, `Yields:`, `Raises:`, `Attributes:`) across `.py` and `.pyi` files. | `python scripts/check_docstrings.py src scripts docs tests typings` |
+| `check_function_coverage.py` | Verifies 100% statement, branch, per-function, and module-scope test coverage across `src/`, `scripts/`, and `docs/` with disk inventory cross-checking. | `python scripts/check_function_coverage.py` |
 | `suggest_gen_llm_loop.sh` | Automates iterative LLM prompting, schema validation, and file creation for bulk-mapping namespaces. | `bash scripts/suggest_gen_llm_loop.sh torch.linalg` |
-| `build_docs.py` | Builds Sphinx documentation, bundling `ml-switcheroo`, `ml-switcheroo-compiler`, and `zero-*` wheels for the interactive WASM demo. | `python scripts/build_docs.py` |
+| `build_docs.py` | Builds Sphinx documentation, bundling `ml-switcheroo`, `ml-switcheroo-ir`, `ml-ecosystem-snapshots`, `ml-switcheroo-compiler`, and `zero-*` wheels for the interactive WASM demo. | `python scripts/build_docs.py` |
 | `test_wasm_ghost.py` | Verifies that `SemanticsManager` loads YAML/JSON snapshots in WASM Ghost Mode without importing heavy ML packages (`torch`, `jax`, `tensorflow`, `mlx`). | `python scripts/test_wasm_ghost.py` |
 | `check_snapshot_regressions.py` | Diffs framework snapshots or live isolated extracts, identifies API removals/deprecations, and outputs markdown changelogs. | `python scripts/check_snapshot_regressions.py --older snap_old.json --newer snap_new.json --fail-on-breaking` |
-| `validate_snapshot_grounding.py` | Verifies that all semantic operations and framework variants are grounded in `ml-ecosystem-snapshots`. | `python scripts/validate_snapshot_grounding.py` |
-| `check_docstrings.py` | Enforces 100% Google-style docstring formatting (`Args:` / `Returns:`) across all Python files. | `python scripts/check_docstrings.py src scripts tests docs` |
+| `validate_snapshot_grounding.py` | Verifies applicatively that all semantic operations and framework variants are grounded in `ml-ecosystem-snapshots` `v0.0.9`. | `python scripts/validate_snapshot_grounding.py --strict` |
 
 ---
 
 ## 🛡️ Pre-commit Hooks & Quality Invariants
 
-The repository strictly enforces codebase-wide quality checks through `pre-commit`:
+The repository strictly enforces codebase-wide quality checks through `pre-commit`, `Makefile`, `tox`, and CI:
 
-1. **100% Documentation Coverage**: `interrogate` and `scripts/check_docstrings.py` enforce that all modules, classes, and methods have valid Google-style docstrings.
-2. **100% Test Coverage**: `pytest-cov` enforces exhaustive 100% branch and line coverage.
-3. **Zero-Loophole Strong Typing & Anti-Reflection (`mypy --strict` & `scripts/lint_typing.py`)**: Enforces zero `Any`, zero `typing.cast`, zero reflection builtins (`getattr`, `setattr`, `hasattr`, `delattr`, `vars`, `globals`, `locals`), zero reflection attributes (`.__dict__`, `.__mro__`), and zero direct dunder method calls across `src/`, `scripts/`, and `tests/`, alongside strict `pydantic.BaseModel` (`extra="forbid"`) schemas.
-4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py`, `scripts/validate_odl_json.py`, and `scripts/audit_against_snapshots.py --strict` explicitly verify that all operations in the Semantic Manager are valid and physically grounded in `ml-ecosystem-snapshots`.
-5. **Architectural Guardrails**: `scripts/prevent_hardcoded_frameworks.sh` prevents hardcoded framework strings in core passes, and `scripts/check_python_loc.sh` enforces a 1,500-LOC ceiling per Python file.
+1. **100% Documentation Coverage**: `interrogate --fail-under=100`, `ruff` pydocstyle (`D`), and `scripts/check_docstrings.py` enforce that every `.py` and `.pyi` module, class (`Attributes:`), function, method, generator (`Yields:`), raising body (`Raises:`), and parameter (`Args:`) across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/` is documented.
+2. **100% Test Coverage**: `pytest-cov` (`--cov-branch --cov-fail-under=100`) and `scripts/check_function_coverage.py` enforce 100% line, branch, function, and module-scope coverage across `src/`, `scripts/`, and `docs/` with disk inventory cross-checking and zero `# pragma: no cover` exclusions.
+3. **Zero-Loophole Strong Typing & Anti-Reflection (`mypy --strict` & `scripts/lint_typing.py`)**: Enforces zero `Any`, zero `object`, zero `Hashable`, zero `typing.cast`, zero `# type: ignore`, zero reflection builtins (`getattr`, `setattr`, `hasattr`, `delattr`, `vars`, `globals`, `locals`), zero reflection attributes (`.__dict__`, `.__mro__`), and zero direct dunder method calls across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/`, alongside strict `pydantic.BaseModel` (`extra="forbid"`) schemas.
+4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py --strict`, `scripts/validate_odl_json.py`, `scripts/compile_odl_catalog.py --verify-only`, and `scripts/audit_against_snapshots.py --strict` verify that all operations in the Semantic Manager are grounded in certified `ml-ecosystem-snapshots` `v0.0.9` envelopes.
+5. **Architectural Guardrails**: `scripts/lint_architecture.py` bans hardcoded framework strings in core/plugins, cross-layer imports, `ImportError`/`find_spec` shims around core algebraic wheels, and `MLSwitcherooError` raises inside pure compiler/analysis modules; `scripts/check_python_loc.sh` enforces a 1,500-LOC ceiling per Python file.

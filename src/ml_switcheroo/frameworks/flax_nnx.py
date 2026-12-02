@@ -14,6 +14,7 @@ from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
@@ -34,6 +35,10 @@ from ml_switcheroo.frameworks.base import (
   StandardMap as StandardMap,
 )
 from ml_switcheroo.frameworks.common.jax_stack import JAXStackMixin
+from ml_switcheroo.frameworks.dialect_contracts import (
+  FLAX_NNX_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+)
 from ml_switcheroo.frameworks.loader import load_definitions
 
 try:
@@ -89,11 +94,21 @@ class FlaxNNXAdapter(JAXStackMixin):
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  @override
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the Flax NNX `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.TREE_MODULE`).
+
+    Returns:
+        `FLAX_NNX_DIALECT_CONTRACT`.
+    """
+    return FLAX_NNX_DIALECT_CONTRACT
+
+  @property
   def capabilities(self) -> DialectCapabilities:
     """Return full runtime `DialectCapabilities` witness bundle for Flax NNX.
 
     Returns:
-        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, wiring, and dialect contract.
     """
     return DialectCapabilities(
       python_imports=self,
@@ -103,6 +118,7 @@ class FlaxNNXAdapter(JAXStackMixin):
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:
@@ -402,6 +418,7 @@ class Qwen3VLPatchEmbed(nnx.Module):
 """,
     }
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Return the official Flax documentation URL for a given API string.
 

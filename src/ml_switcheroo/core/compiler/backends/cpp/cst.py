@@ -7,8 +7,16 @@ concatenation and macros. Inspired by `libcst` for Python.
 import typing
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
 
-from ml_switcheroo.core.cst.base import CstFieldValue, CSTNode, TriviaInput
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  CSTNode,
+  TriviaInput,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 
 
 class CppNode(CSTNode):
@@ -44,6 +52,7 @@ class CppNode(CSTNode):
     parser = CppParser(code)
     return parser.parse()
 
+  @override
   def to_text(self) -> str:
     """Render the node to a C++ code string.
 
@@ -73,6 +82,7 @@ class TypeIdentifier(CppNode):
     """
     super().__init__(name=name)
 
+  @override
   def to_text(self) -> str:
     """Return the type name.
 
@@ -118,6 +128,7 @@ class Identifier(Expression):
     """
     super().__init__(name=name)
 
+  @override
   def to_text(self) -> str:
     """Return the identifier name as text.
 
@@ -150,6 +161,7 @@ class BinaryExpression(Expression):
     """
     super().__init__(left=left, operator=operator, right=right)
 
+  @override
   def to_text(self) -> str:
     """Return the binary expression as text.
 
@@ -179,6 +191,7 @@ class MethodCall(Expression):
     """
     super().__init__(name=name, arguments=list(arguments) if arguments is not None else [])
 
+  @override
   def to_text(self) -> str:
     """Return the method call as text.
 
@@ -206,6 +219,7 @@ class ReturnStatement(CppNode):
     """
     super().__init__(value=value)
 
+  @override
   def to_text(self) -> str:
     """Return the return statement as text.
 
@@ -245,6 +259,7 @@ class VariableDeclaration(CppNode):
     """
     super().__init__(type_id=type_id, name=name, initializer=initializer)
 
+  @override
   def to_text(self) -> str:
     """Render the declaration.
 
@@ -278,6 +293,7 @@ class FunctionArgument(CppNode):
     """
     super().__init__(type_id=type_id, name=name)
 
+  @override
   def to_text(self) -> str:
     """Render the argument.
 
@@ -324,6 +340,7 @@ class FunctionDefinition(CppNode):
       body=list(body) if body is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the function.
 
@@ -354,6 +371,7 @@ class RawStatement(CppNode):
     """
     super().__init__(code=code)
 
+  @override
   def to_text(self) -> str:
     """Render the raw code.
 
@@ -383,6 +401,7 @@ class MacroDefinition(CppNode):
     """
     super().__init__(name=name, value=value)
 
+  @override
   def to_text(self) -> str:
     """Render the macro definition.
 
@@ -409,6 +428,7 @@ class BlockStatement(CppNode):
     """
     super().__init__(statements=list(statements))
 
+  @override
   def to_text(self) -> str:
     """Render the block.
 
@@ -444,6 +464,7 @@ class PyBindDef(CppNode):
     """
     super().__init__(name=name, function_ref=function_ref, docstring=docstring)
 
+  @override
   def to_text(self) -> str:
     """Render the m.def() call.
 
@@ -476,6 +497,7 @@ class PyBindModule(CppNode):
     """
     super().__init__(name=name, module_var=module_var, defs=list(defs))
 
+  @override
   def to_text(self) -> str:
     """Render the PYBIND11_MODULE block.
 
@@ -515,6 +537,7 @@ class IncludeDirective(CppNode):
       raise ValueError('Include path must not contain delimiters like <, >, or ".')
     super().__init__(path=path, system=system)
 
+  @override
   def to_text(self) -> str:
     """Render the include.
 
@@ -553,6 +576,7 @@ class CppModule(CppNode):
       body=list(body) if body is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the entire module.
 
@@ -566,3 +590,21 @@ class CppModule(CppNode):
       lines.append(node.to_text())
       lines.append("")
     return "\n".join(lines).strip() + "\n"
+
+
+CPP_NODE_ENDO_REWRITE: EndoRewrite[CppNode] = make_cst_endo_rewrite(CppNode)
+CPP_NODE_TEXT_FOLD: RecursiveFold[CppNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
+
+_CppT = typing.TypeVar("_CppT", bound=CppNode)
+
+
+def canonicalize_cpp_node(node: _CppT) -> _CppT:
+  """Canonicalize a ``CppNode`` subtree by stripping trivia via ``EndoRewrite.bottom_up``.
+
+  Args:
+      node: Root ``CppNode`` subtree.
+
+  Returns:
+      Trivia-canonicalized ``_CppT``.
+  """
+  return canonicalize_cst_trivia(node)

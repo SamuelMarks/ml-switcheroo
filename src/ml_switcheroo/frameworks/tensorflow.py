@@ -13,6 +13,7 @@ It supports:
 
 import logging
 import textwrap
+from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
@@ -30,10 +31,17 @@ from ml_switcheroo.frameworks.base import (
   load_snapshot_for_adapter,
   register_framework,
 )
+from ml_switcheroo.frameworks.dialect_contracts import (
+  TENSORFLOW_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+)
 from ml_switcheroo.frameworks.loader import load_definitions
 
+tf: ModuleType | None
 try:
-  import tensorflow as tf
+  import tensorflow as _tf_mod
+
+  tf = _tf_mod
 except (ImportError, AttributeError, TypeError, ValueError) as exc:
   logging.getLogger(__name__).debug("Failed to import tensorflow: %s", exc)
   tf = None
@@ -76,11 +84,20 @@ class TensorFlowAdapter:
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the TensorFlow `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.STATEFUL_OOP`).
+
+    Returns:
+        `TENSORFLOW_DIALECT_CONTRACT`.
+    """
+    return TENSORFLOW_DIALECT_CONTRACT
+
+  @property
   def capabilities(self) -> DialectCapabilities:
     """Return full runtime `DialectCapabilities` witness bundle for TensorFlow.
 
     Returns:
-        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, wiring, and dialect contract.
     """
     return DialectCapabilities(
       python_imports=self,
@@ -90,6 +107,7 @@ class TensorFlowAdapter:
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   @property

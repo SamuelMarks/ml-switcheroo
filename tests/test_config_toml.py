@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from pydantic import JsonValue
 
 from ml_switcheroo.config import RuntimeConfig, RuntimeConfigOverrides
 
@@ -60,7 +59,7 @@ def test_plugin_settings_merge(tmp_path: Path, toml_file: Path) -> None:
       tmp_path: Pytest temporary directory path fixture.
       toml_file: Input `toml_file` parameter value (`Path`).
   """
-  cli_plugins: dict[str, JsonValue] = {"epsilon": 1.0, "new_flag": "yes"}
+  cli_plugins: dict[str, float | str] = {"epsilon": 1.0, "new_flag": "yes"}
   config: RuntimeConfig = RuntimeConfig.load(
     RuntimeConfigOverrides(search_path=tmp_path, plugin_settings=cli_plugins),
   )

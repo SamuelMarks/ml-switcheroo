@@ -106,6 +106,11 @@ def test_compile_catalog_validation_failure(tmp_path: Path) -> None:
   ):
     compiler.compile_catalog(odl_dir, out_json, validate=True)
 
+  dir_out = tmp_path / "dir_out"
+  dir_out.mkdir()
+  with pytest.raises(ValueError, match="Failed writing compiled catalog"):
+    compiler.compile_catalog(odl_dir, dir_out, validate=False)
+
 
 def test_verify_roundtrip_edge_cases(tmp_path: Path) -> None:
   """Test verify_roundtrip when file is missing, non-dict, or mismatched.

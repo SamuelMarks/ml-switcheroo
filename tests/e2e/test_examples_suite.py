@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine
@@ -114,6 +115,7 @@ class MockBidirectionalSemantics(SemanticsManager):
     self._alias("ops.mean", "mean")
     self._alias("ops.square", "square")
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -122,6 +124,7 @@ class MockBidirectionalSemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

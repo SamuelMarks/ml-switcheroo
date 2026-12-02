@@ -6,6 +6,8 @@ shared across HTML, LaTeX, and TikZ frontends.
 
 import re
 
+from typing_extensions import override
+
 
 class Token:
   """A lexical token produced during markup tokenization."""
@@ -22,6 +24,7 @@ class Token:
     self.value = value
     self.pos = pos
 
+  @override
   def __repr__(self) -> str:
     """Return a developer-friendly string representation of the token.
 

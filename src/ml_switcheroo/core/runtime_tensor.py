@@ -1,6 +1,7 @@
-"""Pure-Python Differentiable Tensor and Operators Facade for On-Device Tracing.
+"""Pure-Python Differentiable Tensor and `BackendAlgebraBundle` Facade for On-Device Tracing.
 
-Re-exports ``OnDeviceTraceTensor`` and reverse-mode autodiff kernels implemented across:
+Re-exports ``OnDeviceTraceTensor``, ``ON_DEVICE_TRACE_ALGEBRA_BUNDLE``, ``CanonicalOp``
+evaluators, and reverse-mode autodiff kernels implemented across:
 - ``ml_switcheroo.core.tensor_core``
 - ``ml_switcheroo.core.tensor_ops_math``
 - ``ml_switcheroo.core.tensor_ops_nn``
@@ -8,7 +9,16 @@ Re-exports ``OnDeviceTraceTensor`` and reverse-mode autodiff kernels implemented
 
 from __future__ import annotations
 
-from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor, _TapeEntry
+from ml_switcheroo.core.tensor_core import (
+  ON_DEVICE_CORE_EAGER_DICT,
+  ON_DEVICE_EXT_MATH_DICT,
+  ON_DEVICE_NN_DICT,
+  ON_DEVICE_TENSOR_APPROX_EQ,
+  ON_DEVICE_TRACE_ALGEBRA_BUNDLE,
+  OnDeviceTraceTensor,
+  _TapeEntry,
+  evaluate_trace_canonical_op,
+)
 from ml_switcheroo.core.tensor_ops_math import (
   _generate_seeded_values,
   _l2_norm,
@@ -23,6 +33,11 @@ from ml_switcheroo.core.tensor_ops_nn import (
 )
 
 __all__ = [
+  "ON_DEVICE_CORE_EAGER_DICT",
+  "ON_DEVICE_EXT_MATH_DICT",
+  "ON_DEVICE_NN_DICT",
+  "ON_DEVICE_TENSOR_APPROX_EQ",
+  "ON_DEVICE_TRACE_ALGEBRA_BUNDLE",
   "OnDeviceTraceTensor",
   "_ChexFiniteProtocol",
   "_TapeEntry",
@@ -33,4 +48,5 @@ __all__ = [
   "_l2_norm",
   "_matmul_2d",
   "_prod",
+  "evaluate_trace_canonical_op",
 ]

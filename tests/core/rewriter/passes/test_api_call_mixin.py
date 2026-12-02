@@ -5,6 +5,7 @@ import typing
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
@@ -43,6 +44,7 @@ class MockSemantics(SemanticsManager):
     super().__init__(load_defaults=False)
     del self._key_origins
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Look up mock abstract operation definitions by qualified API name.
 
@@ -291,6 +293,7 @@ class MockTransformer(cst.CSTTransformer):
     """
     return False
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Delegate `leave_Call` to `self._handler.rewrite_call`.
 

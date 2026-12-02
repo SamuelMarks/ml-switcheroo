@@ -81,6 +81,34 @@ class WeightScriptGenerator:
       )
     return Ok((self.source_adapter, self.target_adapter))
 
+  def generate_monadic(
+    self,
+    source_path: Path,
+    output_script: Path,
+  ) -> "CompileM[None, Path, SwitcherooDomainError]":
+    """Generate the weight migration script inside ``CompileM[None, Path, SwitcherooDomainError]``.
+
+    Args:
+        source_path: Path to the Python file containing the source model definition.
+        output_script: Destination path where the generated script will be written.
+
+    Returns:
+        ``CompileM`` yielding ``output_script`` or failing with ``WeightConversionFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import WeightConversionFault
+
+    if self.generate(source_path, output_script):
+      return CompileM.pure(output_script)
+    return CompileM.fail(
+      WeightConversionFault(
+        source_framework=self.source_framework,
+        target_framework=self.target_framework,
+        parameter_key=None,
+        detail=f"Weight migration script generation failed for {source_path}",
+      )
+    )
+
   def generate(self, source_path: Path, output_script: Path) -> bool:
     """Execute entry point to generate the migration script.
 
@@ -286,3 +314,145 @@ if __name__ == "__main__":
     args = parser.parse_args()
     migrate(args.input, args.output)
 """).strip()
+
+
+def convert_weights_between_dialects(
+  source_framework: str,
+  target_framework: str,
+  weights: typing.Mapping[str, "DialectTensor"],
+  *,
+  adapt_spatial_layout: bool = True,
+) -> "Result[CompilerDomainError, dict[str, DialectTensor]]":
+  """Convert a parameter dictionary across `FrontendDialectContract`s via `convert_tensor_between_dialects`.
+
+  Automatically transposes 4D convolution weights when `NCHW` and `NHWC` spatial layouts differ.
+
+  Args:
+      source_framework: Source dialect key (e.g. `'torch'`).
+      target_framework: Target dialect key (e.g. `'jax'`, `'mlx'`, `'keras'`).
+      weights: Mapping of parameter names to `DialectTensor` values.
+      adapt_spatial_layout: Whether 4D weights are automatically transposed across `NCHW <-> NHWC`.
+
+  Returns:
+      `Ok(dict[str, DialectTensor])` or `Err(CompilerDomainError)`.
+  """
+  from ml_switcheroo_compiler.core.errors import BackendCapabilityFault
+  from ml_switcheroo_ir import Err, Ok
+
+  from ml_switcheroo.frameworks.dialect_contracts import (
+    CapabilityKind_CORE_EAGER,
+    convert_tensor_between_dialects,
+    resolve_dialect_contract,
+  )
+
+  src_c = resolve_dialect_contract(source_framework)
+  dst_c = resolve_dialect_contract(target_framework)
+  if src_c is None or dst_c is None:
+    missing = source_framework if src_c is None else target_framework
+    return Err(
+      BackendCapabilityFault(
+        backend=missing,
+        missing_capability=CapabilityKind_CORE_EAGER,
+        op_type=None,
+        reason=f"No FrontendDialectContract registered for '{missing}'.",
+      )
+    )
+  out: dict[str, DialectTensor] = {}
+  for name, tensor in weights.items():
+    res = convert_tensor_between_dialects(src_c, dst_c, tensor, adapt_spatial_layout=adapt_spatial_layout)
+    if isinstance(res, Err):
+      return res
+    out[name] = res.value
+  return Ok(out)
+
+
+def convert_module_between_dialects(
+  source_framework: str,
+  target_framework: str,
+  src_module: "DialectModuleState",
+  *,
+  adapt_spatial_weights: bool = True,
+) -> "Result[CompilerDomainError, DialectConversionOutput[DialectModuleState]]":
+  """Convert a `DialectModuleState` across dialects via `convert_between_dialects`.
+
+  Args:
+      source_framework: Source dialect key.
+      target_framework: Target dialect key.
+      src_module: Source `DialectModuleState` carrying trainable params and buffers.
+      adapt_spatial_weights: Whether 4D convolution weights are transposed across `NCHW <-> NHWC`.
+
+  Returns:
+      `Ok(DialectConversionOutput[DialectModuleState])` or `Err(CompilerDomainError)`.
+  """
+  from ml_switcheroo_compiler.core.errors import BackendCapabilityFault
+  from ml_switcheroo_ir import Err
+
+  from ml_switcheroo.frameworks.dialect_contracts import (
+    CapabilityKind_CORE_EAGER,
+    convert_dialect_module_state,
+    resolve_dialect_contract,
+  )
+
+  src_c = resolve_dialect_contract(source_framework)
+  dst_c = resolve_dialect_contract(target_framework)
+  if src_c is None or dst_c is None:
+    missing = source_framework if src_c is None else target_framework
+    return Err(
+      BackendCapabilityFault(
+        backend=missing,
+        missing_capability=CapabilityKind_CORE_EAGER,
+        op_type=None,
+        reason=f"No FrontendDialectContract registered for '{missing}'.",
+      )
+    )
+  return convert_dialect_module_state(src_c, dst_c, src_module, adapt_spatial_weights=adapt_spatial_weights)
+
+
+def convert_rng_between_dialects(
+  source_framework: str,
+  target_framework: str,
+  seed: int,
+) -> "Result[CompilerDomainError, DialectRngSeed]":
+  """Convert an integer PRNG seed from `source_framework` to `target_framework` via canonical seed `Tensor`.
+
+  Args:
+      source_framework: Source dialect key.
+      target_framework: Target dialect key.
+      seed: Integer seed value.
+
+  Returns:
+      `Ok(DialectRngSeed)` or `Err(CompilerDomainError)`.
+  """
+  from ml_switcheroo_compiler.core.errors import BackendCapabilityFault
+  from ml_switcheroo_ir import Err
+
+  from ml_switcheroo.frameworks.dialect_contracts import (
+    CapabilityKind_CORE_EAGER,
+    DialectRngSeed,
+    convert_rng_seed_between_dialects,
+    resolve_dialect_contract,
+  )
+
+  src_c = resolve_dialect_contract(source_framework)
+  dst_c = resolve_dialect_contract(target_framework)
+  if src_c is None or dst_c is None:
+    missing = source_framework if src_c is None else target_framework
+    return Err(
+      BackendCapabilityFault(
+        backend=missing,
+        missing_capability=CapabilityKind_CORE_EAGER,
+        op_type=None,
+        reason=f"No FrontendDialectContract registered for '{missing}'.",
+      )
+    )
+  return convert_rng_seed_between_dialects(src_c, dst_c, DialectRngSeed(dialect=src_c.dialect_name, seed=seed))
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo_compiler.contracts.conversion_pipeline import DialectConversionOutput
+  from ml_switcheroo_compiler.core.errors import CompilerDomainError
+  from ml_switcheroo_ir import Result
+
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
+  from ml_switcheroo.frameworks.dialect_contracts import DialectModuleState, DialectRngSeed, DialectTensor

@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import poolings
+from typing_extensions import override
 
 
 class MaxPoolModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class MaxPoolModel(base_layer.BaseLayer):
   kernel_size = 2
   stride = 2
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(

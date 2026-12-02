@@ -1,6 +1,7 @@
 """Test suite for rewriter structure helpers."""
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.rewriter.passes.structure_helpers import StructuralTransformerHelpersMixin
 
@@ -8,6 +9,7 @@ from ml_switcheroo.core.rewriter.passes.structure_helpers import StructuralTrans
 class DummyTransformer(StructuralTransformerHelpersMixin):
   """Test double `DummyTransformer` used in rewriter structure helpers tests."""
 
+  @override
   def _create_dotted_name(self, name: str) -> cst.BaseExpression:
     """Execute `name.split` to support create dotted name in rewriter structure helpers tests.
 

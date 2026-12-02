@@ -24,6 +24,7 @@ Process:
 import typing
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.exceptions import PreambleInjectionError
@@ -72,6 +73,7 @@ class LoopVarReplacer(cst.CSTTransformer):
     self.var_name = var_name
     self.value = value
 
+  @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.BaseExpression:
     """Replace occurrences of variables matching `var_name` with `Integer(value)`.
 

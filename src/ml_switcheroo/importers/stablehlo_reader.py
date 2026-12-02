@@ -199,3 +199,33 @@ class StableHloSpecImporter:
       return overrides[name]
 
     return "".join(word.capitalize() for word in name.split("_"))
+
+  def parse_file_monadic(
+    self,
+    target_file: Path,
+  ) -> "CompileM[None, dict[str, dict[str, JsonValue]], SwitcherooDomainError]":
+    """Parse ``target_file`` inside ``CompileM[None, dict[str, dict[str, JsonValue]], SwitcherooDomainError]``.
+
+    Args:
+        target_file: Path to the StableHLO Markdown specification file.
+
+    Returns:
+        ``CompileM`` yielding parsed StableHLO definitions or failing with ``SemanticLookupFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import SemanticLookupFault
+
+    if not target_file.exists():
+      return CompileM.fail(
+        SemanticLookupFault(
+          op_or_api=str(target_file),
+          framework="stablehlo",
+          detail=f"StableHLO specification file not found: {target_file}",
+        )
+      )
+    return CompileM.pure(self._parse_markdown(target_file))
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError

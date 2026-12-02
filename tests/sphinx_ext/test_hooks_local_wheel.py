@@ -410,3 +410,75 @@ def test_bundle_on_device_wheels_and_zero_pytorch(tmp_path: Path) -> None:
   # Second call when target wheel already exists and is newer/equal
   bundled2 = bundle_on_device_wheels(root_dir, static_dst, "zero_jax-0.4.30-py3-none-any.whl")
   assert bundled2.count("zero_jax-0.4.30-py3-none-any.whl") == 1
+
+
+def test_pinned_wheels_and_stale_purge(tmp_path: Path) -> None:
+  """Verify pinned wheel matching, build pin fallback, and stale wheel purging in static_dst.
+
+  Args:
+      tmp_path: Temporary test directory.
+  """
+  root_dir = tmp_path / "ml-switcheroo"
+  root_dir.mkdir()
+  nl = chr(10)
+  (root_dir / "requirements.txt").write_text(
+    nl.join(
+      [
+        "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.9/ml_switcheroo_ir-0.0.9-py3-none-any.whl",
+        "ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/v0.0.4/ml_switcheroo_compiler-0.0.4-py3-none-any.whl",
+        "zero-torch @ https://github.com/SamuelMarks/zero-pytorch/releases/download/v2.10.0/zero_pytorch-2.10.0-py3-none-any.whl",
+      ]
+    )
+    + nl,
+    encoding="utf-8",
+  )
+
+  # Sibling repo has only stale 0.0.8 and pyproject.toml builds 0.0.8 -> skipped
+  ir_dir = tmp_path / "ml-switcheroo-ir"
+  ir_dist = ir_dir / "dist"
+  ir_dist.mkdir(parents=True)
+  (ir_dir / "pyproject.toml").write_text("[project]" + nl + "name='ml-switcheroo-ir'", encoding="utf-8")
+  (ir_dist / "ml_switcheroo_ir-0.0.8-py3-none-any.whl").write_text("stale", encoding="utf-8")
+  (ir_dist / "unversioned.whl").write_text("unversioned", encoding="utf-8")
+
+  with patch("subprocess.run", return_value=None):
+    assert find_local_wheel(root_dir, "ml-switcheroo-ir") is None
+
+  # When build produces exact pinned 0.0.9 wheel -> selected
+  def build_pinned(*args: list[JsonValue], **kwargs: dict[str, JsonValue]) -> None:
+    """Create pinned 0.0.9 wheel during simulated build.
+
+    Args:
+        args: Positional subprocess arguments.
+        kwargs: Keyword subprocess arguments.
+    """
+    (ir_dist / "ml_switcheroo_ir-0.0.9-py3-none-any.whl").write_text("fresh", encoding="utf-8")
+
+  with patch("subprocess.run", side_effect=build_pinned):
+    built_pin = find_local_wheel(root_dir, "ml-switcheroo-ir")
+    assert built_pin is not None
+    assert built_pin.name == "ml_switcheroo_ir-0.0.9-py3-none-any.whl"
+
+  # Remove sibling repo to test pre-staged static_dst bundling + stale wheel purging
+  import shutil
+
+  shutil.rmtree(ir_dir)
+  static_dst = tmp_path / "static_staged"
+  static_dst.mkdir()
+  (static_dst / "ml_switcheroo_ir-0.0.8-py3-none-any.whl").write_text("old-ir", encoding="utf-8")
+  (static_dst / "ml_switcheroo_ir-0.0.9-py3-none-any.whl").write_text("new-ir", encoding="utf-8")
+  (static_dst / "zero_mlx-0.0.1rc1-py3-none-any.whl").write_text("old-mlx", encoding="utf-8")
+  (static_dst / "zero_mlx-0.1.0-py3-none-any.whl").write_text("new-mlx", encoding="utf-8")
+  (static_dst / "unversioned.whl").write_text("unversioned", encoding="utf-8")
+  (static_dst / "ml_switcheroo-0.0.5-py3-none-any.whl").write_text("old-main", encoding="utf-8")
+  (static_dst / "ml_switcheroo-0.0.6-py3-none-any.whl").write_text("new-main", encoding="utf-8")
+
+  bundled = bundle_on_device_wheels(root_dir, static_dst, "ml_switcheroo-0.0.6-py3-none-any.whl")
+  assert bundled == [
+    "ml_switcheroo_ir-0.0.9-py3-none-any.whl",
+    "zero_mlx-0.1.0-py3-none-any.whl",
+    "ml_switcheroo-0.0.6-py3-none-any.whl",
+  ]
+  assert not (static_dst / "ml_switcheroo_ir-0.0.8-py3-none-any.whl").exists()
+  assert not (static_dst / "zero_mlx-0.0.1rc1-py3-none-any.whl").exists()
+  assert not (static_dst / "ml_switcheroo-0.0.5-py3-none-any.whl").exists()

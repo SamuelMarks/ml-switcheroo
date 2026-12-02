@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import types
 import typing
 
 import pydantic
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
+from ml_switcheroo.enums import OdlSpecValue
 from ml_switcheroo.exceptions import SemanticsResolutionError
 from ml_switcheroo.semantics.schema import FrameworkAlias, FrameworkTraits, PluginTraits, StructuralTraits
 from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
@@ -17,11 +19,26 @@ if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.schema import OperationDataModel
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ResolvedOperationRecord:
+  """Immutable, strongly-typed operation resolution record.
+
+  Attributes:
+      abstract_id: Canonical abstract operation identifier.
+      definition: Validated ``OperationDef`` model.
+      target_variant: Optional resolved ``FrameworkVariant`` for a requested target dialect.
+  """
+
+  abstract_id: str
+  definition: OperationDef
+  target_variant: FrameworkVariant | None = None
+
+
 @typing.runtime_checkable
 class _DefinitionByIdProtocol(typing.Protocol):
   """Protocol for legacy/mock semantics objects providing ``get_definition_by_id``."""
 
-  def get_definition_by_id(self, abstract_id: str) -> dict[str, pydantic.JsonValue] | OperationDef | None:
+  def get_definition_by_id(self, abstract_id: str) -> dict[str, OdlSpecValue] | OperationDef | None:
     """Return raw operation dictionary or ``OperationDef`` by abstract ID.
 
     Args:
@@ -36,7 +53,7 @@ class _DefinitionByIdProtocol(typing.Protocol):
 class _LegacyGetDefinitionProtocol(typing.Protocol):
   """Protocol for legacy/mock semantics objects providing ``get_definition``."""
 
-  def get_definition(self, api_name: str) -> tuple[str, dict[str, pydantic.JsonValue]] | None:
+  def get_definition(self, api_name: str) -> tuple[str, dict[str, OdlSpecValue]] | None:
     """Resolve concrete API path to ``(abstract_id, details)``.
 
     Args:
@@ -420,7 +437,7 @@ class ResolutionEngine:
     return None
 
   @staticmethod
-  def _coerce_operation_def(op_name: str, raw_dict: typing.Mapping[str, pydantic.JsonValue]) -> OperationDef | None:
+  def _coerce_operation_def(op_name: str, raw_dict: typing.Mapping[str, OdlSpecValue]) -> OperationDef | None:
     """Validate a raw operation dictionary into an ``OperationDef`` on demand.
 
     Args:
@@ -1005,3 +1022,34 @@ def query_framework_traits(
   if isinstance(raw, dict):
     return ResolutionEngine._coerce_framework_traits(raw)
   return FrameworkTraits()
+
+
+def resolve_operation_record(
+  semantics: SemanticsManager | _DefinitionByIdProtocol | _LegacyGetDefinitionProtocol | PartialProtocol | None,
+  api_or_op_name: str,
+  target_framework: str | None = None,
+) -> ResolvedOperationRecord | None:
+  """Resolve ``api_or_op_name`` into a frozen ``ResolvedOperationRecord`` ADT.
+
+  Args:
+      semantics: ``SemanticsManager`` instance or protocol double.
+      api_or_op_name: Abstract operation ID or concrete dialect API path.
+      target_framework: Optional target framework key to resolve ``target_variant``.
+
+  Returns:
+      Frozen ``ResolvedOperationRecord`` if matched, otherwise ``None``.
+  """
+  resolved = query_resolve_operation(semantics, api_or_op_name)
+  if resolved is None:
+    op_def = query_operation(semantics, api_or_op_name)
+    if op_def is None:
+      return None
+    abstract_id, definition = api_or_op_name, op_def
+  else:
+    abstract_id, definition = resolved
+  variant: FrameworkVariant | None = None
+  if target_framework is not None:
+    variant = definition.variants.get(target_framework)
+    if variant is None and isinstance(semantics, _LegacyResolveVariantProtocol):
+      variant = query_variant(semantics, abstract_id, target_framework)
+  return ResolvedOperationRecord(abstract_id=abstract_id, definition=definition, target_variant=variant)

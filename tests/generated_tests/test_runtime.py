@@ -33,7 +33,11 @@ def test_verify_results_chex(monkeypatch: pytest.MonkeyPatch) -> None:
   """
 
   class ChexMod(types.ModuleType):
-    """Typed ``chex`` module stub exposing ``assert_trees_all_close``."""
+    """Typed ``chex`` module stub exposing ``assert_trees_all_close``.
+
+    Attributes:
+        assert_trees_all_close: Configured `mock.MagicMock` attribute on `ChexMod`.
+    """
 
     assert_trees_all_close: mock.MagicMock
 
@@ -60,12 +64,20 @@ def test_verify_results_fallback_and_containers() -> None:
 
   @dataclasses.dataclass
   class NonArrayLeaf:
-    """Custom non-array value whose ``__array__`` hook raises ``RuntimeError``."""
+    """Custom non-array value whose ``__array__`` hook raises ``RuntimeError``.
+
+    Attributes:
+        val: Configured `int` attribute on `NonArrayLeaf`.
+    """
 
     val: int
 
     def __array__(self) -> None:
-      """Reject NumPy array coercion."""
+      """Reject NumPy array coercion.
+
+      Raises:
+          RuntimeError: Raised intentionally during `__array__` test execution.
+      """
       raise RuntimeError("No array")
 
   with mock.patch("importlib.util.find_spec", return_value=None):
@@ -95,28 +107,49 @@ def test_ensure_determinism_and_seed_framework_rngs() -> None:
   assert runtime.ensure_determinism is not None
 
   class TorchMod(types.ModuleType):
-    """Typed Torch stub module with ``manual_seed`` and ``cuda``."""
+    """Typed Torch stub module with ``manual_seed`` and ``cuda``.
+
+    Attributes:
+        manual_seed: Configured `mock.MagicMock` attribute on `TorchMod`.
+        cuda: Configured `types.SimpleNamespace` attribute on `TorchMod`.
+    """
 
     manual_seed: mock.MagicMock
     cuda: types.SimpleNamespace
 
   class TfMod(types.ModuleType):
-    """Typed TensorFlow stub module with ``random``."""
+    """Typed TensorFlow stub module with ``random``.
+
+    Attributes:
+        random: Configured `types.SimpleNamespace` attribute on `TfMod`.
+    """
 
     random: types.SimpleNamespace
 
   class MlxCoreMod(types.ModuleType):
-    """Typed MLX core stub module with ``random``."""
+    """Typed MLX core stub module with ``random``.
+
+    Attributes:
+        random: Configured `types.SimpleNamespace` attribute on `MlxCoreMod`.
+    """
 
     random: types.SimpleNamespace
 
   class MlxRootMod(types.ModuleType):
-    """Typed MLX root stub module with ``core``."""
+    """Typed MLX root stub module with ``core``.
+
+    Attributes:
+        core: Configured `MlxCoreMod` attribute on `MlxRootMod`.
+    """
 
     core: MlxCoreMod
 
   class KerasMod(types.ModuleType):
-    """Typed Keras stub module with ``utils``."""
+    """Typed Keras stub module with ``utils``.
+
+    Attributes:
+        utils: Configured `types.SimpleNamespace` attribute on `KerasMod`.
+    """
 
     utils: types.SimpleNamespace
 

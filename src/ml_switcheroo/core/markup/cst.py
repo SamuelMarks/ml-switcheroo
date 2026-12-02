@@ -4,7 +4,18 @@ Defines the shared CST node hierarchy for HTML, LaTeX, and TikZ visualizations,
 inheriting directly from :class:`ml_switcheroo.core.cst.base.CSTNode`.
 """
 
-from ml_switcheroo.core.cst.base import CstFieldValue, CSTNode, TriviaInput
+import typing
+
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
+
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  CSTNode,
+  TriviaInput,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 
 
 class MarkupNode(CSTNode):
@@ -25,6 +36,7 @@ class MarkupNode(CSTNode):
     """
     super().__init__(leading_trivia=leading_trivia, trailing_trivia=trailing_trivia, **kwargs)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render this node to its string representation with indentation.
 
@@ -39,6 +51,7 @@ class MarkupNode(CSTNode):
     """
     raise NotImplementedError
 
+  @override
   def to_text(self) -> str:
     """Render this node to its string representation.
 
@@ -81,6 +94,7 @@ class TriviaNode(MarkupNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit raw trivia content without modification.
 
@@ -121,6 +135,7 @@ class TextNode(MarkupNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit text content with leading and trailing trivia.
 
@@ -131,3 +146,21 @@ class TextNode(MarkupNode):
         str: Text string with leading and trailing trivia.
     """
     return f"{self.leading_trivia_text()}{self.content}{self.trailing_trivia_text()}"
+
+
+MARKUP_NODE_ENDO_REWRITE: EndoRewrite[MarkupNode] = make_cst_endo_rewrite(MarkupNode)
+MARKUP_NODE_TEXT_FOLD: RecursiveFold[MarkupNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
+
+_MarkupT = typing.TypeVar("_MarkupT", bound=MarkupNode)
+
+
+def canonicalize_markup_trivia(node: _MarkupT) -> _MarkupT:
+  """Strip leading and trailing trivia across a ``MarkupNode`` tree via ``EndoRewrite``.
+
+  Args:
+      node: Root ``MarkupNode`` subtree.
+
+  Returns:
+      Canonicalized ``_MarkupT`` with trivia removed.
+  """
+  return canonicalize_cst_trivia(node)

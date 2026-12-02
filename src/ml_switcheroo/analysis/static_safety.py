@@ -1,15 +1,19 @@
-"""Static Safety Scanner and Feasibility Verifier.
+"""Static Safety Scanner and Feasibility Verifier via `Monoid` and `Semiring` Witnesses.
 
-This module inspects Concrete Syntax Trees (CST) to identify constructs that
-cannot be statically analyzed or compiled across the static conversion matrix.
-These include value-dependent control flow, dynamic tensor boolean masking,
-unbounded while loops, and dynamic Autograd invocations.
+Inspects Concrete Syntax Trees (CST) to flag dynamic boolean tensor masking,
+value-dependent control flow, unbounded `while` loops, and dynamic Autograd calls,
+accumulating `StaticSafetyDiagnostic` records via `SAFETY_DIAGNOSTIC_MONOID`.
 """
+
+from __future__ import annotations
 
 from enum import Enum
 
 import libcst as cst
 import pydantic
+from ml_switcheroo_ir import Monoid
+from ml_switcheroo_ir.typeclasses import BOOL_ANY_MONOID, tuple_monoid
+from typing_extensions import override
 
 
 class StaticSafetyCategory(str, Enum):
@@ -25,7 +29,7 @@ class StaticSafetyDiagnostic(pydantic.BaseModel):
   """Diagnostic information for a static safety violation.
 
   Attributes:
-      category: The classification of the static violation.
+      category: Classification of the static violation.
       message: Explanation of the static analysis limitation.
       recommendation: Actionable refactoring guidance for static compatibility.
       snippet: Code snippet or representation of the offending construct.
@@ -39,25 +43,65 @@ class StaticSafetyDiagnostic(pydantic.BaseModel):
   snippet: str
 
 
-class StaticSafetyScanner(cst.CSTVisitor):
-  """Visitor that flags dynamic and non-static language constructs in CST."""
+SAFETY_DIAGNOSTIC_MONOID: Monoid[tuple[StaticSafetyDiagnostic, ...]] = tuple_monoid()
+
+
+class _ValueCallFinder(cst.CSTVisitor):
+  """Visitor accumulating tensor value extraction taint via `BOOL_ANY_MONOID`."""
 
   def __init__(self) -> None:
-    """Initialize the StaticSafetyScanner with an empty diagnostics list."""
-    self.diagnostics: list[StaticSafetyDiagnostic] = []
+    """Initialize with `BOOL_ANY_MONOID.empty()` (`False`)."""
+    self.found: bool = BOOL_ANY_MONOID.empty()
 
+  @override
+  def visit_Call(self, call_node: cst.Call) -> None:
+    """Join `True` into `self.found` when `call_node` invokes `.item()`, `.all()`, `.any()`, or `.nonzero()`.
+
+    Args:
+        call_node: Call CST node to inspect.
+    """
+    if isinstance(call_node.func, cst.Attribute):
+      is_value_extract = call_node.func.attr.value in ("item", "all", "any", "nonzero")
+      self.found = BOOL_ANY_MONOID.combine(self.found, is_value_extract)
+
+
+class StaticSafetyScanner(cst.CSTVisitor):
+  """Visitor flagging dynamic and non-static language constructs in CST."""
+
+  def __init__(self) -> None:
+    """Initialize the StaticSafetyScanner with `SAFETY_DIAGNOSTIC_MONOID.empty()`."""
+    self._diagnostics_tuple: tuple[StaticSafetyDiagnostic, ...] = SAFETY_DIAGNOSTIC_MONOID.empty()
+
+  @property
+  def diagnostics(self) -> list[StaticSafetyDiagnostic]:
+    """Return accumulated `StaticSafetyDiagnostic` records as a list.
+
+    Returns:
+        List of `StaticSafetyDiagnostic` items.
+    """
+    return list(self._diagnostics_tuple)
+
+  def _emit(self, diag: StaticSafetyDiagnostic) -> None:
+    """Append `diag` via `SAFETY_DIAGNOSTIC_MONOID`.
+
+    Args:
+        diag: `StaticSafetyDiagnostic` item to record.
+    """
+    self._diagnostics_tuple = SAFETY_DIAGNOSTIC_MONOID.combine(self._diagnostics_tuple, (diag,))
+
+  @override
   def visit_Subscript(self, node: cst.Subscript) -> None:
     """Detect dynamic boolean tensor masking in subscripts.
 
     Args:
-        node: The CST Subscript node being visited.
+        node: Subscript CST node being visited.
     """
     for slice_element in node.slice:
       slice_val = slice_element.slice
       if isinstance(slice_val, cst.Index):
         val = slice_val.value
         if isinstance(val, (cst.Comparison, cst.BooleanOperation, cst.BinaryOperation)):
-          self.diagnostics.append(
+          self._emit(
             StaticSafetyDiagnostic(
               category=StaticSafetyCategory.DYNAMIC_SHAPE,
               message="Dynamic boolean tensor masking creates value-dependent output dimensions.",
@@ -66,40 +110,17 @@ class StaticSafetyScanner(cst.CSTVisitor):
             )
           )
 
+  @override
   def visit_If(self, node: cst.If) -> None:
     """Detect value-dependent branching on tensor contents.
 
     Args:
-        node: The CST If statement node being visited.
+        node: If statement CST node being visited.
     """
-    test_node = node.test
-    is_tensor_value_branch = False
-
-    class _ValueCallFinder(cst.CSTVisitor):
-      """Nested visitor to locate tensor value extraction calls."""
-
-      def __init__(self) -> None:
-        """Initialize the finder."""
-        self.found = False
-
-      def visit_Call(self, call_node: cst.Call) -> None:
-        """Inspect calls for tensor item() or evaluation methods.
-
-        Args:
-            call_node: Call node to inspect.
-        """
-        if isinstance(call_node.func, cst.Attribute):
-          attr_name = call_node.func.attr.value
-          if attr_name in ("item", "all", "any", "nonzero"):
-            self.found = True
-
     finder = _ValueCallFinder()
-    test_node.visit(finder)
+    node.test.visit(finder)
     if finder.found:
-      is_tensor_value_branch = True
-
-    if is_tensor_value_branch:
-      self.diagnostics.append(
+      self._emit(
         StaticSafetyDiagnostic(
           category=StaticSafetyCategory.VALUE_DEPENDENT_CONTROL_FLOW,
           message="Value-dependent branching on tensor values cannot be traced statically.",
@@ -108,23 +129,19 @@ class StaticSafetyScanner(cst.CSTVisitor):
         )
       )
 
+  @override
   def visit_While(self, node: cst.While) -> None:
     """Detect while loops without static trip counts.
 
     Args:
-        node: The CST While statement node being visited.
+        node: While statement CST node being visited.
     """
-    # Unless the while loop test is a boolean literal True or False with a break,
-    # flag data-dependent loops.
-    is_static_counter = False
-    if isinstance(node.test, cst.Comparison) and (
+    is_static_counter = isinstance(node.test, cst.Comparison) and (
       isinstance(node.test.left, cst.Integer)
       or any(isinstance(comp.comparator, cst.Integer) for comp in node.test.comparisons)
-    ):
-      is_static_counter = True
-
+    )
     if not is_static_counter:
-      self.diagnostics.append(
+      self._emit(
         StaticSafetyDiagnostic(
           category=StaticSafetyCategory.DATA_DEPENDENT_LOOP,
           message="Dynamic while-loop without static trip count detected.",
@@ -133,11 +150,12 @@ class StaticSafetyScanner(cst.CSTVisitor):
         )
       )
 
+  @override
   def visit_Call(self, node: cst.Call) -> None:
     """Detect dynamic Autograd and gradient invocations in forward paths.
 
     Args:
-        node: The CST Call node being visited.
+        node: Call CST node being visited.
     """
     func_name: str | None = None
     if isinstance(node.func, cst.Attribute):
@@ -150,7 +168,7 @@ class StaticSafetyScanner(cst.CSTVisitor):
         func_name = node.func.attr.value
 
     if func_name in ("autograd.grad", "autograd.backward", "backward"):
-      self.diagnostics.append(
+      self._emit(
         StaticSafetyDiagnostic(
           category=StaticSafetyCategory.DYNAMIC_AUTOGRAD,
           message="Dynamic Autograd invocation in model execution path.",
@@ -164,13 +182,12 @@ class StaticSafetyScanner(cst.CSTVisitor):
     """Scan source code or CST module for static safety boundaries.
 
     Args:
-        code_or_module: Python source code string or parsed LibCST Module.
+        code_or_module: Python source code string or parsed LibCST `Module`.
 
     Returns:
-        List of detected StaticSafetyDiagnostic objects.
+        List of detected `StaticSafetyDiagnostic` objects.
     """
     module = cst.parse_module(code_or_module) if isinstance(code_or_module, str) else code_or_module
-
     scanner = cls()
     module.visit(scanner)
     return scanner.diagnostics
@@ -185,4 +202,15 @@ def analyze_static_safety(module: cst.Module) -> tuple[StaticSafetyDiagnostic, .
   Returns:
       Immutable tuple of `StaticSafetyDiagnostic` records.
   """
-  return tuple(StaticSafetyScanner.scan(module))
+  scanner = StaticSafetyScanner()
+  module.visit(scanner)
+  return scanner._diagnostics_tuple
+
+
+__all__ = [
+  "SAFETY_DIAGNOSTIC_MONOID",
+  "StaticSafetyCategory",
+  "StaticSafetyDiagnostic",
+  "StaticSafetyScanner",
+  "analyze_static_safety",
+]

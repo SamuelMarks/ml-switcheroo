@@ -20,6 +20,8 @@ from ml_switcheroo.cli.handlers.define import handle_define
 from ml_switcheroo.cli.handlers.dev import handle_docs, handle_gen_tests, handle_matrix
 from ml_switcheroo.cli.handlers.verify import handle_ci
 from ml_switcheroo.config import RuntimeConfig
+from ml_switcheroo.core.monad import CompileM, interpret_cli_compile_m
+from ml_switcheroo.errors import SwitcherooDomainError, WeightConversionFault
 from ml_switcheroo.semantics.manager import SemanticsManager
 
 # Re-export dependent classes to satisfy test patches that target this module
@@ -48,9 +50,19 @@ def handle_gen_weight_script(
   semantics = SemanticsManager()
 
   generator = WeightScriptGenerator(semantics, config)
-  success = generator.generate(source_file, out_script)
-
-  return 0 if success else 1
+  comp: CompileM[None, int, SwitcherooDomainError] = (
+    CompileM.pure(0)
+    if generator.generate(source_file, out_script)
+    else CompileM.fail(
+      WeightConversionFault(
+        source_framework=str(source_framework or "unknown"),
+        target_framework=str(target_framework or "unknown"),
+        parameter_key=None,
+        detail=f"Weight migration script generation failed for {source_file}",
+      )
+    )
+  )
+  return interpret_cli_compile_m(comp)
 
 
 __all__ = [

@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import linears
+from typing_extensions import override
 
 
 class WNModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class WNModel(base_layer.BaseLayer):
   in_features = 16
   out_features = 16
 
+  @override
   def setup(self) -> None:
     """Create child Praxis ``Linear`` projection layer."""
     self.create_child(

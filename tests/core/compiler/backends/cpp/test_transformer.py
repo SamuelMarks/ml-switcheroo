@@ -1,5 +1,7 @@
 """Unit tests for `CppCSTTransformer` (`ml_switcheroo.core.compiler.backends.cpp.transformer`)."""
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backends.cpp.cst import (
   BinaryExpression,
   BlockStatement,
@@ -33,6 +35,7 @@ class _IdentifierRenamer(CppCSTTransformer):
     self.src = src
     self.dst = dst
 
+  @override
   def visit_Identifier(self, node: Identifier) -> Identifier:
     """Rename matching `Identifier` node via immutable `model_copy`.
 
@@ -46,6 +49,7 @@ class _IdentifierRenamer(CppCSTTransformer):
       return node.model_copy(update={"name": self.dst})
     return node
 
+  @override
   def generic_visit(self, node: CppNode) -> CppNode:
     """Update `PyBindDef.docstring` when matching `src`, delegating other nodes to `super()`.
 
@@ -82,6 +86,7 @@ def test_cpp_cst_transformer_traversal_and_mutation() -> None:
   class _CustomNode(CppNode):
     """Custom `CppNode` without dedicated `visit_*` method."""
 
+    @override
     def to_text(self) -> str:
       """Return empty string.
 

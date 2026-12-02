@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -21,6 +22,7 @@ class MockUnwrapSemantics(SemanticsManager):
     self.import_data: dict[str, RuntimeTensorOrValue] = {}
     self.framework_configs = {"jax": {"traits": {"functional_execution_method": "apply"}}}
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock get config.
 
@@ -32,6 +34,7 @@ class MockUnwrapSemantics(SemanticsManager):
     """
     return self.framework_configs.get(framework, {})
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get def.
 
@@ -43,6 +46,7 @@ class MockUnwrapSemantics(SemanticsManager):
     """
     return None
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock.
 

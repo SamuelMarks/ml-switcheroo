@@ -30,36 +30,34 @@ def test_audit_ir_grounding_pass() -> None:
   assert isinstance(errors, list)
 
 
-def test_hydrate_ir_snapshot_import_fallbacks() -> None:
-  """Verify _hydrate_ir_snapshot handles missing ml_switcheroo_ir and ml_ecosystem_snapshots gracefully."""
+def test_hydrate_ir_snapshot_sibling_and_installed_paths() -> None:
+  """Verify `_hydrate_ir_snapshot` hydrates IR definitions with and without sibling repo path."""
   import sys
   from unittest.mock import patch
 
   from scripts.snapshots.loader import _hydrate_ir_snapshot
 
   flat: dict[str, dict[str, dict[str, JsonValue]]] = {}
-  with (
-    patch("pathlib.Path.exists", return_value=False),
-    patch.dict(sys.modules, {"ml_switcheroo_ir": None}),
-  ):
+  with patch("pathlib.Path.exists", return_value=False):
     _hydrate_ir_snapshot(flat)
-  assert "ir" not in flat
+  assert "ir" in flat
+  assert "Add" in flat["ir"]
 
   sibling_ir_src = str(
     Path("scripts/snapshots/loader.py").resolve().parent.parent.parent.parent / "ml-switcheroo-ir" / "src"
   )
   cleaned_path = [p for p in sys.path if p != sibling_ir_src]
+  flat_sibling: dict[str, dict[str, dict[str, JsonValue]]] = {}
   with (
     patch("pathlib.Path.exists", return_value=True),
     patch.object(sys, "path", cleaned_path),
-    patch.dict(sys.modules, {"ml_ecosystem_snapshots.frameworks.ir": None}),
   ):
-    _hydrate_ir_snapshot(flat)
+    _hydrate_ir_snapshot(flat_sibling)
     assert sibling_ir_src in sys.path
     # Second call exercises the `str(sibling_ir_src) not in sys.path` False branch
-    _hydrate_ir_snapshot(flat)
-  assert "ir" in flat
-  assert "Add" in flat["ir"]
+    _hydrate_ir_snapshot(flat_sibling)
+  assert "ir" in flat_sibling
+  assert "Add" in flat_sibling["ir"]
 
 
 def test_audit_ir_grounding_targets_in_report() -> None:
@@ -241,6 +239,9 @@ def test_audit_frameworks_with_grounding_engine_exception_resilience() -> None:
 
       Returns:
           List of mock snapshot `Path` objects.
+
+      Raises:
+          RuntimeError: Raised intentionally during `_discover_target_files` test execution.
       """
       raise RuntimeError("Disk failure")
 
@@ -253,6 +254,9 @@ def test_audit_frameworks_with_grounding_engine_exception_resilience() -> None:
 
       Returns:
           Boolean indicating symbol presence.
+
+      Raises:
+          RuntimeError: Raised intentionally during `has_symbol` test execution.
       """
       raise RuntimeError("Disk failure")
 
@@ -265,6 +269,9 @@ def test_audit_frameworks_with_grounding_engine_exception_resilience() -> None:
 
       Returns:
           Suggested closest symbol string or None.
+
+      Raises:
+          RuntimeError: Raised intentionally during `suggest_closest_symbol` test execution.
       """
       raise RuntimeError("Disk failure")
 

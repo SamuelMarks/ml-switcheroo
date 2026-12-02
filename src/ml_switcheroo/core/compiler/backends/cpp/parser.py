@@ -6,7 +6,7 @@ used in PyTorch extensions, producing CppNode CSTs.
 
 import typing
 
-from lark import Lark, Token, Transformer, Tree, v_args
+from lark import Lark, Token, Transformer, Tree
 from lark.exceptions import LarkError
 
 from ml_switcheroo.core.compiler.backends.cpp.cst import (
@@ -83,7 +83,6 @@ GRAMMAR = r"""
 class CppTransformer(Transformer[Token, CppNode]):
   """Transform parsed AST nodes into CppNode classes."""
 
-  @v_args(inline=False)
   def module(self, children: typing.Sequence[CppChild]) -> CppModule:
     """Transform the top-level module rule.
 
@@ -98,7 +97,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     body = [c for c in children if isinstance(c, CppNode) and not isinstance(c, IncludeDirective)]
     return CppModule(includes=includes, body=body)
 
-  @v_args(inline=False)
   def include_system(self, children: typing.Sequence[CppChild]) -> IncludeDirective:
     """Transform a system include.
 
@@ -116,7 +114,6 @@ class CppTransformer(Transformer[Token, CppNode]):
         return IncludeDirective(path=str(c.value), system=True)
     raise AssertionError("No IDENTIFIER_PATH found")
 
-  @v_args(inline=False)
   def include_local(self, children: typing.Sequence[CppChild]) -> IncludeDirective:
     """Transform a local include.
 
@@ -134,7 +131,6 @@ class CppTransformer(Transformer[Token, CppNode]):
         return IncludeDirective(path=str(c.value), system=False)
     raise AssertionError("No IDENTIFIER_PATH found")
 
-  @v_args(inline=False)
   def macro_define(self, children: typing.Sequence[CppChild]) -> MacroDefinition:
     """Transform a macro definition with a value.
 
@@ -152,7 +148,6 @@ class CppTransformer(Transformer[Token, CppNode]):
         val = str(c.value)
     return MacroDefinition(name=name, value=val)
 
-  @v_args(inline=False)
   def macro_empty(self, children: typing.Sequence[CppChild]) -> MacroDefinition:
     """Transform an empty macro definition.
 
@@ -168,7 +163,6 @@ class CppTransformer(Transformer[Token, CppNode]):
         name = str(c.value)
     return MacroDefinition(name=name, value="")
 
-  @v_args(inline=False)
   def function(self, children: typing.Sequence[CppChild]) -> FunctionDefinition:
     """Transform a function definition.
 
@@ -195,7 +189,6 @@ class CppTransformer(Transformer[Token, CppNode]):
         body.append(c)
     return FunctionDefinition(return_type=ret_type, name=name, arguments=args, body=body)
 
-  @v_args(inline=False)
   def func_args(self, children: typing.Sequence[CppChild]) -> list[FunctionArgument]:
     """Transform function arguments list.
 
@@ -207,7 +200,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     """
     return [c for c in children if isinstance(c, FunctionArgument)]
 
-  @v_args(inline=False)
   def func_arg(self, children: typing.Sequence[CppChild]) -> FunctionArgument:
     """Transform a single function argument.
 
@@ -225,7 +217,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     tid = children[0] if isinstance(children[0], TypeIdentifier) else TypeIdentifier(name=str(children[0]))
     return FunctionArgument(type_id=tid, name=name)
 
-  @v_args(inline=False)
   def type_id(self, children: typing.Sequence[CppChild]) -> TypeIdentifier:
     """Transform a type identifier.
 
@@ -238,7 +229,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     c0 = children[0]
     return TypeIdentifier(name=str(c0.value) if isinstance(c0, Token) else str(c0 or ""))
 
-  @v_args(inline=False)
   def pybind(self, children: typing.Sequence[CppChild]) -> PyBindModule:
     """Transform a PYBIND11_MODULE.
 
@@ -261,7 +251,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     defs = [c for c in children if isinstance(c, PyBindDef)]
     return PyBindModule(name=name, module_var=module_var, defs=defs)
 
-  @v_args(inline=False)
   def pybind_def(self, children: typing.Sequence[CppChild]) -> PyBindDef:
     """Transform a m.def() call.
 
@@ -278,7 +267,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     # idents[1] is `f_ref` (since "def" and "&" are string terminals and omitted by Lark)
     return PyBindDef(name=strings[0], function_ref=idents[1], docstring=strings[1])
 
-  @v_args(inline=False)
   def return_empty(self, children: typing.Sequence[CppChild]) -> ReturnStatement:
     """Transform an empty return statement.
 
@@ -290,7 +278,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     """
     return ReturnStatement()
 
-  @v_args(inline=False)
   def return_expr(self, children: typing.Sequence[CppChild]) -> ReturnStatement:
     """Transform a return statement with an expression.
 
@@ -303,7 +290,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     expr = next(c for c in children if isinstance(c, Expression))
     return ReturnStatement(value=expr)
 
-  @v_args(inline=False)
   def var_decl(self, children: typing.Sequence[CppChild]) -> VariableDeclaration:
     """Transform a variable declaration.
 
@@ -320,7 +306,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     tid = children[0] if isinstance(children[0], TypeIdentifier) else TypeIdentifier(name=str(children[0]))
     return VariableDeclaration(type_id=tid, name=name)
 
-  @v_args(inline=False)
   def var_decl_init(self, children: typing.Sequence[CppChild]) -> VariableDeclaration:
     """Transform a variable declaration with initialization.
 
@@ -344,7 +329,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     tid = children[0] if isinstance(children[0], TypeIdentifier) else TypeIdentifier(name=str(children[0]))
     return VariableDeclaration(type_id=tid, name=name, initializer=expr)
 
-  @v_args(inline=False)
   def raw_statement(self, children: typing.Sequence[CppChild]) -> RawStatement:
     """Transform a raw statement.
 
@@ -357,7 +341,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     c0 = children[0]
     return RawStatement(code=(str(c0.value) if isinstance(c0, Token) else str(c0 or "")).strip())
 
-  @v_args(inline=False)
   def identifier(self, children: typing.Sequence[CppChild]) -> Identifier:
     """Transform an identifier.
 
@@ -370,7 +353,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     c0 = children[0]
     return Identifier(name=str(c0.value) if isinstance(c0, Token) else str(c0 or ""))
 
-  @v_args(inline=False)
   def number_lit(self, children: typing.Sequence[CppChild]) -> Identifier:
     """Transform a number literal into an identifier.
 
@@ -383,7 +365,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     c0 = children[0]
     return Identifier(name=str(c0.value) if isinstance(c0, Token) else str(c0 or ""))
 
-  @v_args(inline=False)
   def string_lit(self, children: typing.Sequence[CppChild]) -> Identifier:
     """Transform a string literal into an identifier.
 
@@ -396,7 +377,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     c0 = children[0]
     return Identifier(name=str(c0.value) if isinstance(c0, Token) else str(c0 or ""))
 
-  @v_args(inline=False)
   def method_call(self, children: typing.Sequence[CppChild]) -> MethodCall:
     """Transform a method call.
 
@@ -412,7 +392,6 @@ class CppTransformer(Transformer[Token, CppNode]):
     args = [c for c in children[1:] if isinstance(c, Expression)]
     return MethodCall(name=name, arguments=args)
 
-  @v_args(inline=False)
   def binary_expr(self, children: typing.Sequence[CppChild]) -> BinaryExpression:
     """Transform a binary expression.
 

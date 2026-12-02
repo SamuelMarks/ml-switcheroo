@@ -276,7 +276,7 @@ def test_linter_empty_names(linter: StructuralLinter) -> None:
   # node.names is not normally empty, but we can pass an empty list manually
   node: MagicMock = MagicMock()
   node.module = cst.Name("torch")
-  node.names = ["not_an_import_alias"]
+  node.names = []
   # Temporarily add context to bypass definition skip if any
   linter._context_stack.append("import")
   linter.visit_ImportFrom(node)

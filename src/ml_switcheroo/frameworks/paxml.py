@@ -15,6 +15,7 @@ from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
@@ -31,6 +32,10 @@ from ml_switcheroo.frameworks.base import (
   register_framework,
 )
 from ml_switcheroo.frameworks.common.jax_stack import JAXStackMixin
+from ml_switcheroo.frameworks.dialect_contracts import (
+  PAXML_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+)
 from ml_switcheroo.frameworks.jax import JaxCoreAdapter
 from ml_switcheroo.frameworks.loader import load_definitions
 
@@ -83,11 +88,21 @@ class PaxmlAdapter(JAXStackMixin):
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  @override
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the PaxML `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.PURE_PYTREE`).
+
+    Returns:
+        `PAXML_DIALECT_CONTRACT`.
+    """
+    return PAXML_DIALECT_CONTRACT
+
+  @property
   def capabilities(self) -> DialectCapabilities:
     """Return full runtime `DialectCapabilities` witness bundle for PaxML / Praxis.
 
     Returns:
-        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, wiring, and dialect contract.
     """
     return DialectCapabilities(
       python_imports=self,
@@ -97,6 +112,7 @@ class PaxmlAdapter(JAXStackMixin):
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:
@@ -293,6 +309,7 @@ class PaxmlAdapter(JAXStackMixin):
     return defs
 
   @property
+  @override
   def rng_seed_methods(self) -> list[str]:
     """Return list of global RNG seed methods (Empty for PaxML).
 
@@ -325,6 +342,7 @@ class PaxmlAdapter(JAXStackMixin):
     """
     self._apply_stack_wiring(snapshot)
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Generate GitHub search URL for PaxML APIs since documentation is sparse.
 

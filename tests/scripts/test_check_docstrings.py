@@ -277,13 +277,68 @@ def test_check_file_clean_and_violations(tmp_path: Path) -> None:
         "  untracked_attr: int = 0",
         "def test_something(tmp_dir: Path) -> None:",
         '  """Verify something works with fixture."""',
+        "  if tmp_dir is None:",
+        "    raise ValueError('missing')",
         "  assert tmp_dir is not None",
       ]
     ),
     encoding="utf-8",
   )
-  assert len(check_file(test_file)) == 1
-  assert check_file(test_file, check_args=False) == []
+  assert len(check_file(test_file)) == 3
+  assert check_file(test_file, check_args=False, check_raises=False, check_attributes=False) == []
+
+  overload_file = prod_dir / "overloads.py"
+  overload_file.write_text(
+    chr(10).join(
+      [
+        '"""Module with @overload signatures."""',
+        "import typing",
+        "from typing import overload",
+        "@overload",
+        "def fn_ov(x: int) -> int: ...",
+        "@typing.overload",
+        "def fn_ov(x: str) -> str: ...",
+        "@typing.final",
+        "def fn_ov(x: int | str) -> int | str:",
+        '  """Resolve overloaded input.',
+        "",
+        "  Args:",
+        "      x: Input scalar.",
+        "",
+        "  Returns:",
+        "      Echoed scalar.",
+        '  """',
+        "  return x",
+      ]
+    ),
+    encoding="utf-8",
+  )
+  assert check_file(overload_file) == []
+
+  stub_file = prod_dir / "sample.pyi"
+  stub_file.write_text(
+    chr(10).join(
+      [
+        '"""Typed stub module."""',
+        "def stub_fn(a: int) -> str:",
+        '  """Format integer.',
+        "",
+        "  Args:",
+        "      a: Input integer.",
+        "",
+        "  Returns:",
+        "      Formatted string.",
+        '  """',
+        "  ...",
+      ]
+    ),
+    encoding="utf-8",
+  )
+  assert check_file(stub_file) == []
+
+  empty_init = prod_dir / "__init__.py"
+  empty_init.write_text("", encoding="utf-8")
+  assert any("Missing module docstring" in v for v in check_file(empty_init))
 
   synthetic_file = prod_dir / "synthetic.py"
   synthetic_file.write_text(
@@ -345,13 +400,15 @@ def test_iter_python_files_and_main(tmp_path: Path) -> None:
   sub.mkdir()
   good = sub / "good.py"
   good.write_text('"""Good module docstring."""', encoding="utf-8")
+  good_pyi = sub / "good.pyi"
+  good_pyi.write_text('"""Good stub docstring."""', encoding="utf-8")
   non_py = sub / "notes.txt"
   non_py.write_text("ignore me", encoding="utf-8")
 
-  discovered = iter_python_files([good, sub, non_py, tmp_path / "nonexistent"])
-  assert discovered == [good, good]
+  discovered = iter_python_files([good, good_pyi, sub, non_py, tmp_path / "nonexistent"])
+  assert discovered == [good, good_pyi]
 
-  assert main([str(good)]) == 0
+  assert main([str(good), str(good_pyi)]) == 0
 
   bad = sub / "bad.py"
   bad.write_text("x = 1", encoding="utf-8")

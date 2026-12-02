@@ -1,6 +1,7 @@
 """Test suite for nvidia sass frontend parser."""
 
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -231,6 +232,7 @@ def test_tokenize_lexer_state_variants() -> None:
   class ObjWithoutText:
     """Sentinel `ObjWithoutText` fixture class used in nvidia SASS frontend parser tests."""
 
+    @override
     def __str__(self) -> str:
       """Return string representation.
 

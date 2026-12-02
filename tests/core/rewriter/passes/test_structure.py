@@ -6,6 +6,7 @@ import libcst as cst
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -36,6 +37,7 @@ class MockSemantics(SemanticsManager):
     self.data["Tensor"] = {"variants": {"jax": {"api": "jax.Array"}}}
     self._reverse_index = {"torch.Tensor": ("Tensor", self.data["Tensor"])}
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -47,6 +49,7 @@ class MockSemantics(SemanticsManager):
     """
     return self.framework_configs.get(fw, {})
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -58,6 +61,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, aid: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -198,6 +202,7 @@ class DummySemantics(SemanticsManager):
     self.variants: dict[tuple[str, str], dict[str, JsonValue]] = {}
     self.verified = True
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -210,6 +215,7 @@ class DummySemantics(SemanticsManager):
     _ret_v: dict[str, JsonValue] = self.configs.get(fw, {})
     return _ret_v
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -222,6 +228,7 @@ class DummySemantics(SemanticsManager):
     _ret_v: tuple[str, dict[str, JsonValue]] | None = self.definitions.get(name)
     return _ret_v
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -441,6 +448,7 @@ def test_leave_attribute_super_shim() -> None:
   class SuperShim(cst.CSTTransformer):
     """Stub `cst.CSTTransformer` subclass implementing `leave_Attribute` for structure tests."""
 
+    @override
     def leave_Attribute(self, original: cst.Attribute, updated: cst.Attribute) -> cst.BaseExpression:
       """Execute `updated.with_changes` to support leave attribute in structure tests.
 
@@ -500,6 +508,7 @@ class DummySemanticsExtra(SemanticsManager):
     """
     return "nn"
 
+  @override
   def resolve_variant(self, op_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -513,6 +522,7 @@ class DummySemanticsExtra(SemanticsManager):
     _ret_v: dict[str, JsonValue] | None = self.variants.get((op_id, fw))
     return _ret_v
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -525,6 +535,7 @@ class DummySemanticsExtra(SemanticsManager):
     _ret_v: dict[str, JsonValue] = self.configs.get(framework, {})
     return _ret_v
 
+  @override
   def get_definition(self, api: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 

@@ -10,8 +10,15 @@ import typing
 from abc import ABC
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
 
-from ml_switcheroo.core.cst.base import CstFieldValue, TriviaInput
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  TriviaInput,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 from ml_switcheroo.core.markup.cst import MarkupNode
 from ml_switcheroo.core.markup.cst import TriviaNode as MarkupTriviaNode
 
@@ -34,6 +41,7 @@ class TikzBaseNode(MarkupNode, ABC):
     """
     super().__init__(leading_trivia=leading_trivia, trailing_trivia=trailing_trivia, **kwargs)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render this node to its string representation with indentation.
 
@@ -45,6 +53,7 @@ class TikzBaseNode(MarkupNode, ABC):
     """
     return ""
 
+  @override
   def to_text(self) -> str:
     """Render this node to its string representation.
 
@@ -106,6 +115,7 @@ class TikzOption(TikzBaseNode):
     """
     super().__init__(key=key, value=value, leading_trivia=leading_trivia, trailing_trivia=trailing_trivia)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Return ``key=value`` or just ``key``.
 
@@ -157,6 +167,7 @@ class TikzTextNode(TikzBaseNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the text node with styling.
 
@@ -218,6 +229,7 @@ class TikzTable(TikzBaseNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the tabular environment string.
 
@@ -296,6 +308,7 @@ class TikzNode(TikzBaseNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Construct the full node command string.
 
@@ -372,6 +385,7 @@ class TikzEdge(TikzBaseNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Construct the draw command string.
 
@@ -433,6 +447,7 @@ class TikzGraph(TikzBaseNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Construct the complete environment string.
 
@@ -455,3 +470,21 @@ class TikzGraph(TikzBaseNode):
     parts.append(r"\end{tikzpicture}")
     parts.append(self.trailing_trivia_text())
     return "".join(parts)
+
+
+TIKZ_NODE_ENDO_REWRITE: EndoRewrite[TikzBaseNode] = make_cst_endo_rewrite(TikzBaseNode)
+TIKZ_NODE_RENDER_FOLD: RecursiveFold[TikzBaseNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
+
+_TikzT = typing.TypeVar("_TikzT", bound=TikzBaseNode)
+
+
+def canonicalize_tikz_tree(node: _TikzT) -> _TikzT:
+  """Canonicalize a ``TikzBaseNode`` subtree by stripping trivia via ``EndoRewrite.bottom_up``.
+
+  Args:
+      node: Root ``TikzBaseNode`` subtree.
+
+  Returns:
+      Trivia-canonicalized ``_TikzT``.
+  """
+  return canonicalize_cst_trivia(node)

@@ -6,6 +6,7 @@ regex-based implementations.
 """
 
 import libcst as cst
+from typing_extensions import override
 
 
 class FunctionDefVisitor(cst.CSTVisitor):
@@ -16,6 +17,7 @@ class FunctionDefVisitor(cst.CSTVisitor):
     super().__init__()
     self.function_name: str | None = None
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
     """Extract the name of the first function definition encountered.
 

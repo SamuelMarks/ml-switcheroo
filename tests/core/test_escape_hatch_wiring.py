@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -26,6 +27,7 @@ class MockSemantics(SemanticsManager):
       "torch.utils.data.DataLoader": ("DataLoader", self.data["DataLoader"]),
     }
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -34,6 +36,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -45,6 +48,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -64,6 +68,7 @@ class MockSemantics(SemanticsManager):
     target = variants.get(target_framework)
     return target if isinstance(target, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock implementation of is verified.
 
@@ -75,6 +80,7 @@ class MockSemantics(SemanticsManager):
     """
     return True
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 

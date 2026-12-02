@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """Validates all semantics/*.json files against SemanticsFile schema."""
 
-import json
 import sys
 import typing
 from pathlib import Path
 
-from ml_switcheroo_ir import Invalid, Semigroup, Valid, Validation
+from ml_switcheroo_ir import Err, Invalid, Semigroup, Valid, Validation
 from ml_switcheroo_ir.typeclasses import traverse_validation
-from pydantic import ValidationError
 
 sys.path.insert(0, str((Path(__file__).parent.parent / "src").resolve()))
 
-from ml_switcheroo.semantics.schema import SemanticsFile
+from ml_switcheroo.semantics.overlay_monoid import SEMANTICS_FILE_JSON_CODEC, decode_json_path
 
 src_path = Path(__file__).parent.parent / "src"
 
@@ -20,7 +18,7 @@ _ODL_ERRORS_SEMIGROUP: Semigroup[tuple[str, ...]] = Semigroup(combine=lambda lhs
 
 
 def validate_file_applicative(filepath: Path) -> Validation[tuple[str, ...], Path]:
-  """Validate `filepath` against `SemanticsFile`, returning `Valid(filepath)` or `Invalid` error tuple.
+  """Validate `filepath` via `SEMANTICS_FILE_JSON_CODEC`, returning `Valid(filepath)` or `Invalid` error tuple.
 
   Args:
       filepath: Path to the JSON file to validate.
@@ -28,13 +26,10 @@ def validate_file_applicative(filepath: Path) -> Validation[tuple[str, ...], Pat
   Returns:
       `Valid(filepath)` on valid schema, or `Invalid((error_message,))`.
   """
-  try:
-    with open(filepath, "r", encoding="utf-8") as f:
-      content = json.load(f)
-    SemanticsFile.model_validate(content)
-    return Valid(filepath)
-  except (OSError, json.JSONDecodeError, ValidationError, ValueError, TypeError) as e:
-    return Invalid((f"Validation failed for {filepath}: {e}",))
+  decoded = decode_json_path(SEMANTICS_FILE_JSON_CODEC, filepath)
+  if isinstance(decoded, Err):
+    return Invalid((f"Validation failed for {filepath}: {decoded.error.codec_error}",))
+  return Valid(filepath)
 
 
 def validate_files_applicative(filepaths: typing.Sequence[Path]) -> Validation[tuple[str, ...], tuple[Path, ...]]:

@@ -5,9 +5,12 @@ ISA lifting for the AMD RDNA compiler stack without fake Python runtime, RNG,
 or checkpoint stubs.
 """
 
+from ml_ecosystem_snapshots.models import GhostIsaRef
 from ml_switcheroo_ir import LogicalGraph, LogicalNode
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
+from ml_switcheroo.core.compiler.isa.analysis import enrich_isa_node_attrs, extract_ghost_isa_refs
 from ml_switcheroo.frameworks.base import (
   CapabilityBearingDialect,
   DialectCapabilities,
@@ -56,6 +59,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return empty runtime `DialectCapabilities` witness bundle for AMD RDNA ISA.
 
@@ -65,6 +69,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return DialectCapabilities()
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Get semantic tiers supported by the AMD RDNA dialect.
 
@@ -74,6 +79,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return [SemanticTier.ARRAY_API]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Get structural traits associated with AMD RDNA.
 
@@ -83,6 +89,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return StructuralTraits()
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Get plugin traits associated with AMD RDNA.
 
@@ -92,6 +99,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Get instruction definitions and mappings for AMD RDNA.
 
@@ -101,6 +109,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return load_definitions("rdna")
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get inline `OperationDef` specifications for AMD RDNA.
 
@@ -109,6 +118,15 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """
     return {}
 
+  def get_instruction_specs(self) -> dict[str, GhostIsaRef]:
+    """Return hydrated Ghost Protocol v2 `GhostIsaRef` instruction records (`operand_signatures`, `issue_rate`).
+
+    Returns:
+        Dictionary mapping AMD RDNA mnemonics to `GhostIsaRef` models.
+    """
+    return extract_ghost_isa_refs(self._snapshot_data)
+
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Get GPUOpen documentation URL for an AMD RDNA instruction.
 
@@ -174,6 +192,8 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
       loop_nodes.add(src)
       loop_nodes.add(dst)
 
+    isa_specs = self.get_instruction_specs()
+    fmac_spec = isa_specs.get("v_fmac_f32") or isa_specs.get("v_mac_f32")
     graph = LogicalGraph()
     for block_id, block in cfg.blocks.items():
       is_in_loop = block_id in loop_nodes
@@ -183,14 +203,14 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
         node = LogicalNode(
           id=f"node_{len(graph.nodes)}",
           op_type="Conv2d",
-          attributes={"inferred_from": "FMAC inside loop"},
+          attributes=enrich_isa_node_attrs("FMAC inside loop", fmac_spec),
         )
         graph.nodes[node.id] = node
       elif has_fmac:
         node = LogicalNode(
           id=f"node_{len(graph.nodes)}",
           op_type="Linear",
-          attributes={"inferred_from": "FMAC outside loop"},
+          attributes=enrich_isa_node_attrs("FMAC outside loop", fmac_spec),
         )
         graph.nodes[node.id] = node
 
@@ -200,6 +220,7 @@ class RdnaAdapter(FrameworkAdapter, CapabilityBearingDialect):
 
     return graph
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Get tiered example code blocks for different semantic layers in AMD RDNA.
 

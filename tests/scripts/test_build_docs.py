@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from typing_extensions import override
 
 import scripts.build_docs as build_docs
 
@@ -245,6 +246,7 @@ def test_copy_external_wheels_download(
   class MockResponse(io.BytesIO):
     """Mock HTTP response."""
 
+    @override
     def __enter__(self) -> "MockResponse":
       """Enter context manager.
 
@@ -253,6 +255,7 @@ def test_copy_external_wheels_download(
       """
       return self
 
+    @override
     def __exit__(self, *args: type[BaseException] | BaseException | types.TracebackType | None) -> None:
       """Exit context manager.
 

@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -23,6 +24,7 @@ class MockSemantics(SemanticsManager):
     self._inject("good_op", "torch.good", "jax.good")
     self._inject("bad_op", "torch.bad", None)
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

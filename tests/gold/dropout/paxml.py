@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import stochastic
+from typing_extensions import override
 
 
 class DropoutModel(base_layer.BaseLayer):
@@ -10,6 +11,7 @@ class DropoutModel(base_layer.BaseLayer):
 
   p = 0.5
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child("dropout", stochastic.Dropout.HParams(keep_prob=1.0 - self.p))

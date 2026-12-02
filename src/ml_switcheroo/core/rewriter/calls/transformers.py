@@ -5,6 +5,7 @@ and Structured Index Selection.
 """
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.exceptions import MacroExpansionError
 
@@ -69,6 +70,7 @@ class MacroSubstitutionTransformer(cst.CSTTransformer):
     """
     self.arg_map = arg_map
 
+  @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.BaseExpression:
     """Replace Name nodes with mapped values if they match the safe macro prefix.
 

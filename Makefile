@@ -1,4 +1,4 @@
-.PHONY: all help build package wheels docs docs_all test
+.PHONY: all help build package wheels docs docs_all lint typecheck doccheck test check
 
 all: help
 
@@ -9,7 +9,11 @@ help:
 	@echo "  wheels             - Bundle on-device zero-* and compiler wheels into docs/_static"
 	@echo "  docs               - Build only the homepage for fast iteration"
 	@echo "  docs_all           - Build the full documentation (incl. operators reference)"
-	@echo "  test               - Run the full test suite with 100% coverage enforcement"
+	@echo "  lint               - Run ruff, lint_typing.py, and lint_architecture.py"
+	@echo "  typecheck          - Run mypy --strict across src, scripts, docs, tests, typings"
+	@echo "  doccheck           - Run 100% interrogate and check_docstrings.py gates"
+	@echo "  test               - Run the full test suite with 100% line, branch, and function coverage"
+	@echo "  check              - Execute lint, typecheck, doccheck, and test gates"
 
 PYTHON ?= $(shell test -f .venv/bin/python && echo .venv/bin/python || echo python3)
 
@@ -29,6 +33,21 @@ docs:
 docs_all:
 	BUILD_ALL_DOCS=1 $(PYTHON) scripts/build_docs.py --build-all
 
+lint:
+	uv run ruff check src scripts docs tests typings
+	uv run ruff format --check src scripts docs tests typings
+	uv run python scripts/lint_typing.py src scripts docs tests typings
+	uv run python scripts/lint_architecture.py src scripts
+
+typecheck:
+	uv run --all-extras mypy --strict src scripts docs tests typings
+
+doccheck:
+	uv run --all-extras interrogate -c pyproject.toml --fail-under=100 -vv src scripts docs tests
+	uv run python scripts/check_docstrings.py src scripts docs tests typings
+
 test:
-	uv run --all-extras pytest -n auto --cov=src --cov=scripts --cov=docs --cov-fail-under=100 --cov-branch -W error::DeprecationWarning tests
+	uv run --all-extras pytest -n auto --cov=src --cov=scripts --cov=docs --cov-branch --cov-fail-under=100 --cov-report=json -W error::DeprecationWarning tests
 	uv run python scripts/check_function_coverage.py
+
+check: lint typecheck doccheck test

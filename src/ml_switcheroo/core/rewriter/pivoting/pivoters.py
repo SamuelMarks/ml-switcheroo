@@ -5,6 +5,7 @@ arguments (PyTrees) and vice versa, as well as PRNG key threading.
 """
 
 import libcst as cst
+from typing_extensions import override
 
 
 class OOPToFunctionalPivoter(cst.CSTTransformer):
@@ -26,6 +27,7 @@ class OOPToFunctionalPivoter(cst.CSTTransformer):
     self.state_mapping = state_mapping
     self.inject_rng = inject_rng
 
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.Attribute | cst.Name:
     """Convert `self.var_name` to `mapped_name`.
 
@@ -42,6 +44,7 @@ class OOPToFunctionalPivoter(cst.CSTTransformer):
         return cst.Name(value=self.state_mapping[attr_name])
     return updated_node
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
     """Inject RNG argument into function signature if required.
 
@@ -81,6 +84,7 @@ class FunctionalToOOPPivoter(cst.CSTTransformer):
     self.state_mapping = state_mapping
     self.drop_rng = drop_rng
 
+  @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.Name | cst.Attribute:
     """Convert mapped local variables to `self.attr_name`.
 
@@ -95,6 +99,7 @@ class FunctionalToOOPPivoter(cst.CSTTransformer):
       return cst.Attribute(value=cst.Name(value="self"), attr=cst.Name(value=self.state_mapping[updated_node.value]))
     return updated_node
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
     """Drop RNG argument from function signature.
 

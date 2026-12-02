@@ -55,11 +55,17 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
     ]
   )
   clean_file.write_text(f"{clean_code}{nl}", encoding="utf-8")
+  clean_stub = tmp_path / "clean.pyi"
+  clean_stub.write_text(f'"""Clean stub."""{nl}val: int{nl}', encoding="utf-8")
   non_py = tmp_path / "notes.txt"
   non_py.write_text("hello", encoding="utf-8")
   assert check_source(clean_file.read_text(encoding="utf-8"), clean_file) == []
-  assert collect_python_files([clean_file, non_py, tmp_path]) == [clean_file]
-  assert main([str(clean_file)]) == 0
+  assert check_source(clean_stub.read_text(encoding="utf-8"), clean_stub) == []
+  assert collect_python_files([clean_file, clean_stub, non_py, tmp_path]) == [clean_file, clean_stub]
+  assert main([str(clean_file), str(clean_stub)]) == 0
+  with patch("scripts.lint_typing.collect_python_files", return_value=[clean_file]) as mock_collect:
+    assert main([]) == 0
+    mock_collect.assert_called_once_with(["src", "scripts", "docs", "tests", "typings"])
 
   bad_code = nl.join(
     [
@@ -143,14 +149,21 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "from unittest import TestCase, mock",
       "from unittest.mock import MagicMock",
       "x = insp.getattr_static",
-      "y = gs(TestCase, '__doc__')",
+      "y = gs(TestCase, '__doc__')  # pragma: no cover",
+      "# ordinary comment",
     ]
   )
   prod_mock_file.write_text(prod_mock_code, encoding="utf-8")
   prod_violations = check_source(prod_mock_code, prod_mock_file)
-  assert len(prod_violations) == 7
+  assert len(prod_violations) == 8
   assert any("inspect.getattr_static" in v for v in prod_violations)
   assert any("Forbidden mock import" in v for v in prod_violations)
+  assert any("pragma: no cover" in v for v in prod_violations)
+
+  bad_stub = tmp_path / "typings" / "bad_stub.pyi"
+  bad_stub.parent.mkdir(parents=True)
+  bad_stub.write_text(nl.join(['"""Stub."""', "from typing import Any", "x: Any"]), encoding="utf-8")
+  assert len(check_source(bad_stub.read_text(encoding="utf-8"), bad_stub)) == 2
 
   test_dir = tmp_path / "tests"
   test_dir.mkdir(parents=True)

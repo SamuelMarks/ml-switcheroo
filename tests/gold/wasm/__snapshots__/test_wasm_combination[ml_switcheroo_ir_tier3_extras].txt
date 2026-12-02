@@ -23,5 +23,7 @@ def build_graph() -> sw_ir.LogicalGraph:
         name='GeneratedNet',
         nodes=nodes,
         edges=edges,
+        inputs=[],
+        outputs=[],
         mesh=mesh,
     )

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import JsonValue, ValidationError
+from typing_extensions import override
 
 from ml_switcheroo.ingestion.snapshot_parser import (
   FrameworkSnapshot,
@@ -244,43 +245,369 @@ def test_parse_v006_envelope_and_hierarchy() -> None:
   assert raw_cls_with_fields.fields == []
 
 
-def test_parse_proven_snapshot_variants() -> None:
-  """Verify `parse_proven_snapshot` handles `ProvenSnapshot`, `SnapshotEnvelope`, and invalid wire dicts."""
-  from ml_ecosystem_snapshots.proofs import prove_envelope_valid
-  from ml_switcheroo_ir import Ok
-  from ml_switcheroo_ir.schema.ghost import SnapshotEnvelope
+def test_parse_proven_snapshot_variants(tmp_path: Path) -> None:
+  """Verify `parse_proven_snapshot`, cumulative certification, Ghost Protocol v2 fields, and ISA/MLIR adapters.
 
-  from ml_switcheroo.ingestion.snapshot_parser import parse_proven_snapshot
+  Args:
+      tmp_path: Pytest temporary directory fixture.
+  """
+  from unittest.mock import patch
+
+  from ml_ecosystem_snapshots.models import GhostIsaRef, GhostMlirRef, GhostPythonRef, SnapshotEnvelope
+  from ml_ecosystem_snapshots.proofs import prove_envelope_valid
+  from ml_switcheroo_ir import Err, Invalid, Ok, Valid
+
+  from ml_switcheroo.core.compiler.isa.analysis import IsaAnalyzer, extract_ghost_isa_refs
+  from ml_switcheroo.core.compiler.isa.cst import IsaImmediate, IsaInstruction, IsaOperand, IsaRegister
+  from ml_switcheroo.frameworks.mlir import MlirAdapter
+  from ml_switcheroo.frameworks.nvidia_sass import NvidiaSassAdapter
+  from ml_switcheroo.frameworks.rdna import RdnaAdapter
+  from ml_switcheroo.frameworks.stablehlo import StableHloAdapter
+  from ml_switcheroo.ingestion.snapshot_parser import (
+    certify_full_snapshot,
+    certify_snapshot_deterministic,
+    certify_snapshot_hydrated,
+    consolidate_snapshot_ghost_refs,
+    parse_proven_snapshot,
+    parse_snapshot_envelope_json,
+    parse_snapshot_file_result,
+    validate_ghost_refs,
+  )
 
   valid_wire: dict[str, JsonValue] = {
     "target": "jax",
     "version": "0.12.1",
     "schema_version": "2.0.0",
     "categories": {
-      "array": [{"name": "divide", "api_path": "jax.numpy.divide", "kind": "function", "params": []}],
+      "array": [
+        {
+          "name": "divide",
+          "api_path": "jax.numpy.divide",
+          "kind": "function",
+          "domain_type": "python",
+          "is_c_extension": True,
+          "accepted_kwargs": ["out"],
+          "aliases": ["jax.numpy.true_divide"],
+          "params": [],
+        },
+        {
+          "name": "divide",
+          "api_path": "jax.numpy.divide",
+          "kind": "function",
+          "domain_type": "python",
+          "aliases": ["jnp.divide"],
+          "params": [],
+        },
+      ],
     },
   }
-  proven_res = prove_envelope_valid(valid_wire)
-  assert proven_res.is_ok()
-  assert isinstance(proven_res, Ok)
-  parsed_from_proven = parse_proven_snapshot(proven_res.value)
-  assert parsed_from_proven.framework_name == "jax"
-  assert len(parsed_from_proven.operations) == 1
+  proven_val = prove_envelope_valid(valid_wire)
+  assert isinstance(proven_val, Valid)
+  parsed_from_unhydrated = parse_proven_snapshot(proven_val.value)
+  assert parsed_from_unhydrated.framework_name == "jax"
+
+  det_res = certify_snapshot_deterministic(valid_wire)
+  assert isinstance(det_res, Ok)
+  parsed_from_hydrated = parse_proven_snapshot(det_res.value)
+  assert len(parsed_from_hydrated.operations) == 1
+  assert parsed_from_hydrated.operations[0].is_c_extension is True
+  assert parsed_from_hydrated.operations[0].accepted_kwargs == ["out"]
+  assert "jnp.divide" in parsed_from_hydrated.operations[0].aliases
 
   env = SnapshotEnvelope.model_validate(valid_wire)
-  parsed_from_env = parse_proven_snapshot(env)
-  assert parsed_from_env.framework_name == "jax"
+  assert parse_proven_snapshot(env).framework_name == "jax"
 
-  class _BadWireStub:
-    """Stub wire-serializable snapshot returning invalid schema types."""
+  # parse_snapshot_envelope_json Ok and Err branches
+  assert isinstance(parse_snapshot_envelope_json(json.dumps(valid_wire)), Ok)
+  assert isinstance(parse_snapshot_envelope_json("{bad json"), Err)
+  assert isinstance(parse_snapshot_envelope_json("[]"), Err)
 
-    def to_wire_dict(self) -> dict[str, JsonValue]:
-      """Return invalid wire dict.
+  # Error branches on certification helpers
+  assert isinstance(certify_snapshot_hydrated({"target": "", "version": ""}), Err)
+  assert isinstance(certify_snapshot_deterministic({"target": "", "version": ""}), Err)
+  bad_hyd_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {"array": [{"kind": "function"}, {"name": "only_name"}]},
+  }
+  assert isinstance(certify_snapshot_hydrated(bad_hyd_wire), Err)
+  with pytest.raises(ValueError, match="ProvenSnapshot data does not match expected schema"):
+    parse_snapshot_string(json.dumps(bad_hyd_wire))
+  # SnapshotEnvelope valid & SnapshotOperation valid, but ExtendedGhostRef hydration fails -> fallback
+  unhyd_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {"array": [{"name": "op", "kind": "function", "signature_completeness": "bogus"}]},
+  }
+  fallback_snap = parse_snapshot_string(json.dumps(unhyd_wire))
+  assert fallback_snap.framework_name == "jax"
+
+  leak_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {
+      "array": [
+        {
+          "name": "leak_fn",
+          "api_path": "jax.leak_fn",
+          "kind": "function",
+          "params": [{"name": "x", "default": "<object object at 0x7fff1234abcd>"}],
+        }
+      ]
+    },
+  }
+  assert isinstance(certify_snapshot_deterministic(leak_wire), Err)
+
+  pkg_dir = tmp_path / "jax"
+  pkg_dir.mkdir()
+  (pkg_dir / "__init__.py").write_text("def divide(x, y):\n  return x / y\n", encoding="utf-8")
+  simple_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {"array": [{"name": "divide", "api_path": "jax.divide", "kind": "function", "params": []}]},
+  }
+  assert isinstance(certify_full_snapshot(simple_wire, pkg_dir, min_score=0.0), Ok)
+  assert isinstance(certify_full_snapshot({"target": "", "version": ""}, pkg_dir), Err)
+
+  # parse_snapshot_file_result Ok & Err branches
+  assert isinstance(parse_snapshot_file_result(tmp_path / "missing_snap.json"), Err)
+  valid_file = tmp_path / "valid_env.json"
+  valid_file.write_text(json.dumps(simple_wire), encoding="utf-8")
+  assert isinstance(parse_snapshot_file_result(valid_file), Ok)
+  bad_json_f = tmp_path / "bad.json"
+  bad_json_f.write_text("{bad", encoding="utf-8")
+  assert isinstance(parse_snapshot_file_result(bad_json_f), Err)
+  arr_f = tmp_path / "arr.json"
+  arr_f.write_text("[]", encoding="utf-8")
+  assert isinstance(parse_snapshot_file_result(arr_f), Err)
+  bad_schema_f = tmp_path / "bad_schema.json"
+  bad_schema_f.write_text('{"framework_name": "x"}', encoding="utf-8")
+  assert isinstance(parse_snapshot_file_result(bad_schema_f), Err)
+  with patch.object(Path, "read_text", side_effect=OSError("io fail")):
+    assert isinstance(parse_snapshot_file_result(valid_file), Err)
+
+  # parse_snapshot_file and parse_snapshot_string non-dict branches
+  with pytest.raises(ValueError, match="expected object"):
+    parse_snapshot_file(arr_f)
+  with pytest.raises(ValueError, match="expected object"):
+    parse_snapshot_string("[]")
+
+  # parse_proven_snapshot non-dict / invalid wire defensive branches
+  from ml_switcheroo.ingestion import snapshot_parser as sp_mod
+
+  with patch.object(sp_mod, "SNAPSHOT_ENVELOPE_JSON_CODEC") as mock_codec:
+    mock_codec.encode.return_value = []
+    with pytest.raises(ValueError, match="non-object"):
+      parse_proven_snapshot(env)
+  with patch.object(sp_mod, "SNAPSHOT_ENVELOPE_JSON_CODEC") as mock_codec2:
+    mock_codec2.encode.return_value = {"framework_name": "x", "operations": 123}
+    with pytest.raises(ValueError, match="ProvenSnapshot data does not match expected schema"):
+      parse_proven_snapshot(env)
+
+  # SnapshotOperation.from_ghost_ref & to_ghost_ref across Python, ISA, MLIR, and ExtendedGhostRef
+  py_ref = GhostPythonRef(name="add", api_path="torch.add", kind="function", is_c_extension=True)
+  isa_ref = GhostIsaRef(
+    name="FFMA",
+    api_path="nvidia_sass.FFMA",
+    kind="instruction",
+    domain_type="instruction",
+    operand_signatures=[["R", "R", "R", "R"]],
+    issue_rate=2.0,
+  )
+  mlir_ref = GhostMlirRef(
+    name="stablehlo.add",
+    api_path="stablehlo.add",
+    kind="operation",
+    domain_type="operation",
+    operands=[],
+    attributes={},
+  )
+  from ml_ecosystem_snapshots.models import ExtendedGhostRef
+
+  ext_ref = ExtendedGhostRef(name="ext", api_path="pkg.ext", kind="function", aliases=["pkg.ext2"])
+  with patch.object(sp_mod, "GHOST_REF_JSON_CODEC") as mock_gr_codec:
+    mock_gr_codec.encode.return_value = "non_dict"
+    assert SnapshotOperation.from_ghost_ref(ext_ref).aliases == ["pkg.ext2"]
+  op_py = SnapshotOperation.from_ghost_ref(py_ref)
+  op_isa = SnapshotOperation.from_ghost_ref(isa_ref)
+  op_mlir = SnapshotOperation.from_ghost_ref(mlir_ref)
+  assert op_py.to_ghost_ref().is_ok()
+  assert op_isa.to_ghost_ref().is_ok()
+  assert op_mlir.to_ghost_ref().is_ok()
+  assert len(consolidate_snapshot_ghost_refs([py_ref, py_ref])) == 1
+
+  # validate_ghost_refs NonEmpty[SnapshotDomainError] & Valid
+  v_ok = validate_ghost_refs(
+    [
+      {"name": "FFMA", "kind": "instruction", "domain_type": "instruction", "issue_rate": 2.0},
+      {"name": "stablehlo.add", "kind": "operation", "domain_type": "operation"},
+    ]
+  )
+  assert isinstance(v_ok, Valid)
+  assert len(v_ok.value) == 2
+  v_err = validate_ghost_refs([{"kind": "function"}, {"name": "missing_kind"}])
+  assert isinstance(v_err, Invalid)
+  assert len(v_err.errors) == 2
+
+  # ISA analysis + NvidiaSass / RDNA / MLIR / StableHLO Ghost Protocol v2 integration
+  sass_snap = FrameworkSnapshot(framework_name="nvidia_sass", version="1.0", operations=[op_isa])
+  extracted_isa = extract_ghost_isa_refs(sass_snap)
+  assert "FFMA" in extracted_isa
+  assert "FFMA" in extract_ghost_isa_refs([isa_ref])
+  assert extract_ghost_isa_refs(None) == {}
+
+  class _MemOperand(IsaOperand):
+    """Custom non-register/non-immediate ISA operand for testing `'OP'` token classification."""
+
+    @override
+    def to_text(self) -> str:
+      """Render custom operand text.
 
       Returns:
-          Invalid wire dict with integer operations field.
+          Literal `'[R0]'`.
       """
-      return {"framework_name": "bad", "version": "1.0", "operations": 123}
+      return "[R0]"
 
-  with pytest.raises(ValueError, match="ProvenSnapshot data does not match expected schema"):
-    parse_proven_snapshot(_BadWireStub())
+  good_inst = IsaInstruction(
+    opcode="FFMA",
+    operands=[IsaRegister("R0"), IsaRegister("R1"), IsaRegister("R2"), IsaRegister("R3")],
+  )
+  bad_inst = IsaInstruction(opcode="FFMA", operands=[IsaImmediate(1.0), _MemOperand()])
+  unknown_inst = IsaInstruction(opcode="NOP")
+  assert IsaAnalyzer.estimate_block_cycles([good_inst, unknown_inst], extracted_isa) == 1.5
+  assert IsaAnalyzer.validate_operand_signatures([good_inst, unknown_inst], extracted_isa) == []
+  sig_diags = IsaAnalyzer.validate_operand_signatures([bad_inst], extracted_isa)
+  assert len(sig_diags) == 1
+
+  from ml_switcheroo.frameworks.base import FrameworkSnapshot as AdapterFrameworkSnapshot
+
+  sass_adapter = NvidiaSassAdapter()
+  sass_adapter._snapshot_data = AdapterFrameworkSnapshot.from_raw(
+    {
+      "version": "1.0",
+      "categories": {
+        "isa": [
+          {
+            "name": "FFMA",
+            "api_path": "nvidia_sass.FFMA",
+            "kind": "instruction",
+            "domain_type": "instruction",
+            "operand_signatures": [["R", "R", "R", "R"]],
+            "issue_rate": 2.0,
+          }
+        ]
+      },
+    }
+  )
+  sass_graph = sass_adapter.parse_nvidia_sass_to_graph(
+    "L_0:\n  FFMA R0, R1, R2, R3;\n  BRA L_0;\nL_1:\n  FFMA R4, R1, R2, R3;\n"
+  )
+  assert any(n.attributes.get("issue_rate") == 2.0 for n in sass_graph.nodes.values())
+
+  rdna_adapter = RdnaAdapter()
+  rdna_adapter._snapshot_data = AdapterFrameworkSnapshot.from_raw(
+    {
+      "version": "1.0",
+      "categories": {
+        "isa": [
+          {
+            "name": "v_fmac_f32",
+            "api_path": "rdna.v_fmac_f32",
+            "kind": "instruction",
+            "domain_type": "instruction",
+            "operand_signatures": [["V", "V", "V"]],
+            "issue_rate": 1.0,
+          }
+        ]
+      },
+    }
+  )
+  rdna_graph = rdna_adapter.parse_rdna_to_graph(
+    "L_0:\n  v_fmac_f32 v0, v1, v2\n  s_branch L_0\nL_1:\n  v_fmac_f32 v3, v1, v2\n"
+  )
+  assert any(n.attributes.get("operand_arity") == 3 for n in rdna_graph.nodes.values())
+
+  mlir_adapter_snap = AdapterFrameworkSnapshot.from_raw(
+    {
+      "version": "1.0",
+      "categories": {
+        "ops": [
+          {
+            "name": "stablehlo.add",
+            "api_path": "stablehlo.add",
+            "kind": "operation",
+            "domain_type": "operation",
+          }
+        ]
+      },
+    }
+  )
+  mlir_adapter = MlirAdapter()
+  mlir_adapter._snapshot_data = None
+  assert mlir_adapter.get_operation_specs() == {}
+  mlir_adapter._snapshot_data = mlir_adapter_snap
+  assert "stablehlo.add" in mlir_adapter.get_operation_specs()
+
+  shlo_adapter = StableHloAdapter()
+  shlo_adapter._snapshot_data = None
+  assert shlo_adapter.get_operation_specs() == {}
+  shlo_adapter._snapshot_data = mlir_adapter_snap
+  assert "stablehlo.add" in shlo_adapter.get_operation_specs()
+
+  # Remaining branch parity across snapshot_parser & isa/analysis
+  from ml_ecosystem_snapshots import SnapshotEnvelopeFault
+  from ml_ecosystem_snapshots.models import GhostRef as BaseGhostRef
+  from ml_switcheroo_ir import NonEmpty
+
+  from ml_switcheroo.core.compiler.isa.analysis import enrich_isa_node_attrs
+
+  multi_batch = sp_mod._first_batch_error(
+    NonEmpty(head=SnapshotEnvelopeFault(reason="a"), tail=(SnapshotEnvelopeFault(reason="b"),))
+  )
+  assert multi_batch is not None
+  stub_err_wire: dict[str, JsonValue] = {
+    "target": "jax",
+    "version": "0.12.1",
+    "schema_version": "2.0.0",
+    "categories": {"array": [{"name": "def", "api_path": "jax.def", "kind": "function", "params": []}]},
+  }
+  assert isinstance(certify_snapshot_deterministic(stub_err_wire), Err)
+  assert isinstance(certify_snapshot_deterministic(bad_hyd_wire), Err)
+  plain_op = SnapshotOperation(name="priv_op", kind="function", is_public=False)
+  assert plain_op.is_public is False
+  assert isinstance(plain_op.to_ghost_ref(), Ok)
+  assert enrich_isa_node_attrs("none_spec", None) == {"inferred_from": "none_spec"}
+  base_gref = BaseGhostRef(name="plain", api_path="pkg.plain", kind="function")
+  assert SnapshotOperation.from_ghost_ref(base_gref).name == "plain"
+  ing_mlir_snap = FrameworkSnapshot(framework_name="mlir", version="1.0", operations=[op_mlir])
+  assert len(ing_mlir_snap.mlir_operations()) == 1
+
+  non_isa_inst_op = SnapshotOperation(name="fake_inst", kind="instruction", domain_type="python")
+  mixed_ing_snap = FrameworkSnapshot(framework_name="sass", version="1.0", operations=[op_isa, non_isa_inst_op])
+  assert "FFMA" in extract_ghost_isa_refs(mixed_ing_snap)
+  assert "FFMA" in extract_ghost_isa_refs([isa_ref, py_ref])
+
+  class _DemoAnalyzer(IsaAnalyzer):
+    """Subclass setting `CMP_OPCODE` to test unmapped kind branch."""
+
+    CMP_OPCODE = "ISETP"
+
+  assert _DemoAnalyzer.analyze_block("UnmappedKind", [IsaInstruction(opcode="ISETP", operands=[IsaImmediate(4)])]) == {}
+  multi_sig_isa = GhostIsaRef(
+    name="MOV",
+    api_path="sass.MOV",
+    kind="instruction",
+    domain_type="instruction",
+    operand_signatures=[["IMM"], ["R"]],
+  )
+  assert (
+    IsaAnalyzer.validate_operand_signatures(
+      [IsaInstruction(opcode="MOV", operands=[IsaRegister("R0")])],
+      {"MOV": multi_sig_isa},
+    )
+    == []
+  )

@@ -54,21 +54,25 @@ def test_latex_dsl_create_parser_and_properties() -> None:
   assert "tier3_extras" in examples
 
 
-@patch("ml_switcheroo.frameworks.latex_dsl.load_definitions")
-def test_latex_dsl_definitions_branches(mock_load: MagicMock) -> None:
-  """Verify `LatexDSLAdapter.definitions` both when pre-populated and when empty.
+def test_latex_dsl_definitions_branches() -> None:
+  """Verify `LatexDSLAdapter.definitions` both when pre-populated and when empty."""
 
-  Args:
-      mock_load: Mocked `load_definitions` callable.
-  """
-  mock_load.return_value = {
-    "Module": StandardMap(api="existing.Module"),
-    "Conv2d": StandardMap(api="existing.Conv2d"),
-    "Linear": StandardMap(api="existing.Linear"),
-  }
-  adapter = LatexDSLAdapter()
-  assert adapter.definitions["Module"].api == "existing.Module"
+  def _impl(mock_load: MagicMock) -> None:
+    """Verify `LatexDSLAdapter.definitions` both when pre-populated and when empty.
 
-  mock_load.return_value = {}
-  fallback_defs = adapter.definitions
-  assert {"Module", "Conv2d", "Linear"} <= set(fallback_defs.keys())
+    Args:
+        mock_load: Mocked `load_definitions` callable.
+    """
+    mock_load.return_value = {
+      "Module": StandardMap(api="existing.Module"),
+      "Conv2d": StandardMap(api="existing.Conv2d"),
+      "Linear": StandardMap(api="existing.Linear"),
+    }
+    adapter = LatexDSLAdapter()
+    assert adapter.definitions["Module"].api == "existing.Module"
+
+    mock_load.return_value = {}
+    fallback_defs = adapter.definitions
+    assert {"Module", "Conv2d", "Linear"} <= set(fallback_defs.keys())
+
+  (patch("ml_switcheroo.frameworks.latex_dsl.load_definitions"))(_impl)()

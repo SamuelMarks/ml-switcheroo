@@ -1,71 +1,87 @@
-"""Dominator Tree analysis for Control Flow Graphs.
+"""Dominator Tree analysis for Control Flow Graphs via `BoundedLattice` dataflow.
 
-This module provides functions to calculate dominators, immediate dominators,
-and back-edges for loop detection in CFGs.
+Computes dominator sets via `solve_forward_dataflow` over a subset `BoundedLattice[frozenset[str]]`
+(`combine_with_meet=True`), derives immediate dominators (`idoms`), and detects loop back-edges.
 """
 
+from __future__ import annotations
+
 import dataclasses
+from collections.abc import Mapping
 
-from ml_switcheroo.analysis.cfg import ControlFlowGraph
+from ml_switcheroo_ir import Monoid
+from ml_switcheroo_ir.typeclasses import tuple_monoid
+
+from ml_switcheroo.analysis.cfg import (
+  BasicBlock,
+  ControlFlowGraph,
+  make_frozenset_bounded_lattice,
+  solve_forward_dataflow,
+)
+
+_BACK_EDGE_MONOID: Monoid[tuple[tuple[str, str], ...]] = tuple_monoid()
 
 
-def build_dominator_sets(cfg: ControlFlowGraph) -> dict[str, set[str]]:
-  """Build the dominator sets for all blocks in the CFG.
-
-  Block A dominates Block B if every path from the entry node to B must
-  go through A. By definition, every block dominates itself.
+def _dominator_transfer(block: BasicBlock, in_doms: frozenset[str]) -> frozenset[str]:
+  """Add `block.id` to the intersection of incoming predecessor dominator sets.
 
   Args:
-      cfg: The Control Flow Graph.
+      block: Current `BasicBlock`.
+      in_doms: Meet of predecessor dominator sets.
 
   Returns:
-      A dictionary mapping block IDs to a set of block IDs that dominate them.
+      Updated dominator frozenset `in_doms | {block.id}`.
+  """
+  return in_doms | frozenset({block.id})
+
+
+def build_dominator_frozensets(cfg: ControlFlowGraph) -> dict[str, frozenset[str]]:
+  """Compute immutable `frozenset[str]` dominator sets via `BoundedLattice` fixed-point meet dataflow.
+
+  Args:
+      cfg: Input `ControlFlowGraph`.
+
+  Returns:
+      Mapping from block ID to `frozenset[str]` of dominating block IDs.
   """
   if cfg.entry_block is None:
     return {}
-
-  all_nodes = set(cfg.blocks.keys())
-  doms: dict[str, set[str]] = {node: set(all_nodes) for node in all_nodes}
-
-  # Entry block is dominated only by itself
-  doms[cfg.entry_block.id] = {cfg.entry_block.id}
-
-  changed = True
-  while changed:
-    changed = False
-    for node_id, node in cfg.blocks.items():
-      if node_id == cfg.entry_block.id:
-        continue
-
-      # For all other nodes, Dom(n) = {n} U ( intersection over p in preds of Dom(p) )
-      new_dom: set[str] = set()
-      if node.predecessors:
-        new_dom = set(doms[node.predecessors[0].id])
-        for pred in node.predecessors[1:]:
-          new_dom = new_dom.intersection(doms[pred.id])
-
-      new_dom.add(node_id)
-
-      if new_dom != doms[node_id]:
-        doms[node_id] = new_dom
-        changed = True
-
-  return doms
+  universe = frozenset(cfg.blocks.keys())
+  dom_lattice = make_frozenset_bounded_lattice(universe)
+  _in_doms, out_doms = solve_forward_dataflow(
+    cfg,
+    dom_lattice,
+    _dominator_transfer,
+    entry_init=frozenset(),
+    combine_with_meet=True,
+  )
+  return out_doms
 
 
-def find_immediate_dominators(cfg: ControlFlowGraph, doms: dict[str, set[str]]) -> dict[str, str | None]:
-  """Calculate the immediate dominator for each block.
-
-  The immediate dominator of node n (idom(n)) is the unique node that strictly
-  dominates n but does not strictly dominate any other node that strictly dominates n.
+def build_dominator_sets(cfg: ControlFlowGraph) -> dict[str, set[str]]:
+  """Build dominator sets for all blocks in `cfg` delegating to `build_dominator_frozensets`.
 
   Args:
-      cfg: The Control Flow Graph.
-      doms: The dominator sets calculated by `build_dominator_sets`.
+      cfg: Input `ControlFlowGraph`.
 
   Returns:
-      A dictionary mapping block IDs to the ID of their immediate dominator.
-      The entry block has an immediate dominator of None.
+      Dictionary mapping block IDs to sets of dominating block IDs.
+  """
+  return {bid: set(fset) for bid, fset in build_dominator_frozensets(cfg).items()}
+
+
+def find_immediate_dominators(
+  cfg: ControlFlowGraph,
+  doms: Mapping[str, set[str] | frozenset[str]],
+) -> dict[str, str | None]:
+  """Calculate the immediate dominator (`idom`) for each block in `cfg`.
+
+  Args:
+      cfg: Input `ControlFlowGraph`.
+      doms: Dominator sets mapping block IDs to dominating block IDs.
+
+  Returns:
+      Dictionary mapping each block ID to its immediate dominator ID (or `None` for entry/unreachable).
   """
   idoms: dict[str, str | None] = {}
 
@@ -74,46 +90,37 @@ def find_immediate_dominators(cfg: ControlFlowGraph, doms: dict[str, set[str]]) 
       idoms[node_id] = None
       continue
 
-    # Strict dominators of node_id (dominators excluding itself)
-    strict_doms = sorted(list(doms[node_id] - {node_id}))
-
-    idom = None
-    for d in strict_doms:
-      is_closest = True
-      for other_d in strict_doms:
-        if d != other_d and d in doms[other_d]:
-          # d dominates other_d, meaning other_d is "closer" to node_id
-          is_closest = False
-          break
-      if is_closest:
-        idom = d
+    strict_doms = sorted(doms[node_id] - {node_id})
+    idom: str | None = None
+    for candidate in strict_doms:
+      if not any(candidate != other and candidate in doms[other] for other in strict_doms):
+        idom = candidate
         break
-
     idoms[node_id] = idom
 
   return idoms
 
 
-def find_back_edges(cfg: ControlFlowGraph, doms: dict[str, set[str]]) -> list[tuple[str, str]]:
-  """Identify back-edges in the CFG to detect loops.
-
-  A back-edge is an edge A -> B where B dominates A.
+def find_back_edges(
+  cfg: ControlFlowGraph,
+  doms: Mapping[str, set[str] | frozenset[str]],
+) -> list[tuple[str, str]]:
+  """Identify loop back-edges `(source_id, target_id)` where `target_id` dominates `source_id`.
 
   Args:
-      cfg: The Control Flow Graph.
-      doms: The dominator sets calculated by `build_dominator_sets`.
+      cfg: Input `ControlFlowGraph`.
+      doms: Dominator sets mapping block IDs to dominating block IDs.
 
   Returns:
-      A list of tuples (source_id, target_id) representing the back-edges.
+      Ordered list of `(source_id, target_id)` loop back-edge pairs.
   """
-  back_edges = []
+  accumulated = _BACK_EDGE_MONOID.empty()
   for source_id, block in cfg.blocks.items():
+    source_doms = doms.get(source_id, frozenset())
     for target in block.successors:
-      target_id = target.id
-      # If target dominates source, it's a back-edge
-      if target_id in doms.get(source_id, set()):
-        back_edges.append((source_id, target_id))
-  return back_edges
+      if target.id in source_doms:
+        accumulated = _BACK_EDGE_MONOID.combine(accumulated, ((source_id, target.id),))
+  return list(accumulated)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -140,11 +147,21 @@ def analyze_dominators(cfg: ControlFlowGraph) -> DominatorReport:
   Returns:
       Frozen `DominatorReport`.
   """
-  doms = build_dominator_sets(cfg)
-  idoms = find_immediate_dominators(cfg, doms)
-  edges = find_back_edges(cfg, doms)
+  fdoms = build_dominator_frozensets(cfg)
+  idoms = find_immediate_dominators(cfg, fdoms)
+  edges = find_back_edges(cfg, fdoms)
   return DominatorReport(
-    dominators=tuple((k, frozenset(v)) for k, v in sorted(doms.items())),
+    dominators=tuple(sorted(fdoms.items())),
     immediate_dominators=tuple(sorted(idoms.items())),
     back_edges=tuple(edges),
   )
+
+
+__all__ = [
+  "DominatorReport",
+  "analyze_dominators",
+  "build_dominator_frozensets",
+  "build_dominator_sets",
+  "find_back_edges",
+  "find_immediate_dominators",
+]

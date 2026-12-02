@@ -13,11 +13,11 @@ import logging
 import typing
 from pathlib import Path
 
-from pydantic import JsonValue
 from rich.progress import track
 
 from ml_switcheroo.enums import OdlSpecValue
 from ml_switcheroo.semantics.manager import SemanticsManager
+from ml_switcheroo.testing.bisector import ParamConstraintRecord
 from ml_switcheroo.testing.runner import EquivalenceRunner
 
 
@@ -98,7 +98,7 @@ class BatchValidator:
 
   def _unpack_args(
     self, raw_args: typing.Sequence[OdlSpecValue]
-  ) -> tuple[list[str], dict[str, str], dict[str, dict[str, JsonValue]]]:
+  ) -> tuple[list[str], dict[str, str], dict[str, dict[str, OdlSpecValue]]]:
     """Separate argument names from type hints and extracts semantic constraints.
 
     Handles formats:
@@ -119,41 +119,36 @@ class BatchValidator:
     """
     params: list[str] = []
     hints: dict[str, str] = {}
-    constraints: dict[str, dict[str, JsonValue]] = {}
+    records: dict[str, ParamConstraintRecord] = {}
 
     for item in raw_args:
-      # Case 3: Rich Dict (ODL)
       if isinstance(item, dict):
         name = item.get("name")
         if not isinstance(name, str) or not name:
-          continue  # Malformed
+          continue
         params.append(name)
 
         if "type" in item and item["type"] is not None:
           hints[name] = str(item["type"])
 
-        # Extract constraints if present (Updated for dtype/rank/shape_spec)
-        constrs: dict[str, JsonValue] = {}
-        # Include 'default' to allow inference fallback
-        for k in ["min", "max", "options", "rank", "dtype", "shape_spec", "default"]:
-          if k in item and item[k] is not None:
-            constrs[k] = item[k]
+        entries: list[tuple[str, OdlSpecValue]] = [
+          (k, item[k])
+          for k in ("min", "max", "options", "rank", "dtype", "shape_spec", "default")
+          if k in item and item[k] is not None
+        ]
 
-        if constrs:
-          constraints[name] = constrs
+        if entries:
+          records[name] = ParamConstraintRecord(entries=tuple(entries))
 
-      # Case 2: Typed Tuple
       elif isinstance(item, (list, tuple)) and len(item) == 2:
         name, annotation = item
         params.append(str(name))
         hints[str(name)] = str(annotation)
 
-      # Case 1: Simple String
       elif isinstance(item, str):
         params.append(item)
-        # No hint available
 
-    return params, hints, constraints
+    return params, hints, {k: rec.to_fuzzer_dict() for k, rec in records.items()}
 
   def _scan_manual_tests(self, root: Path) -> set[str]:
     """Scan python files in root for test functions matching op names.

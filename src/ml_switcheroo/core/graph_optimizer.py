@@ -31,6 +31,8 @@ from ml_switcheroo.core.rewriter.patcher import DeleteAction, PatchAction, Repla
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
 
+_PhaseT = typing.TypeVar("_PhaseT")
+
 
 def is_stateful_op(op_type: str, semantics: SemanticsManager | None = None) -> bool:
   """Resolve whether `op_type` denotes a stateful layer (`OpType.CLASS`) rather than a pure function.
@@ -139,24 +141,43 @@ class GraphOptimizer:
     proven_out, _actions = self.optimize_with_provenance(graph)
     return proven_out.graph
 
+  @typing.overload
   def optimize_with_provenance(
     self,
-    graph: ProvenGraph[AcyclicSortedPhase] | LogicalGraph,
-  ) -> tuple[ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...]]:
-    """Fuse matching subgraphs purely and emit `(ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...])`.
+    graph: ProvenGraph[_PhaseT],
+  ) -> tuple[ProvenGraph[_PhaseT], tuple[PatchAction, ...]]: ...
+
+  @typing.overload
+  def optimize_with_provenance(
+    self,
+    graph: LogicalGraph,
+  ) -> tuple[ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...]]: ...
+
+  def optimize_with_provenance(
+    self,
+    graph: ProvenGraph[_PhaseT] | LogicalGraph,
+  ) -> tuple[ProvenGraph[_PhaseT] | ProvenGraph[AcyclicSortedPhase], tuple[PatchAction, ...]]:
+    """Fuse matching subgraphs purely while preserving cumulative `ProvenGraph[_PhaseT]` witnesses.
 
     Args:
-        graph: Input `ProvenGraph[AcyclicSortedPhase]` or `LogicalGraph`.
+        graph: Input `ProvenGraph[_PhaseT]` (preserving `_PhaseT`) or raw `LogicalGraph`.
 
     Returns:
         Pair of `(proven_optimized_graph, emitted_patch_actions)`.
     """
-    raw_graph = graph.graph if isinstance(graph, ProvenGraph) else graph
+    raw_graph = graph.thaw() if isinstance(graph, ProvenGraph) else graph
     cloned = clone_logical_graph(raw_graph)
     if not self.patterns:
       ordered = tuple(topological_sort(cloned))
-      return ProvenGraph(graph=cloned, ordered_nodes=ordered), ()
-    return self._apply_fusion_pass_with_provenance(cloned)
+      return ProvenGraph.mint(cloned, ordered_nodes=ordered), ()
+    fused_acyclic, actions = self._apply_fusion_pass_with_provenance(cloned)
+    return (
+      ProvenGraph(
+        frozen_graph=fused_acyclic.frozen_graph,
+        ordered_node_ids=fused_acyclic.ordered_node_ids,
+      ),
+      actions,
+    )
 
   @staticmethod
   def _reroute_fused_edges(
@@ -291,7 +312,7 @@ class GraphOptimizer:
       mesh=graph.mesh,
     )
     ordered_out = tuple(topological_sort(optimized_graph))
-    return ProvenGraph(graph=optimized_graph, ordered_nodes=ordered_out), tuple(actions)
+    return ProvenGraph.mint(optimized_graph, ordered_nodes=ordered_out), tuple(actions)
 
   def _match_sequence(
     self,

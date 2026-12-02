@@ -7,6 +7,7 @@ Each node inherits from the core `CSTNode` to guarantee exact round-trip formatt
 import typing
 
 import pydantic
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.isa.cst import (
   IsaComment,
@@ -90,6 +91,7 @@ class RdnaLabelRef(RdnaOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the label reference.
 
@@ -135,6 +137,7 @@ class RdnaSGPR(IsaRegister, RdnaOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the RdnaSGPR.
 
@@ -184,6 +187,7 @@ class RdnaVGPR(IsaRegister, RdnaOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the RdnaVGPR.
 
@@ -289,6 +293,7 @@ class RdnaModifier(RdnaOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the modifier.
 
@@ -334,6 +339,7 @@ class RdnaMemory(IsaMemory, RdnaOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the memory operand.
 
@@ -382,6 +388,7 @@ class RdnaInstruction(IsaInstruction, RdnaNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def _post_init(self) -> None:
     """Validate instruction post-initialization.
 
@@ -392,6 +399,7 @@ class RdnaInstruction(IsaInstruction, RdnaNode):
     if " " in self.opcode:
       raise ValueError("Invalid RDNA opcode")
 
+  @override
   def to_text(self) -> str:
     """Render the instruction.
 

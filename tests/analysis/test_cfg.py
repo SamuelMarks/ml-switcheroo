@@ -123,3 +123,57 @@ def test_cfg_traverse_dfs_no_entry() -> None:
   cfg: ControlFlowGraph = ControlFlowGraph()
   with pytest.raises(ValueError, match=r"Cannot traverse CFG: No entry block defined\."):
     cfg.traverse_dfs()
+
+
+def test_generic_forward_and_backward_lattice_dataflow() -> None:
+  """Verify `solve_forward_dataflow`, `solve_backward_dataflow`, `make_dependency_lattice`, and `make_purity_taint_lattice`."""
+  from ml_switcheroo.analysis.cfg import (
+    BOOL_REACHABILITY_SEMIRING,
+    make_frozenset_bounded_lattice,
+    solve_backward_dataflow,
+    solve_forward_dataflow,
+  )
+  from ml_switcheroo.analysis.dependencies import make_dependency_lattice
+  from ml_switcheroo.analysis.purity import make_purity_taint_lattice
+
+  empty_cfg = ControlFlowGraph()
+  lat = make_frozenset_bounded_lattice(frozenset({"a", "b", "c", "d"}))
+  assert solve_forward_dataflow(empty_cfg, lat, lambda b, s: s) == ({}, {})
+  assert solve_backward_dataflow(empty_cfg, lat, lambda b, s: s) == ({}, {})
+
+  assert BOOL_REACHABILITY_SEMIRING.zero() is False
+  assert BOOL_REACHABILITY_SEMIRING.one() is True
+  assert BOOL_REACHABILITY_SEMIRING.add(False, True) is True
+  assert BOOL_REACHABILITY_SEMIRING.mul(True, False) is False
+  assert make_dependency_lattice(frozenset({"cv2"})).top() == frozenset({"cv2"})
+  assert make_purity_taint_lattice(frozenset({"io"})).top() == frozenset({"io"})
+
+  cfg = ControlFlowGraph()
+  b_a = cfg.get_or_create_block("a")
+  b_b = cfg.get_or_create_block("b")
+  b_c = cfg.get_or_create_block("c")
+  b_d = cfg.get_or_create_block("d")
+  b_unreach = cfg.get_or_create_block("u")
+  _ = b_unreach
+  b_a.add_successor(b_b)
+  b_a.add_successor(b_c)
+  b_b.add_successor(b_d)
+  b_c.add_successor(b_d)
+
+  # Forward may-analysis (join)
+  f_in, f_out = solve_forward_dataflow(cfg, lat, lambda blk, st: st | frozenset({blk.id}))
+  assert f_out["d"] == frozenset({"a", "b", "c", "d"})
+  assert f_in["u"] == frozenset()
+
+  # Backward may-analysis (join) and must-analysis (meet)
+  b_in_may, _b_out_may = solve_backward_dataflow(cfg, lat, lambda blk, st: st | frozenset({blk.id}))
+  assert b_in_may["a"] == frozenset({"a", "b", "c", "d"})
+
+  b_in_must, _b_out_must = solve_backward_dataflow(
+    cfg,
+    lat,
+    lambda blk, st: st | frozenset({blk.id}),
+    exit_init=frozenset(),
+    combine_with_meet=True,
+  )
+  assert b_in_must["a"] == frozenset({"a", "d"})

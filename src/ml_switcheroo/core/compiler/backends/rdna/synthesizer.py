@@ -10,6 +10,7 @@ import typing
 
 import libcst as cst
 from ml_switcheroo_ir import AttributeValue
+from typing_extensions import override
 
 import ml_switcheroo.core.compiler.backends.rdna.macros as rdna_macros
 from ml_switcheroo.core.compiler.backend import CompilerBackend
@@ -25,7 +26,13 @@ from ml_switcheroo.core.compiler.frontends.rdna.cst import (
 )
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 from ml_switcheroo.core.compiler.isa.allocator import GenericRegisterAllocator
-from ml_switcheroo.core.compiler.isa.cst import IsaInstruction, IsaNode
+from ml_switcheroo.core.compiler.isa.cst import (
+  IsaComment,
+  IsaImmediate,
+  IsaInstruction,
+  IsaLabel,
+  IsaNode,
+)
 from ml_switcheroo.core.compiler.isa.synthesizer import IsaSynthesizer
 from ml_switcheroo.core.rewriter.context import SemanticsProtocol
 
@@ -41,6 +48,7 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
 
   Attributes:
       TARGET_NAME: The target name (`str`).
+      ORPHAN_PREFIX: Dialect prefix used by `RdnaLifter` for raw RDNA instructions (`str`).
       COMMENT_CLS: The comment cls (`type[RdnaComment]`).
       INSTRUCTION_CLS: The instruction cls (`type[RdnaInstruction]`).
       LABEL_CLS: The label cls (`type[RdnaLabel]`).
@@ -50,10 +58,11 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
   """
 
   TARGET_NAME: str = "rdna"
-  COMMENT_CLS: type[RdnaComment] = RdnaComment
-  INSTRUCTION_CLS: type[RdnaInstruction] = RdnaInstruction
-  LABEL_CLS: type[RdnaLabel] = RdnaLabel
-  IMMEDIATE_CLS: type[RdnaImmediate] = RdnaImmediate
+  ORPHAN_PREFIX: str = "rdna"
+  COMMENT_CLS: type[IsaComment] = RdnaComment
+  INSTRUCTION_CLS: type[IsaInstruction] = RdnaInstruction
+  LABEL_CLS: type[IsaLabel] = RdnaLabel
+  IMMEDIATE_CLS: type[IsaImmediate] = RdnaImmediate
   LABEL_COMMENT_PREFIX: str = "RdnaLabel"
   EMIT_BEGIN_END_COMMENTS_IN_PY: bool = False
 
@@ -89,6 +98,7 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
       macro_module=rdna_macros,
     )
 
+  @override
   def _handle_custom_opcode(
     self,
     opcode: str,
@@ -124,6 +134,7 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
 
     return None
 
+  @override
   def _convert_instruction_to_py(self, inst: IsaInstruction) -> cst.SimpleStatementLine:
     """Convert RDNA instruction to Python AST.
 
@@ -181,6 +192,7 @@ class RdnaBackend(CompilerBackend):
     self.emitter = RdnaEmitter()
     self.target_arch = "gfx1030"
 
+  @override
   def configure_emission(self, *, emit_trivia_comments: bool) -> None:
     """Configure trivia comment emission on the underlying RDNA synthesizer.
 
@@ -189,6 +201,7 @@ class RdnaBackend(CompilerBackend):
     """
     self.synthesizer.emit_trivia_comments = emit_trivia_comments
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile ``ProvenGraph[AcyclicSortedPhase]`` to RDNA Assembly string.
 

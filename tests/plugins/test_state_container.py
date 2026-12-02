@@ -3,6 +3,7 @@
 from unittest.mock import patch
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
@@ -29,6 +30,7 @@ class DummyContext(HookContext):
     super().__init__(semantics=None, config=RuntimeConfig())
     self.api_map: dict[str, str] = api_map or {}
 
+  @override
   def lookup_api(self, op_name: str) -> str | None:
     """Resolve the mapped target API string for an operation name.
 

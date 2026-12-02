@@ -10,6 +10,8 @@ composing three explicit collaborators over a shared ``ImportFixerState``:
 import typing
 
 import libcst as cst
+import typing_extensions
+from typing_extensions import override
 
 from ml_switcheroo.core.import_fixer.attributes_mixin import AttributeAliasSimplifier
 from ml_switcheroo.core.import_fixer.base import ImportFixerState
@@ -86,6 +88,7 @@ class ImportFixer(cst.CSTTransformer):
     """
     return self.state.target_framework
 
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Delegate ``cst.Attribute`` alias collapsing and re-export cleanup to ``attribute_simplifier``.
 
@@ -98,6 +101,7 @@ class ImportFixer(cst.CSTTransformer):
     """
     return self.attribute_simplifier.rewrite_attribute(original_node, updated_node)
 
+  @override
   def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import | cst.RemovalSentinel:
     """Delegate ``cst.Import`` rewriting and pruning to ``import_rewriter``.
 
@@ -110,6 +114,7 @@ class ImportFixer(cst.CSTTransformer):
     """
     return self.import_rewriter.rewrite_import(original_node, updated_node)
 
+  @override
   def leave_ImportFrom(
     self,
     original_node: cst.ImportFrom,
@@ -126,6 +131,7 @@ class ImportFixer(cst.CSTTransformer):
     """
     return self.import_rewriter.rewrite_import_from(original_node, updated_node)
 
+  @override
   def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
     """Delegate missing top-level import injection and deduplication to ``import_injector``.
 
@@ -139,6 +145,61 @@ class ImportFixer(cst.CSTTransformer):
     return self.import_injector.inject_module_imports(original_node, updated_node)
 
 
+def fix_imports_monadic(
+  fixer: ImportFixer,
+) -> "typing.Callable[[cst.Module], CompileM[_EnvT, cst.Module, SwitcherooDomainError]]":
+  """Lift ``ImportFixer`` CST traversal into a ``CompileM`` Kleisli arrow over ``SwitcherooDomainError``.
+
+  Args:
+      fixer: Configured ``ImportFixer`` transformer instance.
+
+  Returns:
+      Kleisli arrow ``cst.Module -> CompileM[_EnvT, cst.Module, SwitcherooDomainError]``.
+  """
+  from ml_switcheroo_ir import Err, Ok
+
+  from ml_switcheroo.core.monad import DIAGNOSTIC_LOG_MONOID, CompileM, CompileStepResult
+  from ml_switcheroo.errors import CstSyntaxFault, SwitcherooDomainError
+
+  def _step(module: cst.Module) -> CompileM[_EnvT, cst.Module, SwitcherooDomainError]:
+    """Apply ``fixer`` to ``module`` inside ``CompileM``.
+
+    Args:
+        module: Input ``cst.Module``.
+
+    Returns:
+        ``CompileM`` yielding rewritten ``cst.Module`` or ``CstSyntaxFault``.
+    """
+
+    def _run(_env: _EnvT) -> CompileStepResult[cst.Module, SwitcherooDomainError]:
+      """Execute ``module.visit(fixer)``.
+
+      Args:
+          _env: Reader environment.
+
+      Returns:
+          ``CompileStepResult[cst.Module, SwitcherooDomainError]``.
+      """
+      try:
+        return CompileStepResult(outcome=Ok(module.visit(fixer)), log=DIAGNOSTIC_LOG_MONOID.empty())
+      except (cst.CSTValidationError, cst.ParserSyntaxError, ValueError, TypeError) as exc:
+        return CompileStepResult(
+          outcome=Err(CstSyntaxFault(source_path=None, line=None, column=None, detail=str(exc))),
+          log=DIAGNOSTIC_LOG_MONOID.empty(),
+        )
+
+    return CompileM(_run)
+
+  return _step
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
+
+_EnvT = typing_extensions.TypeVar("_EnvT", default=None)
+
+
 __all__ = [
   "AttributeAliasSimplifier",
   "ImportFixer",
@@ -148,4 +209,5 @@ __all__ = [
   "ImportResolver",
   "ImportStatementRewriter",
   "ResolutionPlan",
+  "fix_imports_monadic",
 ]

@@ -5,24 +5,29 @@ from __future__ import annotations
 import textwrap
 
 import libcst as cst
-from ml_switcheroo_ir import Invalid, Valid
+from ml_switcheroo_ir import Invalid, Ok, Valid
 
-from ml_switcheroo.analysis.audit import analyze_coverage
+from ml_switcheroo.analysis.audit import CoverageScanner, analyze_coverage, analyze_coverage_result
 from ml_switcheroo.analysis.cfg import ControlFlowGraph, freeze_cfg
 from ml_switcheroo.analysis.dependencies import analyze_dependencies
 from ml_switcheroo.analysis.dominators import analyze_dominators
-from ml_switcheroo.analysis.lifecycle import analyze_lifecycle
-from ml_switcheroo.analysis.linter import lint_structure
-from ml_switcheroo.analysis.purity import PurityEnv, analyze_purity
-from ml_switcheroo.analysis.static_safety import analyze_static_safety
-from ml_switcheroo.analysis.symbol_table import analyze_symbol_table
+from ml_switcheroo.analysis.lifecycle import InitializationTracker, analyze_lifecycle
+from ml_switcheroo.analysis.linter import StructuralLinter, lint_structure
+from ml_switcheroo.analysis.purity import PurityEnv, PurityScanner, analyze_purity
+from ml_switcheroo.analysis.static_safety import StaticSafetyCategory, StaticSafetyScanner, analyze_static_safety
+from ml_switcheroo.analysis.symbol_table import (
+  SymbolTableAnalyzer,
+  analyze_symbol_table,
+  analyze_symbol_table_result,
+)
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, ParameterDef
 from ml_switcheroo.core.rewriter.calls.guards import validate_strict_guard_args
 from ml_switcheroo.core.rewriter.normalization_utils import validate_call_arguments
+from ml_switcheroo.exceptions import SnapshotGroundingError, SyntaxParseError
 from ml_switcheroo.ingestion.snapshot_parser import validate_ghost_refs
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.semantics.validator import SemanticsValidator
-from ml_switcheroo.types import make_framework_key
+from ml_switcheroo.types import parse_framework_id
 from scripts.validate_snapshot_grounding import validate_grounding_applicative
 
 
@@ -68,7 +73,9 @@ def test_pure_analysis_scanners_and_frozen_reports() -> None:
       """
     ).lstrip()
   )
-  diags_nnx = lint_structure(polluted_mod, make_framework_key("flax_nnx"))
+  flax_fw = parse_framework_id("flax_nnx")
+  assert isinstance(flax_fw, Ok)
+  diags_nnx = lint_structure(polluted_mod, flax_fw.value)
   assert any("torch" in d.message for d in diags_nnx)
   assert not any("'flax'" in d.message for d in diags_nnx)
 
@@ -272,3 +279,142 @@ def test_applicative_validation_accumulators() -> None:
   dirty_grounding = validate_grounding_applicative({"jax": ["missing foo"], "torch": [], "mlx": ["missing bar"]})
   assert isinstance(dirty_grounding, Invalid)
   assert len(dirty_grounding.errors) == 2
+
+
+def test_analysis_edge_branches_full_coverage() -> None:
+  """Verify all remaining edge branches across `analysis/` reach 100% standalone coverage."""
+  import pytest
+
+  # 1. InitializationTracker.diagnostics property
+  tracker = InitializationTracker()
+  cst.parse_module(
+    textwrap.dedent(
+      """
+      class Layer:
+        def __init__(self):
+          self.w = 1
+        def forward(self, x):
+          return self.w + self.b
+      """
+    ).lstrip()
+  ).visit(tracker)
+  assert len(tracker.diagnostics) == 1
+  assert tracker.diagnostics[0].missing_members == ("b",)
+
+  # 2. PurityScanner.emitted_diagnostics property
+  purity_scanner = PurityScanner()
+  cst.parse_module("print(1)\n").visit(purity_scanner)
+  assert len(purity_scanner.emitted_diagnostics) == 1
+
+  # 3. StructuralLinter branches (str, parse error, wildcard, aliases, attributes, keras target)
+  linter = StructuralLinter({"torch", "flax"})
+  assert linter.check("def broken(:\n") != []
+  assert any("Linter Parse Error" in msg for msg in linter.violations)
+
+  rich_code = textwrap.dedent(
+    """
+    import numpy as np
+    import torch as t
+    import torch.nn as nn
+    from . import local_mod
+    from os import path
+    from torch import *
+    from flax.linen import Dense as FDense, Conv
+    a = t
+    b = t.abs(x)
+    c = torch
+    d = torch.ones(2)
+    e = FDense(4)
+    f = other.attr
+    g = (1).bit_length
+    """
+  ).lstrip()
+  rich_errs = linter.check(rich_code)
+  assert any("Forbidden Wildcard Import" in e for e in rich_errs)
+  assert any("Alias 't'" in e for e in rich_errs)
+  assert any("Direct access 'torch'" in e for e in rich_errs)
+  assert any("Direct root 'torch.ones'" in e for e in rich_errs)
+  assert linter._get_root_name(cst.Integer("1")) == ""
+  assert linter._get_full_name_from_node(cst.Integer("1")) == ""
+
+  keras_diags = lint_structure(cst.parse_module("import keras\nimport tf\n"), "keras")
+  assert any("'tf'" in d.message for d in keras_diags)
+  assert not any("'keras'" in d.message for d in keras_diags)
+
+  # 4. StaticSafetyScanner full branch coverage
+  safety_code = textwrap.dedent(
+    """
+    y1 = x[1:3]
+    y2 = x[0]
+    y3 = x[a > 0]
+    if plain_fn(x) and obj.other_method():
+      pass
+    if x.item() > 0:
+      pass
+    while 0 < n:
+      n -= 1
+    while i < 10:
+      i += 1
+    while cond_tensor:
+      break
+    torch.autograd.grad(loss, x)
+    autograd.backward(loss)
+    loss.backward()
+    model.forward(x)
+    plain_call(x)
+    """
+  ).lstrip()
+  scanned = StaticSafetyScanner.scan(safety_code)
+  scanned_mod = StaticSafetyScanner.scan(cst.parse_module(safety_code))
+  assert scanned == scanned_mod
+  categories = {d.category for d in scanned}
+  assert categories == {
+    StaticSafetyCategory.DYNAMIC_SHAPE,
+    StaticSafetyCategory.VALUE_DEPENDENT_CONTROL_FLOW,
+    StaticSafetyCategory.DATA_DEPENDENT_LOOP,
+    StaticSafetyCategory.DYNAMIC_AUTOGRAD,
+  }
+
+  # 5. SymbolTableAnalyzer unbalanced root leave_ClassDef / leave_FunctionDef faults (boundary & pure)
+  from unittest.mock import patch
+
+  sym_analyzer = SymbolTableAnalyzer(SemanticsManager.empty())
+  fn_node = cst.ensure_type(cst.parse_statement("def f():\n  pass\n"), cst.FunctionDef)
+  cls_node = cst.ensure_type(cst.parse_statement("class C:\n  pass\n"), cst.ClassDef)
+  with pytest.raises(SyntaxParseError):
+    sym_analyzer.leave_ClassDef(cls_node)
+  with pytest.raises(SyntaxParseError):
+    sym_analyzer.leave_FunctionDef(fn_node)
+
+  pure_sym_analyzer = SymbolTableAnalyzer(SemanticsManager.empty(), raise_on_fault=False)
+  pure_sym_analyzer.leave_ClassDef(cls_node)
+  assert pure_sym_analyzer._fault is not None
+  pure_sym_analyzer.leave_FunctionDef(fn_node)
+
+  def _inject_unbalanced_leave(self: SymbolTableAnalyzer, _node: cst.Pass) -> None:
+    """Trigger unbalanced root leave_FunctionDef during `analyze_symbol_table_result`.
+
+    Args:
+        self: Active `SymbolTableAnalyzer` instance.
+        _node: Visited `Pass` statement node.
+    """
+    self.leave_FunctionDef(fn_node)
+
+  with patch.object(SymbolTableAnalyzer, "visit_Pass", _inject_unbalanced_leave):
+    err_sym_res = analyze_symbol_table_result(cst.parse_module("pass\n"), SemanticsManager.empty())
+  assert not isinstance(err_sym_res, Ok)
+
+  # 6. CoverageScanner boundary & pure multi-fault branches
+  bad_sem = SemanticsManager.empty()
+  bad_sem.data["BadOp"] = {"variants": ["not_a_dict"]}
+  bad_sem._reverse_index["torch.bad"] = ("BadOp", bad_sem.data["BadOp"])
+  bad_cov_mod = cst.parse_module("import torch\nx = torch.bad()\ny = torch.bad()\n")
+  cov_err_res = analyze_coverage_result(bad_cov_mod, bad_sem, {"torch"})
+  assert not isinstance(cov_err_res, Ok)
+  with pytest.raises(SnapshotGroundingError):
+    analyze_coverage(bad_cov_mod, bad_sem, {"torch"})
+  with pytest.raises(SnapshotGroundingError):
+    bad_cov_mod.visit(CoverageScanner(bad_sem, {"torch"}))
+  cov_pure = CoverageScanner(bad_sem, {"torch"}, raise_on_fault=False)
+  bad_cov_mod.visit(cov_pure)
+  assert cov_pure._fault is not None

@@ -65,6 +65,7 @@ Adapters feature **Zero-Edit Registration**: simply placing an adapter module de
 **Location:** `src/ml_switcheroo/frameworks/{my_lib}.py`
 
 ```python
+from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.enums import SemanticTier
 from ml_switcheroo.frameworks.base import ImportConfig, StandardMap, register_framework
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
@@ -80,7 +81,7 @@ class MyLibAdapter:
   # Discovery configuration
   ui_priority = 100
 
-  # --- 1. Import Logic ---
+  # --- 1. Import Logic (PythonImportable) ---
   @property
   def import_alias(self) -> tuple[str, str]:
     # How is the library imported? (Package Name, Common Alias)
@@ -94,7 +95,11 @@ class MyLibAdapter:
       "my_lib.layers": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="layers"),
     }
 
-  # --- 2. Static Mappings (The "Definitions") ---
+  @property
+  def declared_magic_args(self) -> list[str]:
+    return []
+
+  # --- 2. Static Mappings & Specs (SemanticSpecProvider) ---
   # Allows Ghost Mode to function without the target library installed locally.
   @property
   def definitions(self) -> dict[str, StandardMap]:
@@ -111,6 +116,16 @@ class MyLibAdapter:
       "SpecialOp": StandardMap(requires_plugin="my_custom_logic"),
     }
 
+  @property
+  def specifications(self) -> dict[str, OperationDef]:
+    return {}
+
+  def get_tiered_examples(self) -> dict[str, str]:
+    return {}
+
+  def get_doc_url(self, api_name: str) -> str | None:
+    return None
+
   # --- 3. Structural Traits ---
   # Configure how Classes/Functions and On-Device Sandboxes are wired without custom code
   @property
@@ -123,7 +138,7 @@ class MyLibAdapter:
       lifecycle_strip_methods=["gpu"],  # Methods to silently remove
       impurity_methods=["add_"],  # Methods flagged as side-effects
       zero_runtime_package="zero_my_lib",  # Optional pure-Python/WASM zero-* package for --on-device
-      autodiff_strategy="value_and_grad",  # Autodiff strategy ('tape', 'value_and_grad', 'gradient_tape')
+      autodiff_strategy="functional_value_and_grad",  # ('imperative_backward', 'functional_value_and_grad', 'nnx_value_and_grad', 'gradient_tape', 'mlx_value_and_grad', 'compiler_grad')
     )
 
   # --- 4. Plugin Traits ---
@@ -156,10 +171,11 @@ Adapters only need to implement the protocols relevant to their dialect (`src/ml
   * `PythonImportable`: `import_alias`, `import_namespaces`, `declared_magic_args` (consumed by `ImportFixer`).
   * `ExplicitRng`: `rng_seed_methods`, `get_rng_split_syntax` (consumed by `rng_threading`).
   * `DevicePlaceable`: `get_device_syntax`, `get_device_check_syntax` (consumed by `device_allocator` and `device_checks`).
-  * `Checkpointable`: `get_serialization_imports`, `get_serialization_syntax`, `get_weight_conversion_imports`, `get_weight_load_code`, `get_weight_save_code` (consumed by `convert-weights` and `io_handler`).
-  * `HarnessExecutable`: `test_config`, `harness_imports`, `get_harness_init_code`, `get_to_numpy_code`, `get_tensor_to_numpy_expr`, `convert` (consumed by `verify` and `HarnessGenerator`).
+  * `SerializationCapable` & `Checkpointable`: `get_serialization_imports`, `get_serialization_syntax`, `get_weight_conversion_imports`, `get_weight_load_code`, `get_weight_save_code`, `get_tensor_to_numpy_expr` (consumed by `gen-weight-script` / `convert_weights.py` and `io_handler`).
+  * `HarnessExecutable`: `test_config`, `harness_imports`, `get_harness_init_code`, `get_to_numpy_code`, `convert` (consumed by `ci`, `convert --verify`, and `HarnessGenerator`).
+  * `SnapshotWirable`, `CustomSyntaxDialect`, & `DialectContractBearing`: `apply_wiring`, `create_parser`, and `dialect_contract` (for custom DSL parsers and verified N-to-M dialect parameter conversion).
 
-Non-runtime dialects (such as `TikzAdapter`, `MlirAdapter`, `StableHloAdapter`, `RdnaAdapter`, and `NvidiaSassAdapter`) implement `DialectIdentity` + `SemanticSpecProvider` with `DialectCapabilities()` (`None` for runtime slots)—eliminating dummy no-op stubs while enabling static capability checking via `get_checkpointable(fw)` and `get_harness_executable(fw)`.
+Non-runtime dialects (such as `TikzAdapter`, `MlirAdapter`, `StableHloAdapter`, `RdnaAdapter`, and `NvidiaSassAdapter`) implement `DialectIdentity` + `SemanticSpecProvider` with `DialectCapabilities()` (`None` for runtime slots)—eliminating dummy no-op stubs while enabling static capability checking via `get_checkpointable(fw)` and `get_harness_executable(fw)`. Executable tensor dialects additionally expose a `FrontendDialectContract` (`SpatialLayout`, `StateParadigm`, `CheckedIso` tensor bijection, `Codec`s for dtypes/devices, `functionalize_module`, and `RNGDisciplineWitness`) from `ml-switcheroo-compiler` v0.0.4 (`src/ml_switcheroo/frameworks/dialect_contracts.py`) for verified N-to-M parameter and RNG conversion via `convert_between_dialects`, while all definitions are grounded against certified `ProvenSnapshot[FullyCertifiedSnapshotPhase]` envelopes in `ml-ecosystem-snapshots` v0.0.9 and `ml-switcheroo-ir` v0.0.9.
 
 ---
 

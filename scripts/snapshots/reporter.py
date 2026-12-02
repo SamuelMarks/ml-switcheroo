@@ -1,11 +1,54 @@
-"""Report generation and metrics formatting."""
+"""Report generation, compliance monoid aggregation, and changelog formatting."""
 
+from __future__ import annotations
+
+import functools
 import typing
 
+from ml_ecosystem_snapshots import (
+  COMPLIANCE_REPORT_MONOID,
+  DIFF_CHANGELOG_PRETTY,
+  DIFF_RESULT_MONOID,
+  ComplianceReport,
+)
+from ml_ecosystem_snapshots.diff import DiffResult
 from pydantic import JsonValue
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+def merge_compliance_reports(reports: typing.Iterable[ComplianceReport]) -> ComplianceReport:
+  """Aggregate multiple `ComplianceReport` records via `COMPLIANCE_REPORT_MONOID`.
+
+  Args:
+      reports: Iterable of `ComplianceReport` instances across files or frameworks.
+
+  Returns:
+      Combined `ComplianceReport` preserving mismatched symbols and totals.
+  """
+  return functools.reduce(
+    COMPLIANCE_REPORT_MONOID.combine,
+    reports,
+    COMPLIANCE_REPORT_MONOID.empty(),
+  )
+
+
+def merge_diff_results_and_render(diffs: typing.Iterable[DiffResult]) -> tuple[DiffResult, str]:
+  """Combine multiple `DiffResult` values via `DIFF_RESULT_MONOID` and render via `DIFF_CHANGELOG_PRETTY`.
+
+  Args:
+      diffs: Iterable of `DiffResult` snapshot diffs.
+
+  Returns:
+      Pair `(combined_diff_result, markdown_changelog)`.
+  """
+  combined = functools.reduce(
+    DIFF_RESULT_MONOID.combine,
+    diffs,
+    DIFF_RESULT_MONOID.empty(),
+  )
+  return combined, str(DIFF_CHANGELOG_PRETTY.render(combined))
 
 
 def generate_audit_report(

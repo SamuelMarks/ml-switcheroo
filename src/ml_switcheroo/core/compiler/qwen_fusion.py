@@ -6,7 +6,21 @@ Provides passes to:
 3. Handle VisionPatchEmbedding conversions.
 """
 
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode, PartitionSpec
+import typing
+
+from ml_switcheroo.core.compiler.ir import (
+  GraphTransformPass,
+  LogicalEdge,
+  LogicalGraph,
+  LogicalNode,
+  PartitionSpec,
+  PassExecutionError,
+  ProvenGraph,
+  Result,
+  run_proven_graph_pass,
+)
+
+_PhaseT = typing.TypeVar("_PhaseT")
 
 
 class SwiGLUFusionPass:
@@ -71,6 +85,17 @@ class SwiGLUFusionPass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply SwiGLU fusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="swiglu_fusion", apply=self.apply))
+
 
 class SwiGLUDefusionPass:
   """Split a SwiGLU node into separate gate_proj and up_proj nodes."""
@@ -115,6 +140,17 @@ class SwiGLUDefusionPass:
       return LogicalGraph(name=graph.name, nodes=new_nodes, edges=new_edges, mesh=graph.mesh)
 
     return graph
+
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply SwiGLU defusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="swiglu_defusion", apply=self.apply))
 
 
 class VisionPatchEmbeddingFusionPass:
@@ -162,6 +198,20 @@ class VisionPatchEmbeddingFusionPass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply VisionPatchEmbedding fusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(
+      proven,
+      GraphTransformPass(name="vision_patch_embedding_fusion", apply=self.apply),
+    )
+
 
 class VisionPatchEmbeddingDefusionPass:
   """Lower VisionPatchEmbedding back to structural Conv2d equivalents."""
@@ -207,3 +257,17 @@ class VisionPatchEmbeddingDefusionPass:
       return LogicalGraph(name=graph.name, nodes=new_nodes, edges=new_edges, mesh=graph.mesh)
 
     return graph
+
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply VisionPatchEmbedding defusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(
+      proven,
+      GraphTransformPass(name="vision_patch_embedding_defusion", apply=self.apply),
+    )

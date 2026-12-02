@@ -12,27 +12,29 @@ repos:
     hooks:
       - id: ruff
         name: ruff
-        entry: uv run ruff check --fix
+        entry: uv run ruff check src scripts docs tests typings
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
 
       - id: ruff-format
         name: ruff-format
-        entry: uv run ruff format
+        entry: uv run ruff format --check src scripts docs tests typings
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
 
       - id: lint-typing
         name: lint-typing
-        entry: uv run python scripts/lint_typing.py src scripts docs tests
+        entry: uv run python scripts/lint_typing.py src scripts docs tests typings
         language: system
-        types: [python]
+        types_or: [python, pyi]
         pass_filenames: false
         always_run: true
 
       - id: mypy
         name: mypy
-        entry: uv run --all-extras mypy --strict src scripts docs tests
+        entry: uv run --all-extras mypy --strict src scripts docs tests typings
         language: system
         pass_filenames: false
         always_run: true
@@ -40,16 +42,16 @@ repos:
 
       - id: interrogate
         name: interrogate
-        entry: uv run --all-extras interrogate --fail-under=100 -vv src scripts docs tests
+        entry: uv run --all-extras interrogate -c pyproject.toml --fail-under=100 -vv src scripts docs tests
         language: system
         pass_filenames: false
         always_run: true
 
       - id: check-docstrings
         name: check-docstrings
-        entry: uv run python scripts/check_docstrings.py src scripts docs tests
+        entry: uv run python scripts/check_docstrings.py src scripts docs tests typings
         language: system
-        types: [python]
+        types_or: [python, pyi]
         pass_filenames: false
         always_run: true
 
@@ -70,7 +72,7 @@ repos:
       - id: verify-ml-ecosystem-snapshots-present
         name: verify-ml-ecosystem-snapshots-present
         entry: >-
-          bash -c '([ -d "../ml-ecosystem-snapshots" ] || [ -d "../ml-framework-snapshots" ]) && [ -d "../ml-switcheroo-ir" ] || { echo "Error: sibling ../ml-ecosystem-snapshots (or ../ml-framework-snapshots) and ../ml-switcheroo-ir required"; exit 1; }'
+          uv run python -c "import ml_ecosystem_snapshots, ml_switcheroo_ir, ml_switcheroo_compiler"
         language: system
         pass_filenames: false
         always_run: true
@@ -91,98 +93,98 @@ repos:
 
       - id: validate-snapshot-grounding
         name: validate-snapshot-grounding
-        entry: uv run python scripts/validate_snapshot_grounding.py --strict --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-framework-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/validate_snapshot_grounding.py --strict
         language: system
         pass_filenames: false
         always_run: true
 
       - id: audit-against-snapshots
         name: audit-against-snapshots
-        entry: uv run python scripts/audit_against_snapshots.py --strict --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-framework-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict
         language: system
         pass_filenames: false
         always_run: true
 
       - id: audit-rdna-grounding
         name: audit-rdna-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework rdna --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework rdna
         language: system
         files: ^(src/ml_switcheroo/semantics/rdna.*|src/ml_switcheroo/frameworks/rdna\.py|src/ml_switcheroo/core/compiler/backends/rdna/.*)$
         pass_filenames: false
 
       - id: audit-sass-grounding
         name: audit-sass-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework nvidia_sass --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework nvidia_sass
         language: system
         files: ^(src/ml_switcheroo/semantics/nvidia_sass.*|src/ml_switcheroo/frameworks/nvidia_sass\.py|src/ml_switcheroo/core/compiler/backends/nvidia_sass/.*)$
         pass_filenames: false
 
       - id: audit-torch-grounding
         name: audit-torch-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework torch --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework torch
         language: system
         files: ^(src/ml_switcheroo/semantics/.*torch.*|src/ml_switcheroo/frameworks/torch.*\.py)$
         pass_filenames: false
 
       - id: audit-jax-grounding
         name: audit-jax-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework jax --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework jax
         language: system
         files: ^(src/ml_switcheroo/semantics/.*jax.*|src/ml_switcheroo/frameworks/jax.*\.py|src/ml_switcheroo/frameworks/flax.*\.py)$
         pass_filenames: false
 
       - id: audit-flax-nnx-grounding
         name: audit-flax-nnx-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework flax_nnx --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework flax_nnx
         language: system
         files: ^(src/ml_switcheroo/semantics/.*flax.*|src/ml_switcheroo/frameworks/flax.*\.py)$
         pass_filenames: false
 
       - id: audit-mlx-grounding
         name: audit-mlx-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework mlx --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework mlx
         language: system
         files: ^(src/ml_switcheroo/semantics/.*mlx.*|src/ml_switcheroo/frameworks/mlx.*\.py)$
         pass_filenames: false
 
       - id: audit-keras-grounding
         name: audit-keras-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework keras --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework keras
         language: system
         files: ^(src/ml_switcheroo/semantics/.*keras.*|src/ml_switcheroo/frameworks/keras.*\.py)$
         pass_filenames: false
 
       - id: audit-tensorflow-grounding
         name: audit-tensorflow-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework tensorflow --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework tensorflow
         language: system
         files: ^(src/ml_switcheroo/semantics/.*tensorflow.*|src/ml_switcheroo/frameworks/tensorflow.*\.py)$
         pass_filenames: false
 
       - id: audit-numpy-grounding
         name: audit-numpy-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework numpy --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework numpy
         language: system
         files: ^(src/ml_switcheroo/semantics/.*numpy.*|src/ml_switcheroo/frameworks/numpy.*\.py)$
         pass_filenames: false
 
       - id: audit-paxml-grounding
         name: audit-paxml-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework paxml --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework paxml
         language: system
         files: ^(src/ml_switcheroo/semantics/.*paxml.*|src/ml_switcheroo/frameworks/paxml.*\.py)$
         pass_filenames: false
 
       - id: audit-stablehlo-grounding
         name: audit-stablehlo-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework stablehlo --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework stablehlo
         language: system
         files: ^(src/ml_switcheroo/semantics/.*stablehlo.*|src/ml_switcheroo/frameworks/stablehlo\.py|src/ml_switcheroo/core/mlir/.*)$
         pass_filenames: false
 
       - id: audit-ir-grounding
         name: audit-ir-grounding
-        entry: uv run python scripts/audit_against_snapshots.py --strict --framework ir --snapshots-dir ../ml-ecosystem-snapshots --snapshots-dir ../ml-switcheroo-ir
+        entry: uv run python scripts/audit_against_snapshots.py --strict --framework ir
         language: system
         files: ^(src/ml_switcheroo/semantics/.*ir.*|src/ml_switcheroo/frameworks/ir\.py|src/ml_switcheroo/core/compiler/backends/ir\.py|src/ml_switcheroo/core/compiler/frontends/ir\.py)$
         pass_filenames: false

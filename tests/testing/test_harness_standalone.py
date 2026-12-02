@@ -13,7 +13,12 @@ from ml_switcheroo.testing.harness_generator import HarnessGenerator
 
 
 class DynKerasAdapter:
-  """Test double `DynKerasAdapter` used in harness standalone tests."""
+  """Test double `DynKerasAdapter` used in harness standalone tests.
+
+  Attributes:
+      declared_magic_args: Configured `ClassVar[list[str]]` attribute on `DynKerasAdapter`.
+      harness_imports: Configured `ClassVar[list[str]]` attribute on `DynKerasAdapter`.
+  """
 
   declared_magic_args: ClassVar[list[str]] = []
   harness_imports: ClassVar[list[str]] = []

@@ -45,9 +45,9 @@ class RdnaEmitter:
     Returns:
         Optional[GroundingReport]: A GroundingReport if ml_ecosystem_snapshots is available, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.hardware import validate_rdna_instruction
+    from ml_ecosystem_snapshots.grounding.hardware import validate_rdna_instruction
 
+    try:
       report: "GroundingReport" = validate_rdna_instruction(
         mnemonic=mnemonic,
         gfx_arch=gfx_arch,
@@ -55,5 +55,5 @@ class RdnaEmitter:
         modifiers=modifiers,
       )
       return report
-    except (ImportError, ModuleNotFoundError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       return None

@@ -4,7 +4,9 @@ Provides `DialectIdentity`, `SemanticSpecProvider`, and PJRT/XLA `HarnessExecuta
 capabilities for StableHLO without fake Python import, RNG, or checkpoint stubs.
 """
 
+from ml_ecosystem_snapshots.models import GhostMlirRef
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.enums import LiveRuntimeValue
@@ -44,7 +46,22 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
+  def get_operation_specs(self) -> dict[str, GhostMlirRef]:
+    """Return Ghost Protocol v2 `GhostMlirRef` (`domain_type` `'mlir'` or `'operation'`) records.
+
+    Returns:
+        Dictionary mapping StableHLO operation names to `GhostMlirRef` models.
+    """
+    if self._snapshot_data is None:
+      return {}
+    out: dict[str, GhostMlirRef] = {}
+    for ref in self._snapshot_data.mlir_operations():
+      out[ref.name] = ref
+      out[ref.api_path or ref.name] = ref
+    return out
+
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return `DialectCapabilities` exposing PJRT/XLA `HarnessExecutable` support.
 
@@ -54,6 +71,7 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
     return DialectCapabilities(harness=self)
 
   @property
+  @override
   def test_config(self) -> dict[str, str]:
     """Get testing-related template configurations for StableHLO.
 
@@ -63,6 +81,7 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
     return {"import": "", "convert_input": "{np_var}", "to_numpy": "np.asarray({res_var})"}
 
   @property
+  @override
   def harness_imports(self) -> list[str]:
     """Get module imports required by the StableHLO test harness.
 
@@ -71,6 +90,7 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
     """
     return []
 
+  @override
   def get_harness_init_code(self) -> str:
     """Get initialization Python code for the JAX/XLA/PJRT execution harness.
 
@@ -101,6 +121,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return tuple(res)
 """
 
+  @override
   def get_to_numpy_code(self) -> str:
     """Get code snippet converting StableHLO execution output `obj` to a NumPy array.
 
@@ -109,6 +130,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     """
     return "return np.asarray(obj)"
 
+  @override
   def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input `data` into StableHLO textual representation.
 
@@ -121,6 +143,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return str(data)
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Get semantic tiers supported by StableHLO.
 
@@ -130,6 +153,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return [SemanticTier.ARRAY_API, SemanticTier.NEURAL]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Get structural traits of StableHLO operations.
 
@@ -139,6 +163,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return StructuralTraits()
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Get plugin traits of StableHLO.
 
@@ -148,6 +173,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Load standard operation definitions for StableHLO.
 
@@ -157,6 +183,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     return load_definitions("stablehlo")
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get inline `OperationDef` specifications for StableHLO.
 
@@ -165,6 +192,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
     """
     return {}
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Get official OpenXLA StableHLO specification URL for `api_name`.
 
@@ -179,6 +207,7 @@ def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int
       return f"https://github.com/openxla/stablehlo/blob/main/docs/spec.md#{op_code}"
     return None
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Get standard StableHLO code examples across semantic tiers.
 

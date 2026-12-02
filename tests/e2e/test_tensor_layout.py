@@ -1,5 +1,7 @@
 """Test suite for the Tensor Layout module."""
 
+from typing_extensions import override
+
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -42,6 +44,7 @@ class LayoutSemantics(SemanticsManager):
       "variants": {"jax": {"api": "jnp.transpose", "pack_to_tuple": "axes"}},
     }
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Gets all rng methods.
 

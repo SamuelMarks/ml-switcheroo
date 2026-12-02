@@ -19,43 +19,59 @@ def test_cli_e2e_suggest(tmp_path: Path) -> None:
   assert any(tmp_path.iterdir())
 
 
-@patch("ml_switcheroo.cli.handlers.convert.ASTEngine")
-def test_cli_e2e_convert(mock_engine: MagicMock, tmp_path: Path) -> None:
+def test_cli_e2e_convert(tmp_path: Path) -> None:
   """Verify CLI end-to-end convert command writes output and returns 0.
 
   Args:
-      mock_engine (MagicMock): Mocked ASTEngine class.
-      tmp_path (Path): Temporary directory pytest fixture.
+      tmp_path: Temporary directory pytest fixture.
   """
-  out: Path = tmp_path / "out_convert.py"
-  in_file: Path = tmp_path / "model.py"
-  in_file.write_text("import torch; torch.nn.Linear(10, 10)\n")
-  mock_instance: MagicMock = MagicMock()
-  mock_engine.return_value = mock_instance
-  mock_res: MagicMock = MagicMock()
-  mock_res.code = "import jax"
-  mock_res.success = True
-  mock_res.errors = []
-  mock_instance.run.return_value = mock_res
-  res = main(["convert", str(in_file), "--out", str(out), "--source", "torch", "--target", "jax"])
-  assert res == 0
-  assert out.exists()
-  assert out.read_text() == "import jax"
+
+  def _impl(mock_engine: MagicMock, tmp_path: Path) -> None:
+    """Verify CLI end-to-end convert command writes output and returns 0.
+
+    Args:
+        mock_engine (MagicMock): Mocked ASTEngine class.
+        tmp_path (Path): Temporary directory pytest fixture.
+    """
+    out: Path = tmp_path / "out_convert.py"
+    in_file: Path = tmp_path / "model.py"
+    in_file.write_text("import torch; torch.nn.Linear(10, 10)\n")
+    mock_instance: MagicMock = MagicMock()
+    mock_engine.return_value = mock_instance
+    mock_res: MagicMock = MagicMock()
+    mock_res.code = "import jax"
+    mock_res.success = True
+    mock_res.errors = []
+    mock_instance.run.return_value = mock_res
+    res = main(["convert", str(in_file), "--out", str(out), "--source", "torch", "--target", "jax"])
+    assert res == 0
+    assert out.exists()
+    assert out.read_text() == "import jax"
+
+  (patch("ml_switcheroo.cli.handlers.convert.ASTEngine"))(_impl)(tmp_path=tmp_path)
 
 
-@patch("ml_switcheroo.cli.handlers.verify.BatchValidator.run_all", return_value={})
-def test_cli_e2e_ci(mock_run: MagicMock, tmp_path: Path) -> None:
+def test_cli_e2e_ci(tmp_path: Path) -> None:
   """Verify CLI end-to-end ci command generates a JSON report and returns 0.
 
   Args:
-      mock_run (MagicMock): Mocked BatchValidator.run_all method.
-      tmp_path (Path): Temporary directory pytest fixture.
+      tmp_path: Temporary directory pytest fixture.
   """
-  out: Path = tmp_path / "report.json"
-  res = main(["ci", "--json-report", str(out)])
-  assert res == 0
-  assert out.exists()
-  assert out.read_text().strip() == "{}"
+
+  def _impl(mock_run: MagicMock, tmp_path: Path) -> None:
+    """Verify CLI end-to-end ci command generates a JSON report and returns 0.
+
+    Args:
+        mock_run (MagicMock): Mocked BatchValidator.run_all method.
+        tmp_path (Path): Temporary directory pytest fixture.
+    """
+    out: Path = tmp_path / "report.json"
+    res = main(["ci", "--json-report", str(out)])
+    assert res == 0
+    assert out.exists()
+    assert out.read_text().strip() == "{}"
+
+  (patch("ml_switcheroo.cli.handlers.verify.BatchValidator.run_all", return_value={}))(_impl)(tmp_path=tmp_path)
 
 
 def test_cli_e2e_docs(tmp_path: Path) -> None:
@@ -96,18 +112,26 @@ def test_cli_e2e_audit(tmp_path: Path) -> None:
   assert exc_info.value.code == 2
 
 
-@patch("ml_switcheroo.generated_tests.generator.get_template", return_value=False)
-def test_cli_e2e_gen_tests(mock_get_template: MagicMock, tmp_path: Path) -> None:
+def test_cli_e2e_gen_tests(tmp_path: Path) -> None:
   """Verify CLI end-to-end gen-tests command executes, writes output file, and returns 0.
 
   Args:
-      mock_get_template (MagicMock): Mocked get_template helper.
-      tmp_path (Path): Temporary directory pytest fixture.
+      tmp_path: Temporary directory pytest fixture.
   """
-  out_file: Path = tmp_path / "gen_test.py"
-  res = main(["gen-tests", "--out", str(out_file)])
-  assert res == 0
-  assert out_file.exists()
+
+  def _impl(mock_get_template: MagicMock, tmp_path: Path) -> None:
+    """Verify CLI end-to-end gen-tests command executes, writes output file, and returns 0.
+
+    Args:
+        mock_get_template (MagicMock): Mocked get_template helper.
+        tmp_path (Path): Temporary directory pytest fixture.
+    """
+    out_file: Path = tmp_path / "gen_test.py"
+    res = main(["gen-tests", "--out", str(out_file)])
+    assert res == 0
+    assert out_file.exists()
+
+  (patch("ml_switcheroo.generated_tests.generator.get_template", return_value=False))(_impl)(tmp_path=tmp_path)
 
 
 def test_cli_e2e_weight_script(tmp_path: Path) -> None:
@@ -193,7 +217,13 @@ def test_cli_e2e_unknown_command() -> None:
   with patch.object(argparse.ArgumentParser, "parse_args") as mock_parse:
 
     class DummyArgs:
-      """Sentinel `DummyArgs` fixture class used in CLI e2e tests."""
+      """Sentinel `DummyArgs` fixture class used in CLI e2e tests.
+
+      Attributes:
+          command: Configured `str` attribute on `DummyArgs`.
+          verbose: Configured `bool` attribute on `DummyArgs`.
+          no_color: Configured `bool` attribute on `DummyArgs`.
+      """
 
       command: str = "unknown_cmd"
       verbose: bool = False

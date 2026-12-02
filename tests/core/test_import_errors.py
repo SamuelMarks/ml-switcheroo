@@ -59,22 +59,20 @@ def test_import_errors_frameworks() -> None:
   assert res == [1, 2, 3]
 
 
-def test_import_error_fallbacks_in_file_loader_and_consensus() -> None:
-  """Verify `ImportError` fallback helpers in `file_loader` and `consensus` when `ml_ecosystem_snapshots` is absent."""
-  import ml_switcheroo.discovery.consensus as consensus_mod
-  import ml_switcheroo.semantics.file_loader as file_loader_mod
+def test_direct_snapshot_helpers_in_file_loader_and_consensus() -> None:
+  """Verify direct `ml_ecosystem_snapshots` helpers in `file_loader` and `consensus`."""
+  from ml_ecosystem_snapshots.grounding.engine import compute_levenshtein
+  from ml_ecosystem_snapshots.utils import (
+    parse_docstring_with_griffe,
+    resolve_griffe_parser,
+    strip_sphinx_roles,
+  )
 
-  with patch.dict("sys.modules", {"ml_ecosystem_snapshots.utils": None}):
-    reloaded_fl = importlib.reload(file_loader_mod)
-    assert reloaded_fl.strip_sphinx_roles(None) is None
-    assert reloaded_fl.strip_sphinx_roles(":class:`~torch.Tensor`") == "torch.Tensor"
-    assert reloaded_fl.resolve_griffe_parser("google") is None
-    assert reloaded_fl.parse_docstring_with_griffe("doc") == []
-  importlib.reload(file_loader_mod)
+  assert strip_sphinx_roles(None) is None
+  assert strip_sphinx_roles(":class:`~torch.Tensor`") == "torch.Tensor"
+  assert resolve_griffe_parser("google") is not None
+  assert isinstance(parse_docstring_with_griffe("Summary.\n\nArgs:\n    x: Value."), list)
 
-  with patch.dict("sys.modules", {"ml_ecosystem_snapshots.grounding.engine": None}):
-    reloaded_con = importlib.reload(consensus_mod)
-    assert reloaded_con.compute_levenshtein("a", "ab") == 1
-    assert reloaded_con.compute_levenshtein("abc", "") == 3
-    assert reloaded_con.compute_levenshtein("abc", "abd") == 1
-  importlib.reload(consensus_mod)
+  assert compute_levenshtein("a", "ab") == 1
+  assert compute_levenshtein("abc", "") == 3
+  assert compute_levenshtein("abc", "abd") == 1

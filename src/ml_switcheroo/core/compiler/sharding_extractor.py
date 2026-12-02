@@ -5,8 +5,25 @@ from the `LogicalGraph` back into explicit `sharding` metadata on the source nod
 """
 
 import ast
+import typing
+from collections.abc import Mapping, Sequence
 
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, PartitionSpec
+from ml_switcheroo.core.compiler.ir import (
+  DimensionType,
+  GraphTransformPass,
+  LogicalEdge,
+  LogicalGraph,
+  LogicalMesh,
+  PartitionSpec,
+  PassExecutionError,
+  ProvenGraph,
+  Result,
+  ShapeUnificationError,
+  run_proven_graph_pass,
+)
+from ml_switcheroo.core.compiler.sharding import solve_mesh_partition_dims
+
+_PhaseT = typing.TypeVar("_PhaseT")
 
 
 class ShardingExtractionPass:
@@ -120,3 +137,45 @@ class ShardingExtractionPass:
     except (SyntaxError, ValueError, TypeError, AttributeError):
       pass
     return None
+
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Extract inline sharding constraints purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="sharding_extraction", apply=self.apply))
+
+  def verify_extracted_partition(
+    self,
+    shape: Sequence[DimensionType],
+    code: str,
+    mesh: LogicalMesh,
+    bindings: Mapping[str, int] | None = None,
+  ) -> Result[ShapeUnificationError, tuple[DimensionType, ...]]:
+    """Parse ``code`` into a ``PartitionSpec`` and solve per-shard symbolic dimensions over ``mesh``.
+
+    Args:
+        shape: Global tensor dimensions (concrete or symbolic ``SymExpr``).
+        code: Source expression encoding ``PartitionSpec(...)`` or ``NamedSharding(...)``.
+        mesh: Target ``LogicalMesh`` topology.
+        bindings: Optional concrete integer bindings for symbolic dimensions.
+
+    Returns:
+        ``Ok(tuple[DimensionType, ...])`` per-shard dimensions or ``Err(ShapeUnificationError)``.
+    """
+    from ml_switcheroo.core.compiler.ir import Err, TensorShape
+
+    spec = self._parse_partition_spec(code)
+    if spec is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=TensorShape(shape),
+          rhs=code,
+          reason=f"Unable to parse PartitionSpec from '{code}'.",
+        )
+      )
+    return solve_mesh_partition_dims(shape, spec, mesh, bindings=bindings)

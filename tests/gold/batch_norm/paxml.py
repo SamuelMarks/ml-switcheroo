@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import normalizations
+from typing_extensions import override
 
 
 class BNModel(base_layer.BaseLayer):
@@ -10,6 +11,7 @@ class BNModel(base_layer.BaseLayer):
 
   num_features = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child("bn", normalizations.BatchNorm.HParams(dim=self.num_features))

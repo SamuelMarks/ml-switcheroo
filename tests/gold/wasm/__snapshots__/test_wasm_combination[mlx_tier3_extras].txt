@@ -1,6 +1,9 @@
 --- Forward ---
 {
   "edges": [],
+  "inputs": [
+    "x"
+  ],
   "name": "GeneratedNet",
   "nodes": [
     {
@@ -31,7 +34,8 @@
       "op_type": "mx.eval",
       "version": 1
     }
-  ]
+  ],
+  "outputs": []
 }
 --- Backward ---
 import mlx.core as mx

@@ -47,73 +47,89 @@ def test_parse_device_args() -> None:
   assert i_node4 is None
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_transform_device_allocator(mock_get_adapter: MagicMock) -> None:
-  """Verify `Call` handles transform device allocator as expected.
+def test_transform_device_allocator() -> None:
+  """Verify `Call` handles transform device allocator as expected."""
 
-  Args:
-      mock_get_adapter: Mock object for get adapter.
-  """
-  node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
-  ctx = MagicMock(spec=HookContext)
-  ctx.target_framework = "jax"
-  adapter = MagicMock(spec=DevicePlaceable)
-  adapter.get_device_syntax.return_value = "jax.devices('gpu')[0]"
-  mock_get_adapter.return_value = adapter
+  def _impl(mock_get_adapter: MagicMock) -> None:
+    """Verify `Call` handles transform device allocator as expected.
 
-  result = transform_device_allocator(node, ctx)
-  assert isinstance(result, cst.Subscript)
-  assert cst.Module([]).code_for_node(result) == "jax.devices('gpu')[0]"
-  mock_get_adapter.assert_called_once_with("jax")
+    Args:
+        mock_get_adapter: Mock object for get adapter.
+    """
+    node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
+    ctx = MagicMock(spec=HookContext)
+    ctx.target_framework = "jax"
+    adapter = MagicMock(spec=DevicePlaceable)
+    adapter.get_device_syntax.return_value = "jax.devices('gpu')[0]"
+    mock_get_adapter.return_value = adapter
 
+    result = transform_device_allocator(node, ctx)
+    assert isinstance(result, cst.Subscript)
+    assert cst.Module([]).code_for_node(result) == "jax.devices('gpu')[0]"
+    mock_get_adapter.assert_called_once_with("jax")
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_transform_device_allocator_no_adapter(mock_get_adapter: MagicMock) -> None:
-  """Verify `Call` handles transform device allocator no adapter as expected.
-
-  Args:
-      mock_get_adapter: Mock object for get adapter.
-  """
-  node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
-  ctx = MagicMock(spec=HookContext)
-  ctx.target_framework = "unknown"
-  mock_get_adapter.return_value = None
-
-  result = transform_device_allocator(node, ctx)
-  assert result is node
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)()
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_transform_device_allocator_exception(mock_get_adapter: MagicMock) -> None:
-  """Verify `Call` handles transform device allocator exception as expected.
+def test_transform_device_allocator_no_adapter() -> None:
+  """Verify `Call` handles transform device allocator no adapter as expected."""
 
-  Args:
-      mock_get_adapter: Mock object for get adapter.
-  """
-  node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
-  ctx = MagicMock(spec=HookContext)
-  ctx.target_framework = "jax"
-  adapter = MagicMock(spec=DevicePlaceable)
-  adapter.get_device_syntax.side_effect = RuntimeError("Test")
-  mock_get_adapter.return_value = adapter
+  def _impl(mock_get_adapter: MagicMock) -> None:
+    """Verify `Call` handles transform device allocator no adapter as expected.
 
-  result = transform_device_allocator(node, ctx)
-  assert result is node
+    Args:
+        mock_get_adapter: Mock object for get adapter.
+    """
+    node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
+    ctx = MagicMock(spec=HookContext)
+    ctx.target_framework = "unknown"
+    mock_get_adapter.return_value = None
+
+    result = transform_device_allocator(node, ctx)
+    assert result is node
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)()
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_transform_device_allocator_parse_error(mock_get_adapter: MagicMock) -> None:
-  """Verify `Call` handles transform device allocator parse error as expected.
+def test_transform_device_allocator_exception() -> None:
+  """Verify `Call` handles transform device allocator exception as expected."""
 
-  Args:
-      mock_get_adapter: Mock object for get adapter.
-  """
-  node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
-  ctx = MagicMock(spec=HookContext)
-  ctx.target_framework = "jax"
-  adapter = MagicMock(spec=DevicePlaceable)
-  adapter.get_device_syntax.return_value = "invalid syntax("
-  mock_get_adapter.return_value = adapter
+  def _impl(mock_get_adapter: MagicMock) -> None:
+    """Verify `Call` handles transform device allocator exception as expected.
 
-  result = transform_device_allocator(node, ctx)
-  assert result is node
+    Args:
+        mock_get_adapter: Mock object for get adapter.
+    """
+    node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
+    ctx = MagicMock(spec=HookContext)
+    ctx.target_framework = "jax"
+    adapter = MagicMock(spec=DevicePlaceable)
+    adapter.get_device_syntax.side_effect = RuntimeError("Test")
+    mock_get_adapter.return_value = adapter
+
+    result = transform_device_allocator(node, ctx)
+    assert result is node
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)()
+
+
+def test_transform_device_allocator_parse_error() -> None:
+  """Verify `Call` handles transform device allocator parse error as expected."""
+
+  def _impl(mock_get_adapter: MagicMock) -> None:
+    """Verify `Call` handles transform device allocator parse error as expected.
+
+    Args:
+        mock_get_adapter: Mock object for get adapter.
+    """
+    node = cst.Call(func=cst.Name("device"), args=[cst.Arg(value=cst.SimpleString("'cuda:0'"))])
+    ctx = MagicMock(spec=HookContext)
+    ctx.target_framework = "jax"
+    adapter = MagicMock(spec=DevicePlaceable)
+    adapter.get_device_syntax.return_value = "invalid syntax("
+    mock_get_adapter.return_value = adapter
+
+    result = transform_device_allocator(node, ctx)
+    assert result is node
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)()

@@ -102,6 +102,9 @@ class MockRewriter:
 
     Returns:
         Resulting `cst.BaseExpression` from create dotted name.
+
+    Raises:
+        ValueError: Raised intentionally during `_create_dotted_name` test execution.
     """
     if name == "fail":
       raise ValueError("fail")

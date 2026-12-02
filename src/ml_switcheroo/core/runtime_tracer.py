@@ -26,10 +26,12 @@ from ml_switcheroo.core.runtime_models import (
   infer_input_shapes_from_cst,
 )
 from ml_switcheroo.core.runtime_tensor import (
+  ON_DEVICE_TRACE_ALGEBRA_BUNDLE,
   OnDeviceTraceTensor,
   _check_all_finite,
   _compute_loss,
   _l2_norm,
+  evaluate_trace_canonical_op,
 )
 from ml_switcheroo.core.runtime_tracing import (
   SandboxNamespace,
@@ -43,9 +45,16 @@ from ml_switcheroo.core.runtime_tracing import (
   run_on_device_trace,
   zero_framework_sandbox,
 )
+from ml_switcheroo.core.runtime_tracing.autodiff import (
+  ON_DEVICE_DIFFERENTIABLE_OPS,
+  evaluate_autodiff_mode,
+  evaluate_traced_proven_graph,
+)
 from ml_switcheroo.frameworks.base import get_adapter
 
 __all__ = [
+  "ON_DEVICE_DIFFERENTIABLE_OPS",
+  "ON_DEVICE_TRACE_ALGEBRA_BUNDLE",
   "_NON_PYTHON_SOURCE_DIALECTS",
   "BranchResolutionRecord",
   "ConstructorDimResolution",
@@ -69,6 +78,9 @@ __all__ = [
   "_lift_non_python_source_for_trace",
   "_resolve_traits",
   "_run_compiler_graph_and_codegen",
+  "evaluate_autodiff_mode",
+  "evaluate_trace_canonical_op",
+  "evaluate_traced_proven_graph",
   "get_adapter",
   "hydrate_graph_with_runtime_trace",
   "importlib",

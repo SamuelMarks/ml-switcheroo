@@ -2,6 +2,7 @@
 
 import libcst as cst
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.python_snippet import PythonSnippetEmitter
 from ml_switcheroo.core.compiler.differ import GraphDiffer
@@ -17,6 +18,7 @@ class MockEmitter(PythonSnippetEmitter):
     """Initialize the mock snippet emitter."""
     super().__init__("mock")
 
+  @override
   def emit_init(self, node: LogicalNode) -> cst.SimpleStatementLine:
     """Emit a synthetic layer initialization assignment statement.
 
@@ -28,6 +30,7 @@ class MockEmitter(PythonSnippetEmitter):
     """
     return cst.ensure_type(cst.parse_statement(f"self.{node.id} = {node.op_type}()"), cst.SimpleStatementLine)
 
+  @override
   def emit_call(self, node: LogicalNode, inputs: list[str], output: str) -> cst.SimpleStatementLine:
     """Emit a synthetic layer forward call assignment statement.
 
@@ -42,6 +45,7 @@ class MockEmitter(PythonSnippetEmitter):
     args = ", ".join(inputs)
     return cst.ensure_type(cst.parse_statement(f"{output} = self.{node.id}({args})"), cst.SimpleStatementLine)
 
+  @override
   def emit_expression(self, node: LogicalNode, inputs: list[str]) -> cst.Call:
     """Emit a synthetic layer forward call expression node.
 
@@ -234,6 +238,7 @@ def test_patcher_fallback_and_edge_branches(emitter: MockEmitter) -> None:
   class EmptyEmitter(MockEmitter):
     """Emitter returning empty SimpleStatementLines to exercise fallback return paths."""
 
+    @override
     def emit_init(self, node: LogicalNode) -> cst.SimpleStatementLine:
       """Return an empty SimpleStatementLine.
 
@@ -295,6 +300,7 @@ def test_patcher_fallback_and_edge_branches(emitter: MockEmitter) -> None:
   class _MinimalPass(RewriterPass):
     """Concrete `RewriterPass` subclass for testing base `transform` behavior."""
 
+    @override
     def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
       """Return `module` unchanged.
 

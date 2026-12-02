@@ -22,6 +22,10 @@
       "target": "output"
     }
   ],
+  "inputs": [
+    "x",
+    "y"
+  ],
   "name": "GeneratedNet",
   "nodes": [
     {
@@ -117,7 +121,8 @@
       "op_type": "Output",
       "version": 1
     }
-  ]
+  ],
+  "outputs": []
 }
 --- Backward ---
 import mlx.core as mx

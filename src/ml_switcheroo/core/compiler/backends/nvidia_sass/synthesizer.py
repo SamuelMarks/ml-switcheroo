@@ -7,6 +7,7 @@ import os
 import typing
 
 import libcst as cst
+from typing_extensions import override
 
 import ml_switcheroo.core.compiler.backends.nvidia_sass.macros as sass_macros
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
@@ -18,7 +19,13 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassRegister,
 )
 from ml_switcheroo.core.compiler.isa.allocator import GenericRegisterAllocator
-from ml_switcheroo.core.compiler.isa.cst import IsaInstruction, IsaNode
+from ml_switcheroo.core.compiler.isa.cst import (
+  IsaComment,
+  IsaImmediate,
+  IsaInstruction,
+  IsaLabel,
+  IsaNode,
+)
 from ml_switcheroo.core.compiler.isa.synthesizer import IsaSynthesizer
 from ml_switcheroo.core.rewriter.context import SemanticsProtocol
 
@@ -33,6 +40,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
 
   Attributes:
       TARGET_NAME: The target name (`str`).
+      ORPHAN_PREFIX: Dialect prefix used by `NvidiaSassLifter` for raw SASS instructions (`str`).
       COMMENT_CLS: The comment cls (`type[NvidiaSassComment]`).
       INSTRUCTION_CLS: The instruction cls (`type[NvidiaSassInstruction]`).
       LABEL_CLS: The label cls (`type[NvidiaSassLabel]`).
@@ -42,10 +50,11 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
   """
 
   TARGET_NAME: str = "nvidia_sass"
-  COMMENT_CLS: type[NvidiaSassComment] = NvidiaSassComment
-  INSTRUCTION_CLS: type[NvidiaSassInstruction] = NvidiaSassInstruction
-  LABEL_CLS: type[NvidiaSassLabel] = NvidiaSassLabel
-  IMMEDIATE_CLS: type[NvidiaSassImmediate] = NvidiaSassImmediate
+  ORPHAN_PREFIX: str = "asm"
+  COMMENT_CLS: type[IsaComment] = NvidiaSassComment
+  INSTRUCTION_CLS: type[IsaInstruction] = NvidiaSassInstruction
+  LABEL_CLS: type[IsaLabel] = NvidiaSassLabel
+  IMMEDIATE_CLS: type[IsaImmediate] = NvidiaSassImmediate
   LABEL_COMMENT_PREFIX: str = "NvidiaSassLabel"
   EMIT_BEGIN_END_COMMENTS_IN_PY: bool = True
 
@@ -81,6 +90,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       macro_module=sass_macros,
     )
 
+  @override
   def _convert_instruction_to_py(self, inst: IsaInstruction) -> cst.SimpleStatementLine:
     """Convert a single NvidiaSassInstruction into a Python assignment or expression statement.
 
@@ -122,6 +132,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       return cst.SimpleStatementLine(body=[assign])
     return cst.SimpleStatementLine(body=[cst.Expr(value=call)])
 
+  @override
   def _convert_operand_to_py(self, op: IsaNode) -> cst.BaseExpression:
     """Convert an NvidiaSassOperand into a Python LibCST expression node.
 

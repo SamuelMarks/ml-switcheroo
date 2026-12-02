@@ -6,6 +6,7 @@ witnesses for `ml_switcheroo_ir` without fake weight-checkpoint comment stubs.
 """
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier, StandardMap
+from typing_extensions import override
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
@@ -57,6 +58,7 @@ class IrAdapter(
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return `DialectCapabilities` witness bundle for `ml_switcheroo_ir` (excluding checkpointing).
 
@@ -72,6 +74,7 @@ class IrAdapter(
     )
 
   @property
+  @override
   def import_alias(self) -> tuple[str, str]:
     """Define the canonical import alias prefix and local name for the IR.
 
@@ -81,6 +84,7 @@ class IrAdapter(
     return "ml_switcheroo_ir", "sw_ir"
 
   @property
+  @override
   def import_namespaces(self) -> dict[str, dict[str, str] | ImportConfig]:
     """Self-declared namespace roles for IR imports.
 
@@ -103,6 +107,7 @@ class IrAdapter(
     }
 
   @property
+  @override
   def test_config(self) -> dict[str, str]:
     """Return standard test config templates for IR.
 
@@ -117,6 +122,7 @@ class IrAdapter(
     }
 
   @property
+  @override
   def harness_imports(self) -> list[str]:
     """Specify the import list required for the IR test harness.
 
@@ -129,6 +135,7 @@ class IrAdapter(
       "import numpy as np",
     ]
 
+  @override
   def get_harness_init_code(self) -> str:
     """Generate the initialization code needed in the test harness.
 
@@ -138,6 +145,7 @@ class IrAdapter(
     nl = chr(10)
     return f"import ml_switcheroo_ir as sw_ir{nl}from ml_switcheroo_ir.validator import Validator{nl}_validator = Validator(){nl}"
 
+  @override
   def get_to_numpy_code(self) -> str:
     """Generate Python code to convert results to NumPy format.
 
@@ -147,6 +155,7 @@ class IrAdapter(
     return "np.asarray(res)"
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Identify the semantic tiers supported by the IR adapter.
 
@@ -160,6 +169,7 @@ class IrAdapter(
     ]
 
   @property
+  @override
   def declared_magic_args(self) -> list[str]:
     """List magic or contextual arguments declared by the IR framework.
 
@@ -169,6 +179,7 @@ class IrAdapter(
     return []
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Return the structural traits configuration for IR.
 
@@ -182,6 +193,7 @@ class IrAdapter(
     )
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Return the plugin traits configuration for IR.
 
@@ -194,6 +206,7 @@ class IrAdapter(
     )
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Load and return operation definitions registered for IR.
 
@@ -203,6 +216,7 @@ class IrAdapter(
     return load_definitions("ir")
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get inline `OperationDef` specifications for IR.
 
@@ -212,6 +226,7 @@ class IrAdapter(
     return {}
 
   @property
+  @override
   def rng_seed_methods(self) -> list[str]:
     """Return methods used to seed random number generation in IR.
 
@@ -220,6 +235,7 @@ class IrAdapter(
     """
     return []
 
+  @override
   def get_device_syntax(self, device_type: str, device_index: str | None = None) -> str:
     """Generate the device syntax for IR mesh axis placement.
 
@@ -234,6 +250,7 @@ class IrAdapter(
       return f"mesh_axis='{device_type}:{device_index}'"
     return f"mesh_axis='{device_type}'"
 
+  @override
   def get_device_check_syntax(self) -> str:
     """Generate device validation/check syntax for IR.
 
@@ -242,6 +259,7 @@ class IrAdapter(
     """
     return "True"
 
+  @override
   def get_rng_split_syntax(self, rng_var: str, key_var: str) -> str:
     """Generate the syntax needed for splitting RNG state in IR.
 
@@ -254,6 +272,7 @@ class IrAdapter(
     """
     return f"{key_var} = sw_ir.split_prng({rng_var})"
 
+  @override
   def get_serialization_imports(self) -> list[str]:
     """Define imports needed for IR `LogicalGraph` JSON serialization.
 
@@ -262,6 +281,7 @@ class IrAdapter(
     """
     return ["import json", "import ml_switcheroo_ir as sw_ir"]
 
+  @override
   def get_serialization_syntax(self, op: str, file_arg: str, object_arg: str | None = None) -> str:
     """Provide serialization syntax for loading or saving IR graphs as JSON.
 
@@ -277,6 +297,7 @@ class IrAdapter(
       return f"Path({file_arg}).write_text({object_arg}.to_json(), encoding='utf-8')"
     return f"sw_ir.LogicalGraph.from_json(Path({file_arg}).read_text(encoding='utf-8'))"
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Retrieve documentation URL for a specific IR API call.
 
@@ -288,6 +309,7 @@ class IrAdapter(
     """
     return f"https://github.com/SamuelMarks/ml-switcheroo-ir/blob/main/docs/api/{api_name}.md"
 
+  @override
   def convert(self, data: LiveRuntimeValue) -> LiveRuntimeValue:
     """Convert input data representation to `LogicalGraph` when JSON text is given.
 
@@ -298,11 +320,11 @@ class IrAdapter(
         Parsed `LogicalGraph` or passthrough value.
     """
     if isinstance(data, str):
-      try:
-        from ml_switcheroo_ir import LogicalGraph
+      from ml_switcheroo_ir import LogicalGraph
 
+      try:
         return LogicalGraph.from_json(data)
-      except (ImportError, TypeError, ValueError) as exc:
+      except (TypeError, ValueError) as exc:
         import logging
 
         logging.getLogger(__name__).debug("LogicalGraph.from_json conversion failed: %s", exc)
@@ -339,6 +361,7 @@ class IrAdapter(
 }
 """
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Return tiered examples mapped to individual semantic tiers.
 
@@ -368,6 +391,7 @@ class IrPythonAdapter(IrAdapter):
   ui_priority: int = 86
 
   @classmethod
+  @override
   def get_example_code(cls) -> str:
     """Return a basic example of IR framework code syntax in Python.
 
@@ -388,6 +412,7 @@ def build_graph() -> sw_ir.LogicalGraph:
     return sw_ir.LogicalGraph(name='SampleModel', nodes=nodes, edges=edges)
 '''
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Return tiered examples mapped to individual semantic tiers.
 

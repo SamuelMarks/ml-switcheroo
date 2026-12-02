@@ -8,9 +8,10 @@ import dataclasses
 import re
 import typing
 
-from lark import Lark, Transformer, Tree, v_args
+from lark import Lark, Transformer, Tree
 from lark.exceptions import LarkError
 from lark.lexer import Lexer, Token
+from typing_extensions import override
 
 from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.core.mlir.cst import (
@@ -31,6 +32,8 @@ from ml_switcheroo.exceptions import SyntaxParseError
 if typing.TYPE_CHECKING:
   from ml_switcheroo_ir import ProvenGraph, Result, SchemaValidPhase
 
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
   from ml_switcheroo.exceptions import FrontendError
 
 TOKEN_REGEX = [
@@ -66,6 +69,7 @@ class _LexerTextProtocol(typing.Protocol):
 class _MlirTextProtocol(typing.Protocol):
   """Protocol for Lark lexer/parser inputs and nodes."""
 
+  @override
   def __str__(self) -> str:
     """Return string representation.
 
@@ -161,6 +165,7 @@ class MlirLexer(Lexer):
     """
     self.lexer_conf = lexer_conf
 
+  @override
   def lex(self, lexer_state: _MlirTextProtocol, parser_state: _MlirTextProtocol | None = None) -> typing.Iterator[Token]:
     """Tokenize the input string and attach trivia.
 
@@ -408,7 +413,6 @@ class _OperationBuilder:
 class MlirTransformer(Transformer[Token, MlirNode]):
   """Transform parsed AST nodes into MlirNode classes."""
 
-  @v_args(inline=False)
   def module(self, children: typing.Sequence[MlirChild]) -> ModuleNode:
     """Transform the top-level module rule.
 
@@ -436,7 +440,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
         aliases = [first.model_copy(update={"leading_trivia": []}), *aliases[1:]]
     return ModuleNode(body=BlockNode(label="", operations=ops), aliases=aliases, leading_trivia=leading)
 
-  @v_args(inline=False)
   def type_alias_def(self, children: typing.Sequence[MlirChild]) -> "TypeAliasDefNode":
     """Transform type_alias_def.
 
@@ -456,7 +459,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       trailing = _get_trivia(children[-1])
     return TypeAliasDefNode(name=name, type_node=type_node, leading_trivia=leading, trailing_trivia=trailing)
 
-  @v_args(inline=False)
   def attribute_alias_def(self, children: typing.Sequence[MlirChild]) -> "AttributeAliasDefNode":
     """Transform an attribute alias definition.
 
@@ -749,7 +751,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
     elif rule == "trailing_location":
       op.location = _tok_val(_tree_children(child)[2])
 
-  @v_args(inline=False)
   def operation(self, children: list[MlirChild]) -> OperationNode:
     """Transform an operation rule into a frozen ``OperationNode``.
 
@@ -776,7 +777,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
       i += 1
     return op.to_node()
 
-  @v_args(inline=False)
   def dictionary_attribute(self, children: typing.Sequence[MlirChild]) -> list[AttributeNode]:
     """Transform the dictionary_attribute rule into a list of AttributeNode.
 
@@ -809,7 +809,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
         attrs.append(attr)
     return attrs
 
-  @v_args(inline=False)
   def region(self, children: typing.Sequence[MlirChild]) -> RegionNode:
     """Transform a region.
 
@@ -824,7 +823,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
     blocks = [b for b in children if isinstance(b, BlockNode)]
     return RegionNode(blocks=blocks, leading_trivia=leading, trailing_trivia=trailing)
 
-  @v_args(inline=False)
   def regions(self, children: typing.Sequence[MlirChild]) -> list[RegionNode]:
     """Transform the regions rule into a list of RegionNode.
 
@@ -836,7 +834,6 @@ class MlirTransformer(Transformer[Token, MlirNode]):
     """
     return [c for c in children if isinstance(c, RegionNode)]
 
-  @v_args(inline=False)
   def block(self, children: typing.Sequence[MlirChild]) -> BlockNode:
     """Transform the block rule into a BlockNode.
 
@@ -932,6 +929,20 @@ class MlirParser:
     except (SyntaxParseError, ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
       return _Err(FrontendError(f"MlirParser failed to lift MLIR source: {exc}"))
     return PythonFrontend(py_module.code).lift_to_proven_graph()
+
+  def parse_monadic(self) -> "CompileM[None, ModuleNode, SwitcherooDomainError]":
+    """Parse MLIR text into a ``ModuleNode`` inside ``CompileM[None, ModuleNode, SwitcherooDomainError]``.
+
+    Returns:
+        ``CompileM`` yielding ``ModuleNode`` on success or failing with ``CstSyntaxFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import CstSyntaxFault
+
+    try:
+      return CompileM.pure(self.parse())
+    except SyntaxParseError as exc:
+      return CompileM.fail(CstSyntaxFault(source_path=None, line=None, column=None, detail=str(exc)))
 
 
 __all__ = [

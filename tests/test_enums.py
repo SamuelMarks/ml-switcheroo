@@ -17,7 +17,11 @@ from ml_switcheroo.semantics.merging import TIER_PRECEDENCE, infer_tier_from_pri
 
 
 class _DummyRewriter:
-  """Minimal rewriter host stub implementing module-alias lookup for rule dispatch tests."""
+  """Minimal rewriter host stub implementing module-alias lookup for rule dispatch tests.
+
+  Attributes:
+      source_framework: Configured `str` attribute on `_DummyRewriter`.
+  """
 
   source_framework: str = "torch"
 

@@ -3,6 +3,7 @@
 import unittest
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -206,6 +207,7 @@ class TestHardwareLifters(unittest.TestCase):
     class BareOperand(IsaOperand):
       """Minimal operand without a ``name`` attribute."""
 
+      @override
       def to_text(self) -> str:
         """Return literal operand text.
 

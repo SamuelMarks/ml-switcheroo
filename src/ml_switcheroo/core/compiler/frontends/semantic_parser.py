@@ -8,8 +8,9 @@ without relying on regex.
 import typing
 
 import pydantic
-from lark import Lark, Token, Transformer, v_args
+from lark import Lark, Token, Transformer
 from lark.exceptions import LarkError
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.ir import (
   Err,
@@ -20,9 +21,11 @@ from ml_switcheroo.core.compiler.ir import (
   ProvenGraph,
   Result,
   SchemaValidPhase,
+  format_ir_domain_error,
 )
 from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
 from ml_switcheroo.core.cst.base import Trivia as Trivia
+from ml_switcheroo.errors import IrDomainFault
 from ml_switcheroo.exceptions import FrontendError, SyntaxParseError
 
 
@@ -64,6 +67,7 @@ class SemanticInput(SemanticMarker):
   name_trivia: Trivia | None = None
   tail: Trivia | None = None
 
+  @override
   def to_text(self) -> str:
     """Reconstruct the original text of the Input marker.
 
@@ -103,6 +107,7 @@ class SemanticBegin(SemanticMarker):
   id_trivia: Trivia | None = None
   tail: Trivia | None = None
 
+  @override
   def to_text(self) -> str:
     """Reconstruct the original text of the BEGIN block marker.
 
@@ -148,6 +153,7 @@ class SemanticEnd(SemanticMarker):
   id_trivia: Trivia | None = None
   tail: Trivia | None = None
 
+  @override
   def to_text(self) -> str:
     """Reconstruct the original text of the END block marker.
 
@@ -195,6 +201,7 @@ class SemanticUnmapped(SemanticMarker):
   id_trivia: Trivia | None = None
   tail: Trivia | None = None
 
+  @override
   def to_text(self) -> str:
     """Reconstruct the original text of the Unmapped Op marker.
 
@@ -231,6 +238,7 @@ class SemanticReturn(SemanticMarker):
 
   tail: Trivia | None = None
 
+  @override
   def to_text(self) -> str:
     """Reconstruct the original text of the Return marker.
 
@@ -290,7 +298,6 @@ def _opt_trivia(token: Token | None) -> Trivia | None:
 class _SemanticTransformer(Transformer[Token, SemanticMarker]):
   """Transform parsed AST nodes into semantic marker instances."""
 
-  @v_args(inline=False)
   def input(self, children: list[Token | None]) -> SemanticInput:
     """Transform an input rule into a SemanticInput.
 
@@ -307,7 +314,6 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
       tail=_opt_trivia(children[5]),
     )
 
-  @v_args(inline=False)
   def begin(self, children: list[Token | None]) -> SemanticBegin:
     """Transform a begin rule into a SemanticBegin.
 
@@ -327,7 +333,6 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
       tail=_opt_trivia(children[9]),
     )
 
-  @v_args(inline=False)
   def end(self, children: list[Token | None]) -> SemanticEnd:
     """Transform an end rule into a SemanticEnd.
 
@@ -347,7 +352,6 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
       tail=_opt_trivia(children[9]),
     )
 
-  @v_args(inline=False)
   def unmapped(self, children: list[Token | None]) -> SemanticUnmapped:
     """Transform an unmapped rule into a SemanticUnmapped.
 
@@ -368,7 +372,6 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
       tail=_opt_trivia(children[11]),
     )
 
-  @v_args(inline=False)
   def return_marker(self, children: list[Token | None]) -> SemanticReturn:
     """Transform a return_marker rule into a SemanticReturn.
 
@@ -382,7 +385,6 @@ class _SemanticTransformer(Transformer[Token, SemanticMarker]):
       tail=_opt_trivia(children[1]),
     )
 
-  @v_args(inline=False)
   def marker_start(self, children: list[Token | SemanticMarker | None]) -> SemanticMarker:
     """Transform a marker_start rule into a SemanticMarker with leading trivia.
 
@@ -498,7 +500,12 @@ class SemanticCommentParser:
     schema_res = lift_schema_valid(graph)
     if isinstance(schema_res, Ok):
       return Ok(schema_res.value)
-    return Err(FrontendError(schema_res.error.message))
+    return Err(
+      FrontendError(
+        format_ir_domain_error(schema_res.error),
+        domain_error=IrDomainFault(schema_res.error),
+      )
+    )
 
 
 SemanticParser = SemanticCommentParser

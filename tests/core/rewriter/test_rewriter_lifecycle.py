@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -38,6 +39,7 @@ class MockSemantics(SemanticsManager):
       "jax": {"version": "1.0.0"},
     }
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -49,6 +51,7 @@ class MockSemantics(SemanticsManager):
     """
     return self.framework_configs.get(framework, {})
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock implementation of is verified.
 
@@ -60,6 +63,7 @@ class MockSemantics(SemanticsManager):
     """
     return True
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get_definition.
 
@@ -71,6 +75,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 

@@ -115,7 +115,11 @@ def copy_external_wheels() -> None:
 
   import urllib.request
 
-  from ml_switcheroo.sphinx_ext.hooks import bundle_on_device_wheels, find_local_wheel
+  from ml_switcheroo.sphinx_ext.hooks import (
+    bundle_on_device_wheels,
+    find_local_wheel,
+    purge_stale_package_wheels,
+  )
 
   with open(reqs_file, "r", encoding="utf-8") as f:
     lines = f.readlines()
@@ -133,6 +137,7 @@ def copy_external_wheels() -> None:
         ("http://" in url_or_spec or "https://" in url_or_spec) and "github.com" in url_or_spec and ".whl" in url_or_spec
       ):
         whl_filename = url_or_spec.split("/")[-1].split("?")[0]
+        purge_stale_package_wheels(static_dir, pkg, whl_filename)
         dest_path = static_dir / whl_filename
 
         # First check if local wheel exists in sibling repo

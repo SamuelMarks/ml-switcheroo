@@ -31,6 +31,8 @@ from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.compiler_bridge import (
   BRIDGED_COMPILER_TARGETS,
   CompilerGraphBackendAdapter,
+  build_target_algebra_bundle,
+  verify_bridged_backend_bundle,
 )
 from ml_switcheroo.core.compiler.backends.cpp import CppBackend
 from ml_switcheroo.core.compiler.backends.html import HtmlBackend
@@ -41,6 +43,7 @@ from ml_switcheroo.core.compiler.backends.python import PythonBackend as PythonB
 from ml_switcheroo.core.compiler.backends.rdna import RdnaBackend
 from ml_switcheroo.core.compiler.backends.stablehlo import StableHloBackend
 from ml_switcheroo.core.compiler.backends.visual_backends import LatexBackend, TikzBackend
+from ml_switcheroo.core.compiler.compiler_typeclasses import BackendAlgebraBundle
 from ml_switcheroo.core.compiler.frontends.ir import IrFrontend
 from ml_switcheroo.core.compiler.frontends.nvidia_sass import NvidiaSassLifter, NvidiaSassParser
 from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
@@ -49,6 +52,7 @@ from ml_switcheroo.core.compiler.ir import LogicalGraph
 from ml_switcheroo.core.cst.base import CSTNode
 from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
 from ml_switcheroo.core.mlir.stablehlo_parser import StableHloParser
+from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor
 from ml_switcheroo.exceptions import FrontendError as FrontendError
 from ml_switcheroo.exceptions import MLSwitcherooError
 
@@ -314,15 +318,19 @@ BackendFactory: typing.TypeAlias = typing.Callable[["SemanticsManager | None"], 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class BackendWitness:
-  """Uniform typeclass factory witness instantiating a `CompilerBackend` for a target dialect.
+  """Uniform typeclass factory witness instantiating a `CompilerBackend` and `BackendAlgebraBundle`.
 
   Attributes:
       backend_cls: Concrete `CompilerBackend` class associated with the witness.
       factory: Pure constructor callable `(semantics) -> CompilerBackend`.
+      algebra_bundle: Verified `BackendAlgebraBundle[OnDeviceTraceTensor, str, str]` for the target.
   """
 
   backend_cls: type[CompilerBackend]
   factory: BackendFactory
+  algebra_bundle: BackendAlgebraBundle[OnDeviceTraceTensor, str, str] = dataclasses.field(
+    default_factory=lambda: build_target_algebra_bundle("python")
+  )
 
   def create(self, semantics: "SemanticsManager | None" = None) -> CompilerBackend:
     """Instantiate the `CompilerBackend` with optional `semantics`.
@@ -386,14 +394,17 @@ _BACKEND_CLASS_WITNESS_BUILDERS: dict[type[CompilerBackend], typing.Callable[[st
   PythonBackend: lambda tgt: BackendWitness(
     PythonBackend,
     lambda sem: PythonBackend(framework=tgt, semantics=sem),
+    build_target_algebra_bundle(tgt),
   ),
   IrBackend: lambda tgt: BackendWitness(
     IrBackend,
     lambda sem: IrBackend(semantics=sem, format="python" if tgt == "ml_switcheroo_ir" else "json"),
+    build_target_algebra_bundle(tgt),
   ),
   CompilerGraphBackendAdapter: lambda tgt: BackendWitness(
     CompilerGraphBackendAdapter,
     lambda sem: CompilerGraphBackendAdapter(semantics=sem, target=tgt),
+    build_target_algebra_bundle(tgt),
   ),
 }
 
@@ -426,7 +437,7 @@ def _resolve_backend_witness_for_class(
   builder = _BACKEND_CLASS_WITNESS_BUILDERS.get(backend_cls)
   if builder is not None:
     return builder(target)
-  return BackendWitness(backend_cls, lambda sem: backend_cls(sem))
+  return BackendWitness(backend_cls, lambda sem: backend_cls(sem), build_target_algebra_bundle(target))
 
 
 def get_backend_witness(target: str) -> BackendWitness | None:
@@ -552,4 +563,5 @@ __all__ = [
   "is_mlir_text_source",
   "lift_isa_pair",
   "resolve_frontend_witness",
+  "verify_bridged_backend_bundle",
 ]

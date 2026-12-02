@@ -9,6 +9,7 @@ This module provides the ``ASTEngine``, generating code via:
 Supports optional **Graph-Guided Rewriting** (Loopback).
 """
 
+import typing
 from dataclasses import dataclass, field
 
 import libcst as cst
@@ -63,6 +64,11 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 
 # Visualization
 from ml_switcheroo.utils.visualizer import MermaidGenerator
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM, CompileStepResult
+  from ml_switcheroo.core.strategies import CompileEnv
+  from ml_switcheroo.errors import SwitcherooDomainError
 
 
 @dataclass
@@ -187,14 +193,20 @@ class ASTEngine:
 
       try:
         if self.config.intermediate in ["ir", "ml_switcheroo_ir"]:
-          from ml_switcheroo.core.monad import CompileError, CompileM, lift_conversion_result, step_to_conversion_result
+          from ml_switcheroo.core.monad import (
+            CompileM,
+            kleisli_pipeline,
+            lift_domain_conversion_result,
+            step_to_conversion_result,
+          )
           from ml_switcheroo.core.strategies import CompileEnv
+          from ml_switcheroo.errors import SwitcherooDomainError
 
           tracer.start_phase("Intermediate Pipeline", f"{self.source} -> IR -> {self.target}")
           compile_env = CompileEnv(engine=self, tracer=tracer, hook_registry=self.hook_registry)
 
-          def _ir_hop_to(src_code: str) -> CompileM[CompileEnv, str, CompileError]:
-            """Run Hop 1 (`self.source -> ir`) and lift diagnostics into `CompileM`.
+          def _ir_hop_to(src_code: str) -> CompileM[CompileEnv, str, SwitcherooDomainError]:
+            """Run Hop 1 (``self.source -> ir``) and lift diagnostics into ``CompileM[..., SwitcherooDomainError]``.
 
             Args:
                 src_code: Original source code string.
@@ -209,10 +221,10 @@ class ASTEngine:
               strict_mode=self.strict_mode,
               hook_registry=self.hook_registry,
             )
-            return lift_conversion_result(engine_to_ir.run(src_code, execution_context=exec_ctx))
+            return lift_domain_conversion_result(engine_to_ir.run(src_code, execution_context=exec_ctx))
 
-          def _ir_hop_from(ir_code: str) -> CompileM[CompileEnv, str, CompileError]:
-            """Run Hop 2 (`ir -> self.target`) and lift diagnostics into `CompileM`.
+          def _ir_hop_from(ir_code: str) -> CompileM[CompileEnv, str, SwitcherooDomainError]:
+            """Run Hop 2 (``ir -> self.target``) and lift diagnostics into ``CompileM[..., SwitcherooDomainError]``.
 
             Args:
                 ir_code: Intermediate IR string produced by Hop 1.
@@ -227,9 +239,10 @@ class ASTEngine:
               strict_mode=self.strict_mode,
               hook_registry=self.hook_registry,
             )
-            return lift_conversion_result(engine_from_ir.run(ir_code, execution_context=exec_ctx))
+            return lift_domain_conversion_result(engine_from_ir.run(ir_code, execution_context=exec_ctx))
 
-          chained_step = _ir_hop_to(code).and_then(_ir_hop_from).run(compile_env)
+          ir_pipeline = kleisli_pipeline([_ir_hop_to, _ir_hop_from])
+          chained_step = ir_pipeline(code).run(compile_env)
           tracer.end_phase()
           tracer.end_phase()
           return step_to_conversion_result(chained_step, tracer=tracer)
@@ -277,6 +290,46 @@ class ASTEngine:
           success=False,
           trace_events=tracer.export(),
         )
+
+  def run_monadic(
+    self,
+    code: str,
+    *,
+    execution_context: EngineExecutionContext | None = None,
+  ) -> "CompileM[CompileEnv, str, SwitcherooDomainError]":
+    """Execute the conversion pipeline as a pure ``CompileM[CompileEnv, str, SwitcherooDomainError]`` computation.
+
+    Args:
+        code: Input source code string to convert.
+        execution_context: Optional parent ``EngineExecutionContext``.
+
+    Returns:
+        ``CompileM[CompileEnv, str, SwitcherooDomainError]`` yielding transpiled code and ``DiagnosticLog``.
+    """
+    from ml_switcheroo.core.monad import CompileM, lift_domain_conversion_result
+    from ml_switcheroo.errors import CliConfigurationFault
+    from ml_switcheroo.exceptions import ConfigurationError
+
+    def _step(_env: "CompileEnv") -> "CompileStepResult[str, SwitcherooDomainError]":
+      """Run ``self.run`` and lift its ``ConversionResult`` into ``CompileStepResult``.
+
+      Args:
+          _env: Reader ``CompileEnv``.
+
+      Returns:
+          ``CompileStepResult[str, SwitcherooDomainError]``.
+      """
+      try:
+        conv = self.run(code, execution_context=execution_context)
+      except ConfigurationError as exc:
+        fail_m: CompileM[CompileEnv, str, SwitcherooDomainError] = CompileM.fail(
+          CliConfigurationFault(field_name="intermediate", detail=str(exc))
+        )
+        return fail_m.run(_env)
+      lifted_m: CompileM[CompileEnv, str, SwitcherooDomainError] = lift_domain_conversion_result(conv)
+      return lifted_m.run(_env)
+
+    return CompileM(_step)
 
   def parse(self, code: str) -> cst.Module:
     """Parse a Python source code string into a LibCST Module.

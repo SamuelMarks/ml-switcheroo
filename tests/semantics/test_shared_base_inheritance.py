@@ -140,7 +140,11 @@ def test_json_overrides_adapter_inheritance(manager: SemanticsManager) -> None:
   manager.data["op"] = {"variants": {"parent_B": {"api": "found_In_B"}}}
 
   class MockAdapterA:
-    """Sentinel `MockAdapterA` fixture class used in shared base inheritance tests."""
+    """Sentinel `MockAdapterA` fixture class used in shared base inheritance tests.
+
+    Attributes:
+        inherits_from: Configured `str` attribute on `MockAdapterA`.
+    """
 
     inherits_from: str = "parent_A"
 

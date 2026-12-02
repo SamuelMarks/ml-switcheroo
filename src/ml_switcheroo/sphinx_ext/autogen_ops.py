@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 from pydantic import JsonValue
 from sphinx.util import logging
+from typing_extensions import override
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.exceptions import ConfigurationError
@@ -57,6 +58,7 @@ class _SphinxSrcdirProtocol(typing.Protocol):
 class IndentedDumper(yaml.SafeDumper):
   """Custom Dumper to ensure lists are indented."""
 
+  @override
   def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
     """Increase the indentation level for YAML serialization, forcing list indentation.
 

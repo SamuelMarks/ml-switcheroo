@@ -6,8 +6,10 @@ import typing
 
 import libcst as cst
 import pytest
+from ml_switcheroo_ir import Ok
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
 from ml_switcheroo.config import RuntimeConfig
@@ -25,7 +27,7 @@ from ml_switcheroo.semantics.casting import TypeCaster
 from ml_switcheroo.semantics.index_builder import IndexBuilder
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.semantics.schema import FrameworkAlias, FrameworkTraits, StructuralTraits
-from ml_switcheroo.types import make_abstract_op_id, make_framework_key
+from ml_switcheroo.types import parse_abstract_op_id, parse_framework_id
 
 
 class _BareSemantics(SemanticsManager):
@@ -37,6 +39,7 @@ class _BareSemantics(SemanticsManager):
     self._key_origins = {"NeuralStub": SemanticTier.NEURAL.value}
     self.framework_configs = {}
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Return raw definition for ``torch.stub`` or ``torch.invalid_raw``, else ``None``.
 
@@ -104,11 +107,18 @@ def test_semantics_manager_typed_catalogs_and_projections() -> None:
     alias=FrameworkAlias(module="sub_fw.core", name="sf"),
   )
 
+  mgr.operations["   "] = op_typed
+  mgr.framework_traits["bad fw!"] = FrameworkTraits()
+
   ops_view = mgr.operations_catalog
-  assert ops_view[make_abstract_op_id("TypedAdd")] is op_typed
+  typed_add_id = parse_abstract_op_id("TypedAdd")
+  assert isinstance(typed_add_id, Ok)
+  assert ops_view[typed_add_id.value] is op_typed
 
   traits_view = mgr.traits_catalog
-  assert traits_view[make_framework_key("torch")].alias == FrameworkAlias(module="torch", name="th")
+  torch_fw_id = parse_framework_id("torch")
+  assert isinstance(torch_fw_id, Ok)
+  assert traits_view[torch_fw_id.value].alias == FrameworkAlias(module="torch", name="th")
 
   proj = mgr.data_projection
   assert "TypedAdd" in proj

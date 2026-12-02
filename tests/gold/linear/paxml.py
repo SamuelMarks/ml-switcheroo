@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import linears
+from typing_extensions import override
 
 
 class Model(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class Model(base_layer.BaseLayer):
   in_features = 0
   out_features = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child("linear", linears.Linear.HParams(input_dims=self.in_features, output_dims=self.out_features))

@@ -8,6 +8,7 @@ and interactions with the SemanticsManager for framework-specific impurity rules
 
 import libcst as cst
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.analysis.purity import PurityScanner
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -224,6 +225,7 @@ def test_purity_missing_branches() -> None:
       """Initialize empty semantics manager double."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_all_rng_methods(self) -> set[str]:
       """Return a single RNG method name.
 
@@ -232,6 +234,7 @@ def test_purity_missing_branches() -> None:
       """
       return {"seed"}
 
+    @override
     def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
       """Return an empty framework config dictionary.
 
@@ -256,6 +259,7 @@ def test_purity_missing_branches() -> None:
       """Initialize empty semantics manager double."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_all_rng_methods(self) -> set[str]:
       """Return a single RNG method name.
 
@@ -264,6 +268,7 @@ def test_purity_missing_branches() -> None:
       """
       return {"seed"}
 
+    @override
     def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
       """Return an incomplete framework config lacking a traits key.
 

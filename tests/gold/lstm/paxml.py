@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import rnn_cell
+from typing_extensions import override
 
 
 class LSTMModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class LSTMModel(base_layer.BaseLayer):
   input_size = 0
   hidden_size = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(
@@ -26,3 +28,4 @@ class LSTMModel(base_layer.BaseLayer):
     Returns:
         Output tensor or value computed by the forward pass.
     """
+    return x

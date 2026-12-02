@@ -47,6 +47,7 @@ docs/INTERNALS.md
 docs/LICENSE
 docs/MAINTENANCE.md
 docs/README.md
+docs/STATIC_ANALYSIS_LIMITS.md
 
 # Distribution / packaging
 *.whl

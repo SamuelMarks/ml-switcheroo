@@ -4,6 +4,7 @@ from unittest.mock import Mock
 
 import libcst as cst
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.import_fixer.resolution import (
   ImportReq,
@@ -35,6 +36,7 @@ class StubSemanticsManager(SemanticsManager):
       import_maps if import_maps is not None else {}
     )
 
+  @override
   def get_framework_aliases(self) -> dict[str, tuple[str, str]]:
     """Return configured framework alias mappings.
 
@@ -43,6 +45,7 @@ class StubSemanticsManager(SemanticsManager):
     """
     return self._aliases
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Return configured submodule import mappings for ``target_framework``.
 

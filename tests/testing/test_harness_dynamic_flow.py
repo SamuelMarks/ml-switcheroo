@@ -21,7 +21,12 @@ def generator() -> HarnessGenerator:
 
 
 class MockAdapterWithMagic:
-  """Test double `MockAdapterWithMagic` used in harness dynamic flow tests."""
+  """Test double `MockAdapterWithMagic` used in harness dynamic flow tests.
+
+  Attributes:
+      declared_magic_args: Configured `ClassVar[list[str]]` attribute on `MockAdapterWithMagic`.
+      harness_imports: Configured `ClassVar[list[str]]` attribute on `MockAdapterWithMagic`.
+  """
 
   declared_magic_args: ClassVar[list[str]] = ["magic_k", "other_k"]
   harness_imports: ClassVar[list[str]] = ["import magic_lib"]
@@ -47,7 +52,12 @@ class MockAdapterWithMagic:
 
 
 class MockAdapterNoMagic:
-  """Test double `MockAdapterNoMagic` used in harness dynamic flow tests."""
+  """Test double `MockAdapterNoMagic` used in harness dynamic flow tests.
+
+  Attributes:
+      declared_magic_args: Configured `ClassVar[list[str]]` attribute on `MockAdapterNoMagic`.
+      harness_imports: Configured `ClassVar[list[str]]` attribute on `MockAdapterNoMagic`.
+  """
 
   declared_magic_args: ClassVar[list[str]] = []
   harness_imports: ClassVar[list[str]] = []

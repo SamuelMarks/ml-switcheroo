@@ -7,12 +7,19 @@ of computations into StableHLO-flavored MLIR code representation.
 import typing
 
 from ml_switcheroo_ir import AttributeValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.mlir_backend import extract_mlir_node_trivia
 from ml_switcheroo.core.compiler.backends.mlir_printer import MlirPrinter
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalNode, ProvenGraph, project_json_attributes
+from ml_switcheroo.core.compiler.ir import (
+  AcyclicSortedPhase,
+  LogicalGraph,
+  LogicalNode,
+  ProvenGraph,
+  project_json_attributes,
+)
 from ml_switcheroo.core.mlir.cst import (
   AttributeNode,
   BlockNode,
@@ -156,6 +163,28 @@ class StableHloBackend(CompilerBackend):
       leading_trivia=leading_triv,
     )
 
+  def compile_to_module(self, proven: ProvenGraph[AcyclicSortedPhase]) -> ModuleNode:
+    """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into a StableHLO ``ModuleNode`` CST.
+
+    Args:
+        proven: Phantom-typed acyclic graph proof witness.
+
+    Returns:
+        Constructed ``ModuleNode`` containing StableHLO operations.
+    """
+    from collections import defaultdict
+
+    in_edges: dict[str, list[str]] = defaultdict(list)
+    for edge in proven.frozen_graph.edges:
+      in_edges[edge.target].append(edge.source)
+
+    block = BlockNode(
+      label="",
+      operations=[self._compile_node(node, in_edges[node.id]) for node in proven.ordered_nodes],
+    )
+    return ModuleNode(body=block)
+
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to StableHLO-flavored MLIR.
 
@@ -165,17 +194,7 @@ class StableHloBackend(CompilerBackend):
     Returns:
         str: Generated MLIR code string using the ``stablehlo`` dialect.
     """
-    from collections import defaultdict
-
-    in_edges: dict[str, list[str]] = defaultdict(list)
-    for edge in proven.graph.edges:
-      in_edges[edge.target].append(edge.source)
-
-    block = BlockNode(
-      label="",
-      operations=[self._compile_node(node, in_edges[node.id]) for node in proven.ordered_nodes],
-    )
-    module = ModuleNode(body=block)
+    module = self.compile_to_module(proven)
     printer = MlirPrinter()
     return printer.emit(module, header="// Graph -> StableHLO compilation output\n")
 
@@ -195,9 +214,9 @@ class StableHloBackend(CompilerBackend):
     Returns:
         Optional[GroundingReport]: A GroundingReport if ml_ecosystem_snapshots is available, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.compiler import validate_stablehlo_op
+    from ml_ecosystem_snapshots.grounding.compiler import validate_stablehlo_op
 
+    try:
       clean_op = op_name.replace("stablehlo.", "")
       report: "GroundingReport" = validate_stablehlo_op(
         op_name=clean_op,
@@ -205,5 +224,76 @@ class StableHloBackend(CompilerBackend):
         attributes=project_json_attributes(attributes),
       )
       return report
-    except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       return None
+
+
+def build_stablehlo_module_graph_iso(
+  semantics: "SemanticsManager | None" = None,
+) -> "CheckedIso[ModuleNode, LogicalGraph]":
+  """Construct a ``CheckedIso[ModuleNode, LogicalGraph]`` between StableHLO CST modules and ``LogicalGraph``.
+
+  Args:
+      semantics: Optional ``SemanticsManager`` catalog.
+
+  Returns:
+      ``CheckedIso[ModuleNode, LogicalGraph]`` witness.
+  """
+  from ml_switcheroo_compiler.contracts.iso import CheckedIso
+  from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
+  from ml_switcheroo_ir import Err, Ok, Result
+
+  def _to_graph(mod: ModuleNode) -> Result[CompilerDomainError, LogicalGraph]:
+    """Lift a StableHLO ``ModuleNode`` into a canonical ``LogicalGraph``.
+
+    Args:
+        mod: Parsed StableHLO ``ModuleNode``.
+
+    Returns:
+        ``Ok(LogicalGraph)`` or ``Err(FrontendLiftFault)``.
+    """
+    from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
+    from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
+    from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
+    from ml_switcheroo.exceptions import MLSwitcherooError
+
+    try:
+      py_mod = MlirToPythonGenerator().generate(mod)
+      return Ok(canonicalize_compiler_graph(PythonFrontend(py_mod.code).parse_to_graph()))
+    except (SyntaxError, ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(FrontendLiftFault(source_span=None, node_type="ModuleNode", reason=str(exc)))
+
+  def _from_graph(graph: LogicalGraph) -> Result[CompilerDomainError, ModuleNode]:
+    """Construct a StableHLO ``ModuleNode`` from ``graph``.
+
+    Args:
+        graph: Source ``LogicalGraph``.
+
+    Returns:
+        ``Ok(ModuleNode)`` or ``Err(BackendEmitFault)``.
+    """
+    from ml_switcheroo.core.compiler.proven_pipeline import prove_graph_acyclic
+    from ml_switcheroo.exceptions import MLSwitcherooError
+
+    acyclic_res = prove_graph_acyclic(graph)
+    if isinstance(acyclic_res, Err):
+      return Err(
+        BackendEmitFault(
+          backend="stablehlo",
+          node_id=None,
+          op_type=None,
+          reason=str(acyclic_res.error),
+        )
+      )
+    try:
+      return Ok(StableHloBackend(semantics=semantics).compile_to_module(acyclic_res.value))
+    except (SyntaxError, ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(BackendEmitFault(backend="stablehlo", node_id=None, op_type=None, reason=str(exc)))
+
+  return CheckedIso(to_target=_to_graph, from_target=_from_graph)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo_compiler.contracts.iso import CheckedIso
+
+STABLEHLO_MODULE_GRAPH_ISO = build_stablehlo_module_graph_iso()

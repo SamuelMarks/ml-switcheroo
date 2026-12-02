@@ -7,6 +7,7 @@ to construct an HTML CST (`HtmlDocument`), and extracts high-level model logic i
 from html.parser import HTMLParser as BaseHTMLParser
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.html.nodes import AttributeNode, CommentNode, HtmlDocument, HtmlNode, TagNode, TextNode
 
@@ -20,6 +21,7 @@ class InternalHtmlParser(BaseHTMLParser):
     self.root_children: list[HtmlNode] = []
     self.stack: list[TagNode] = []
 
+  @override
   def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
     """Handle a start tag in the HTML document.
 
@@ -56,6 +58,7 @@ class InternalHtmlParser(BaseHTMLParser):
     else:
       self.stack.append(node)
 
+  @override
   def handle_endtag(self, tag: str) -> None:
     """Handle an end tag in the HTML document.
 
@@ -74,6 +77,7 @@ class InternalHtmlParser(BaseHTMLParser):
         self._append_node(node)
         break
 
+  @override
   def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
     """Handle a self-closing tag in the HTML document.
 
@@ -90,6 +94,7 @@ class InternalHtmlParser(BaseHTMLParser):
     node = TagNode(name=tag, attributes=attributes, self_closing=True)
     self._append_node(node)
 
+  @override
   def handle_data(self, data: str) -> None:
     """Handle text data in the HTML document.
 
@@ -98,6 +103,7 @@ class InternalHtmlParser(BaseHTMLParser):
     """
     self._append_node(TextNode(content=data))
 
+  @override
   def handle_comment(self, data: str) -> None:
     """Handle an HTML comment.
 
@@ -106,6 +112,7 @@ class InternalHtmlParser(BaseHTMLParser):
     """
     self._append_node(CommentNode(content=data))
 
+  @override
   def handle_decl(self, decl: str) -> None:
     """Handle an HTML declaration.
 

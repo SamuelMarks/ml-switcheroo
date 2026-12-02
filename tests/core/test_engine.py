@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import libcst as cst
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.analysis.static_safety import StaticSafetyScanner
 from ml_switcheroo.config import RuntimeConfig, RuntimeConfigOverrides
@@ -30,6 +31,7 @@ _NL = chr(10)
 class _CustomIsaNode(CSTNode):
   """Minimal `CSTNode` used to verify generic `lift_isa_pair` dispatch."""
 
+  @override
   def to_text(self) -> str:
     """Render literal `'nop'`.
 

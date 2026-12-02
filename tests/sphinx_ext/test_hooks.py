@@ -7,6 +7,7 @@ from types import TracebackType
 from unittest import mock
 
 import pytest
+from typing_extensions import override
 
 import ml_switcheroo.sphinx_ext.hooks as hooks_mod
 from ml_switcheroo.sphinx_ext.hooks import add_static_path, copy_wheel_and_reqs
@@ -196,6 +197,7 @@ def test_copy_wheel_and_reqs_url_dependencies_and_local_cache(tmp_path: Path, mo
   class _BytesUrlResponse(io.BytesIO):
     """In-memory context-managed HTTP response stream."""
 
+    @override
     def __enter__(self) -> "_BytesUrlResponse":
       """Return self upon context entry.
 
@@ -204,6 +206,7 @@ def test_copy_wheel_and_reqs_url_dependencies_and_local_cache(tmp_path: Path, mo
       """
       return self
 
+    @override
     def __exit__(
       self,
       exc_type: type[BaseException] | None,

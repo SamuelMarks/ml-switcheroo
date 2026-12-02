@@ -7,6 +7,8 @@ package format, suitable for high-quality PDF rendering of neural architectures.
 
 import typing
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalEdge, LogicalGraph, LogicalNode, ProvenGraph
@@ -55,6 +57,7 @@ class LatexBackend(CompilerBackend):
     """
     super().__init__(semantics=semantics)
 
+  @override
   def compile(self, graph: LogicalGraph) -> str:
     """Compile a ``LogicalGraph`` into MIDL LaTeX via ``compile_proven``.
 
@@ -65,13 +68,10 @@ class LatexBackend(CompilerBackend):
         str: A string containing the full standalone LaTeX document.
     """
     if isinstance(graph, _PendingEdgesProtocol) and graph._pending_edges:
-      proven_pending = ProvenGraph[AcyclicSortedPhase](
-        graph=graph,
-        ordered_nodes=tuple(graph.nodes.values()),
-      )
-      return self.compile_proven(proven_pending)
+      return self._wrap_document(self._transcode_graph(graph, graph.name or "GeneratedNet").to_latex())
     return super().compile(graph)
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to a complete standalone LaTeX document.
 

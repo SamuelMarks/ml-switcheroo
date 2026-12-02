@@ -1,10 +1,7 @@
 """Test suite for the Mlx module."""
 
 import mlx.core as mx
-import mlx.nn as _mlx_nn
 import mlx.optimizers as optim
-
-nn: mx.array = _mlx_nn
 
 
 def setup_adam(model: mx.array, lr: float = 0.001) -> mx.array:

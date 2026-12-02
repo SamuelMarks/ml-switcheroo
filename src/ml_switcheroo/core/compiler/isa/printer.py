@@ -1,6 +1,9 @@
-"""Standardized Assembly Printer for Hardware ISAs."""
+"""Standardized Assembly Printer for Hardware ISAs via `RecursiveFold`."""
 
 import typing
+from collections.abc import Callable
+
+from ml_switcheroo_ir import RecursiveFold
 
 from ml_switcheroo.core.compiler.isa.cst import IsaComment, IsaInstruction, IsaLabel, IsaNode
 
@@ -16,8 +19,54 @@ class _PredicatedInstructionProtocol(typing.Protocol):
   predicate: IsaNode | str | None
 
 
+def make_isa_printer_fold(
+  *,
+  indent: int = 4,
+  operand_tab_stop: int = 16,
+  upper_case_opcode: bool = False,
+) -> RecursiveFold[IsaNode, str]:
+  """Construct a `RecursiveFold[IsaNode, str]` formatting ISA CST nodes into assembly lines.
+
+  Args:
+      indent: Number of leading spaces for instructions.
+      operand_tab_stop: Column tab stop for aligning instruction operands.
+      upper_case_opcode: Whether to format instruction mnemonics in uppercase.
+
+  Returns:
+      `RecursiveFold[IsaNode, str]` witness folding any `IsaNode` to formatted assembly text.
+  """
+
+  def _step(node: IsaNode, recurse: Callable[[IsaNode], str]) -> str:
+    """Format `node` recursively using `recurse` for nested operands.
+
+    Args:
+        node: Current `IsaNode` being rendered.
+        recurse: Recursive child formatter.
+
+    Returns:
+        Formatted assembly text for `node`.
+    """
+    if isinstance(node, IsaLabel):
+      return node.to_text()
+    if isinstance(node, IsaInstruction):
+      opcode = node.opcode.upper() if upper_case_opcode else node.opcode.lower()
+      prefix = " " * indent
+      if node.operands:
+        operands_str = ", ".join(recurse(op).strip() for op in node.operands)
+        pred = node.predicate if isinstance(node, _PredicatedInstructionProtocol) else ""
+        opcode_field = f"@{pred} {opcode}" if pred else opcode
+        padding = max(1, operand_tab_stop - len(opcode_field))
+        return f"{prefix}{opcode_field}{' ' * padding}{operands_str};"
+      return f"{prefix}{opcode};"
+    if isinstance(node, IsaComment):
+      return node.to_text()
+    return node.to_text()
+
+  return RecursiveFold(fold_step=_step)
+
+
 class IsaPrinter:
-  """Standardized Assembly Printer with configurable formatting."""
+  """Standardized Assembly Printer with configurable formatting backed by `RecursiveFold`."""
 
   def __init__(self, indent: int = 4, operand_tab_stop: int = 16, upper_case_opcode: bool = False) -> None:
     """Initialize the ISA assembly printer.
@@ -31,9 +80,14 @@ class IsaPrinter:
     self.operand_tab_stop = operand_tab_stop
     self.upper_case_opcode = upper_case_opcode
     self._current_indent = 0
+    self._fold: RecursiveFold[IsaNode, str] = make_isa_printer_fold(
+      indent=indent,
+      operand_tab_stop=operand_tab_stop,
+      upper_case_opcode=upper_case_opcode,
+    )
 
   def emit(self, nodes: typing.Sequence[IsaNode]) -> str:
-    """Render a sequence of ISA CST nodes into formatted assembly text.
+    """Render a sequence of ISA CST nodes into formatted assembly text via `RecursiveFold`.
 
     Args:
         nodes: Sequence of IsaNode instances to render.
@@ -41,25 +95,6 @@ class IsaPrinter:
     Returns:
         Formatted assembly text string ending with a newline.
     """
-    lines = []
-    for node in nodes:
-      if isinstance(node, IsaLabel):
-        # Labels usually unindented
-        lines.append(node.to_text())
-      elif isinstance(node, IsaInstruction):
-        opcode = node.opcode.upper() if self.upper_case_opcode else node.opcode.lower()
-        prefix = " " * self.indent
-        if node.operands:
-          operands_str = ", ".join(op.to_text().strip() for op in node.operands)
-          pred = node.predicate if isinstance(node, _PredicatedInstructionProtocol) else ""
-          opcode_field = f"@{pred} {opcode}" if pred else opcode
-
-          padding = max(1, self.operand_tab_stop - len(opcode_field))
-          lines.append(f"{prefix}{opcode_field}{' ' * padding}{operands_str};")
-        else:
-          lines.append(f"{prefix}{opcode};")
-      elif isinstance(node, IsaComment):
-        lines.append(node.to_text())
-      else:
-        lines.append(node.to_text())
-    return "\n".join(lines) + "\n"
+    lines = [self._fold.fold(node) for node in nodes]
+    nl = chr(10)
+    return nl.join(lines) + nl

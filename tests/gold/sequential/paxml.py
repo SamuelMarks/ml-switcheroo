@@ -14,3 +14,4 @@ def create_sequential(in_features: int, hidden: int, out_features: int) -> jnp.n
   Returns:
       Resulting `jnp.ndarray` from create sequential.
   """
+  return jnp.zeros((in_features, hidden + out_features))

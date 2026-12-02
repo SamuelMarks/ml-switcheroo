@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer import MAX_REGISTERS, NvidiaSassSynthesizer
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
@@ -224,6 +225,7 @@ def test_nvidia_sass_to_python_no_dest() -> None:
   class RdnaLabelRef(NvidiaSassNode):
     """Stub `NvidiaSassNode` subclass implementing `to_text` for synthesizer tests."""
 
+    @override
     def __str__(self) -> str:
       """Execute `__str__` on `RdnaLabelRef` for synthesizer tests.
 
@@ -232,6 +234,7 @@ def test_nvidia_sass_to_python_no_dest() -> None:
       """
       return "L_TARGET"
 
+    @override
     def to_text(self) -> str:
       """To text.
 
@@ -254,6 +257,7 @@ def test_nvidia_sass_to_python_complex_operand() -> None:
   class ComplexMem(NvidiaSassNode):
     """Stub `NvidiaSassNode` subclass implementing `to_text` for synthesizer tests."""
 
+    @override
     def __str__(self) -> str:
       """Execute `__str__` on `ComplexMem` for synthesizer tests.
 
@@ -262,6 +266,7 @@ def test_nvidia_sass_to_python_complex_operand() -> None:
       """
       return "[R1 + 0x4]"
 
+    @override
     def to_text(self) -> str:
       """To text.
 

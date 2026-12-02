@@ -10,11 +10,17 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 def test_differ_no_changes() -> None:
-  """Verify `GraphDiffer` returns `0` actions when graphs are identical."""
+  """Verify `GraphDiffer` returns `0` actions when mutable or `FrozenLogicalGraph` graphs are identical."""
+  from ml_switcheroo.core.compiler.ir import freeze_canonical_graph
+
   differ = GraphDiffer()
   g1 = LogicalGraph(nodes={"a": LogicalNode("a", "Conv")}, edges=[])
   g2 = LogicalGraph(nodes={"a": LogicalNode("a", "Conv")}, edges=[])
   assert len(differ.diff(g1, g2)) == 0
+  fg1 = freeze_canonical_graph(g1)
+  fg_empty = freeze_canonical_graph(LogicalGraph(nodes={}, edges=[]))
+  assert len(differ.diff(fg1, fg1)) == 0
+  assert len(differ.diff(fg1, fg_empty)) == 1
 
 
 def test_differ_deleted_node() -> None:

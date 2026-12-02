@@ -166,3 +166,64 @@ def forward(x):
   )
   res_edge = ASTEngine(semantics=SemanticsManager(), config=cfg).run(edge_code)
   assert res_edge.success
+
+
+def test_symbolic_reshape_broadcast_and_proxy_shape_unification() -> None:
+  """Verify `unify_symbolic_reshape_dims`, `unify_symbolic_broadcast_shapes`, and `resolve_symbolic_shape_tuple`."""
+  from ml_switcheroo_ir import Err, Ok, SymBinaryOp, SymConst, SymInt, SymVar
+
+  from ml_switcheroo.core.ir_bridge.proxy_tracing import resolve_symbolic_shape_tuple
+  from ml_switcheroo.core.strategies import (
+    unify_symbolic_broadcast_shapes,
+    unify_symbolic_reshape_dims,
+  )
+
+  # Polynomial reshape with -1 inference (symbolic & concrete)
+  r1 = unify_symbolic_reshape_dims(("B", 3, 4), ("B", -1))
+  assert isinstance(r1, Ok)
+  assert r1.value == (SymVar("B"), 12)
+
+  r2 = unify_symbolic_reshape_dims(("2 * B", 6), ("B", -1))
+  assert isinstance(r2, Ok)
+  assert r2.value == (SymVar("B"), 12)
+
+  r_sym_out = unify_symbolic_reshape_dims(("2 * B", 6), (4, -1))
+  assert isinstance(r_sym_out, Ok)
+  assert str(r_sym_out.value[1]) in ("3 * B", "B * 3", "(3 * B)")
+
+  # Explicit affine equality solving without -1 (`2 * B * 3 == 24` -> `B = 4`)
+  r_solved = unify_symbolic_reshape_dims(("B", 6), (24,))
+  assert isinstance(r_solved, Ok)
+  assert r_solved.value == (24,)
+
+  r_exact = unify_symbolic_reshape_dims((SymInt(SymVar("B")), 4), (SymVar("B"), 4))
+  assert isinstance(r_exact, Ok)
+
+  # Error branches: bool, unparseable, non-polynomial, <= 0, multiple -1, non-divisible, contradictory
+  assert isinstance(unify_symbolic_reshape_dims((True,), (1,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((4,), (True,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims(("??bad",), (4,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((SymBinaryOp("//", SymVar("B"), SymConst(2)),), (4,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((4,), (SymBinaryOp("//", SymVar("B"), SymConst(2)),)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((4,), (0,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((4,), (-1, -1)), Err)
+  assert isinstance(unify_symbolic_reshape_dims(("B", 5), ("B", -1)), Ok)
+  assert isinstance(unify_symbolic_reshape_dims((7,), (4, -1)), Err)
+  assert isinstance(unify_symbolic_reshape_dims((6,), (5,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims(("3 * B",), (10,)), Err)
+  assert isinstance(unify_symbolic_reshape_dims(("B", "C"), ("D",)), Err)
+
+  # Broadcast unification Ok and Err
+  b_ok = unify_symbolic_broadcast_shapes(("B", 1, 4), (1, 3, 4))
+  assert isinstance(b_ok, Ok)
+  assert b_ok.value == ("B", 3, 4)
+  assert isinstance(unify_symbolic_broadcast_shapes((3, 4), (5, 4)), Err)
+
+  # Proxy symbolic shape tuple normalization
+  ps_ok = resolve_symbolic_shape_tuple((2, SymVar("B"), "2 * C", "D"), bindings={"B": 8, "C": 3})
+  assert isinstance(ps_ok, Ok)
+  assert ps_ok.value == (2, 8, 6, SymVar("D"))
+  assert isinstance(resolve_symbolic_shape_tuple((SymVar("D"),)), Ok)
+  assert isinstance(resolve_symbolic_shape_tuple((True,)), Err)
+  assert isinstance(resolve_symbolic_shape_tuple(("??bad",)), Err)
+  assert isinstance(resolve_symbolic_shape_tuple((2,), bindings={"B": -3}), Err)

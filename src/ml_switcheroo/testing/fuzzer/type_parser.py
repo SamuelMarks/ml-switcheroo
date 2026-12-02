@@ -9,6 +9,7 @@ import dataclasses
 import typing
 
 import libcst as cst
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
 from typing_extensions import assert_never
 
 _FoldOutT = typing.TypeVar("_FoldOutT")
@@ -164,11 +165,96 @@ class ParsedTypeAlgebra(typing.Generic[_FoldOutT]):
   on_union: typing.Callable[[tuple[_FoldOutT, ...]], _FoldOutT]
 
 
+def _map_parsed_type_children(
+  expr: ParsedTypeExpr,
+  fn: typing.Callable[[ParsedTypeExpr], ParsedTypeExpr],
+) -> ParsedTypeExpr:
+  """Map ``fn`` across the immediate child ``ParsedTypeExpr`` fields of ``expr``.
+
+  Args:
+      expr: Closed ``ParsedTypeExpr`` node.
+      fn: Single-layer ``ParsedTypeExpr`` endomorphism.
+
+  Returns:
+      Rebuilt ``ParsedTypeExpr`` with immediate children mapped.
+  """
+  match expr:
+    case AnyType() | NoneType() | PrimitiveType() | TensorType() | CallableType():
+      return expr
+    case OptionalType(inner=inner):
+      return OptionalType(inner=fn(inner), cst_node=expr.cst_node)
+    case ListType(inner=inner):
+      return ListType(inner=fn(inner), cst_node=expr.cst_node)
+    case DictType(key_type=key_t, value_type=val_t):
+      return DictType(key_type=fn(key_t), value_type=fn(val_t), cst_node=expr.cst_node)
+    case TupleType(elements=elts, variadic=variadic):
+      return TupleType(elements=tuple(fn(e) for e in elts), variadic=variadic, cst_node=expr.cst_node)
+    case UnionType(types=members):
+      return UnionType(types=tuple(fn(m) for m in members), cst_node=expr.cst_node)
+    case _ as unreachable:
+      assert_never(unreachable)
+
+
+PARSED_TYPE_ENDO_REWRITE: EndoRewrite[ParsedTypeExpr] = EndoRewrite(map_children=_map_parsed_type_children)
+
+
+def make_parsed_type_fold(
+  algebra: ParsedTypeAlgebra[_FoldOutT],
+) -> RecursiveFold[ParsedTypeExpr, _FoldOutT]:
+  """Construct a lawful ``RecursiveFold[ParsedTypeExpr, _FoldOutT]`` witness from ``algebra``.
+
+  Args:
+      algebra: Frozen :class:`ParsedTypeAlgebra` providing branch handlers.
+
+  Returns:
+      ``RecursiveFold[ParsedTypeExpr, _FoldOutT]`` catamorphism witness.
+  """
+
+  def _step(
+    curr: ParsedTypeExpr,
+    recurse: typing.Callable[[ParsedTypeExpr], _FoldOutT],
+  ) -> _FoldOutT:
+    """Apply one open-recursive fold step over ``curr``.
+
+    Args:
+        curr: Current ``ParsedTypeExpr`` node.
+        recurse: Open-recursive sub-expression folder.
+
+    Returns:
+        Folded ``_FoldOutT`` value.
+    """
+    match curr:
+      case AnyType():
+        return algebra.on_any(curr)
+      case NoneType():
+        return algebra.on_none(curr)
+      case PrimitiveType():
+        return algebra.on_primitive(curr)
+      case TensorType():
+        return algebra.on_tensor(curr)
+      case CallableType():
+        return algebra.on_callable(curr)
+      case OptionalType(inner=inner):
+        return algebra.on_optional(recurse(inner))
+      case ListType(inner=inner):
+        return algebra.on_list(recurse(inner))
+      case DictType(key_type=key_t, value_type=val_t):
+        return algebra.on_dict(recurse(key_t), recurse(val_t))
+      case TupleType(elements=elts, variadic=variadic):
+        return algebra.on_tuple(tuple(recurse(e) for e in elts), variadic)
+      case UnionType(types=members):
+        return algebra.on_union(tuple(recurse(m) for m in members))
+      case _ as unreachable:
+        assert_never(unreachable)
+
+  return RecursiveFold(fold_step=_step)
+
+
 def fold_parsed_type(
   expr: ParsedTypeExpr,
   algebra: ParsedTypeAlgebra[_FoldOutT],
 ) -> _FoldOutT:
-  """Catamorphism recursively folding a closed ``ParsedTypeExpr`` tree into ``_FoldOutT``.
+  """Catamorphism recursively folding ``expr`` into ``_FoldOutT`` via :func:`make_parsed_type_fold`.
 
   Args:
       expr: Closed ``ParsedTypeExpr`` node to fold.
@@ -177,29 +263,7 @@ def fold_parsed_type(
   Returns:
       Folded value of type ``_FoldOutT``.
   """
-  match expr:
-    case AnyType():
-      return algebra.on_any(expr)
-    case NoneType():
-      return algebra.on_none(expr)
-    case PrimitiveType():
-      return algebra.on_primitive(expr)
-    case TensorType():
-      return algebra.on_tensor(expr)
-    case CallableType():
-      return algebra.on_callable(expr)
-    case OptionalType(inner=inner):
-      return algebra.on_optional(fold_parsed_type(inner, algebra))
-    case ListType(inner=inner):
-      return algebra.on_list(fold_parsed_type(inner, algebra))
-    case DictType(key_type=key_t, value_type=val_t):
-      return algebra.on_dict(fold_parsed_type(key_t, algebra), fold_parsed_type(val_t, algebra))
-    case TupleType(elements=elts, variadic=variadic):
-      return algebra.on_tuple(tuple(fold_parsed_type(e, algebra) for e in elts), variadic)
-    case UnionType(types=members):
-      return algebra.on_union(tuple(fold_parsed_type(m, algebra) for m in members))
-    case _ as unreachable:  # pragma: no cover
-      assert_never(unreachable)
+  return make_parsed_type_fold(algebra).fold(expr)
 
 
 def _render_tuple_type(elts: tuple[str, ...], variadic: bool) -> str:
@@ -219,16 +283,8 @@ def _render_tuple_type(elts: tuple[str, ...], variadic: bool) -> str:
   return f"Tuple[{', '.join(elts)}]"
 
 
-def render_parsed_type(expr: ParsedTypeExpr) -> str:
-  """Render ``expr`` back to a canonical type annotation string via :func:`fold_parsed_type`.
-
-  Args:
-      expr: Closed ``ParsedTypeExpr`` to format.
-
-  Returns:
-      Canonical ODL/Python type annotation string.
-  """
-  algebra: ParsedTypeAlgebra[str] = ParsedTypeAlgebra(
+PARSED_TYPE_RENDER_FOLD: RecursiveFold[ParsedTypeExpr, str] = make_parsed_type_fold(
+  ParsedTypeAlgebra(
     on_any=lambda _a: "Any",
     on_none=lambda _n: "None",
     on_primitive=lambda p: p.name if p.name else "Unknown",
@@ -240,7 +296,55 @@ def render_parsed_type(expr: ParsedTypeExpr) -> str:
     on_tuple=_render_tuple_type,
     on_union=lambda members: f"Union[{', '.join(members)}]",
   )
-  return fold_parsed_type(expr, algebra)
+)
+
+
+def _canonicalize_single_parsed_type(expr: ParsedTypeExpr) -> ParsedTypeExpr:
+  """Normalize nested ``UnionType`` and ``OptionalType(NoneType())`` nodes on one layer.
+
+  Args:
+      expr: ``ParsedTypeExpr`` node after child rewrites.
+
+  Returns:
+      Canonicalized ``ParsedTypeExpr``.
+  """
+  if isinstance(expr, OptionalType) and isinstance(expr.inner, NoneType):
+    return NoneType(cst_node=expr.cst_node)
+  if isinstance(expr, UnionType):
+    flattened: list[ParsedTypeExpr] = []
+    for member in expr.types:
+      if isinstance(member, UnionType):
+        flattened.extend(member.types)
+      else:
+        flattened.append(member)
+    if len(flattened) == 1:
+      return flattened[0]
+    return UnionType(types=tuple(flattened), cst_node=expr.cst_node)
+  return expr
+
+
+def canonicalize_parsed_type(expr: ParsedTypeExpr) -> ParsedTypeExpr:
+  """Canonicalize ``expr`` bottom-up via :data:`PARSED_TYPE_ENDO_REWRITE`.
+
+  Args:
+      expr: Root ``ParsedTypeExpr`` node.
+
+  Returns:
+      Canonicalized ``ParsedTypeExpr`` with flattened unions and collapsed ``Optional[None]``.
+  """
+  return PARSED_TYPE_ENDO_REWRITE.bottom_up(expr, _canonicalize_single_parsed_type)
+
+
+def render_parsed_type(expr: ParsedTypeExpr) -> str:
+  """Render ``expr`` back to a canonical type annotation string via :data:`PARSED_TYPE_RENDER_FOLD`.
+
+  Args:
+      expr: Closed ``ParsedTypeExpr`` to format.
+
+  Returns:
+      Canonical ODL/Python type annotation string.
+  """
+  return PARSED_TYPE_RENDER_FOLD.fold(expr)
 
 
 @typing.runtime_checkable
@@ -444,7 +548,7 @@ class TypeAnnotationParser:
         return UnionType(types=tuple(args), cst_node=node)
       case AnyType() | NoneType() | CallableType() | UnionType() | PrimitiveType():
         return dataclasses.replace(base, cst_node=node)
-      case _ as unreachable:  # pragma: no cover
+      case _ as unreachable:
         assert_never(unreachable)
 
   def visit_BinOp(self, node: cst.BinaryOperation) -> ParsedTypeExpr:

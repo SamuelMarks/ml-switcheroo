@@ -1,11 +1,8 @@
 """Unit tests for `scripts/audit_against_snapshots.py` and `scripts/snapshots/` using `tmp_path` fixtures."""
 
-import importlib
 import json
 import runpy
 import sys
-import types
-import typing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -25,17 +22,25 @@ from scripts.audit_against_snapshots import (
   compute_snapshot_checksums,
   generate_audit_report,
 )
-from scripts.snapshots.ast_auditor import audit_frameworks, extract_api_calls
+from scripts.snapshots.ast_auditor import (
+  audit_frameworks,
+  audit_sources_monoidally,
+  extract_api_calls,
+  fold_file_compliance_results,
+)
 from scripts.snapshots.loader import (
-  GroundingEngineProtocol,
+  GroundingEngine,
   _augment_framework_aliases,
   _flatten_single_framework,
   _hydrate_ir_snapshot,
   _normalize_snapshot_entry,
-  _resolve_grounding_engine,
+  build_grounding_engine_from_proven,
   load_snapshots,
   load_snapshots_multi,
+  render_snapshot_stubs,
+  sanitize_snapshot_type_str,
 )
+from scripts.snapshots.reporter import merge_compliance_reports, merge_diff_results_and_render
 
 _NL = chr(10)
 
@@ -382,19 +387,20 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
   with patch("pathlib.Path.exists", return_value=True):
     _hydrate_ir_snapshot(ir_flat)
   assert "ir" in ir_flat
+  assert {
+    "ml_switcheroo_ir.ProvenGraph.mint",
+    "ml_switcheroo_ir.NonEmpty.from_sequence",
+    "ml_switcheroo_ir.IR_DOMAIN_ERROR_EQ.eq",
+    "ml_switcheroo_ir.FROZEN_LOGICAL_GRAPH_EQ.eq",
+    "ml_switcheroo_ir.shapes.POLYNOMIAL_SEMIRING.one",
+    "ml_switcheroo_ir.shapes.POLYNOMIAL_RING.sub",
+    "ml_switcheroo_ir.typeclasses.BOOL_ANY_MONOID.combine",
+  } <= set(ir_flat["ir"].keys())
 
-  with pytest.MonkeyPatch.context() as mp:
-    mp.setattr(Path, "exists", lambda _self: False)
-    mp.setitem(sys.modules, "ml_switcheroo_ir", None)
-    empty_ir: dict[str, dict[str, dict[str, JsonValue]]] = {}
-    _hydrate_ir_snapshot(empty_ir)
-    assert empty_ir == {}
-
-  with pytest.MonkeyPatch.context() as mp:
-    mp.setitem(sys.modules, "ml_ecosystem_snapshots.frameworks.ir", None)
-    no_collect_ir: dict[str, dict[str, dict[str, JsonValue]]] = {}
-    _hydrate_ir_snapshot(no_collect_ir)
-    assert "ir" in no_collect_ir
+  with patch("pathlib.Path.exists", return_value=False):
+    no_sibling_ir: dict[str, dict[str, dict[str, JsonValue]]] = {}
+    _hydrate_ir_snapshot(no_sibling_ir)
+    assert "ir" in no_sibling_ir
 
   with pytest.raises(FileNotFoundError, match="No valid framework snapshots"):
     load_snapshots_multi([tmp_path / "missing_strict_dir"], strict=True)
@@ -444,133 +450,74 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
 
 
 def test_grounding_engine_resolution_and_main_entrypoints(setup_workspace: Path, tmp_path: Path) -> None:
-  """Verify `_resolve_grounding_engine` and CLI `main()` modes.
+  """Verify `build_grounding_engine_from_proven`, monoid combinators, and CLI `main()` modes.
 
   Args:
       setup_workspace: Workspace directory fixture.
       tmp_path: Pytest temporary directory fixture.
   """
+  from ml_ecosystem_snapshots.diff import diff_snapshots
+  from ml_ecosystem_snapshots.models import SnapshotEnvelope
+  from ml_ecosystem_snapshots.proofs import prove_envelope_valid, upgrade_to_hydrated
+  from ml_ecosystem_snapshots.typeclasses import FileComplianceResult
+  from ml_switcheroo_ir import Invalid, Valid
+
   _ = setup_workspace
-  orig_import = importlib.import_module
+  ge_empty = build_grounding_engine_from_proven(())
+  assert isinstance(ge_empty, GroundingEngine)
 
-  class _MockGroundingEngine(GroundingEngineProtocol):
-    """Stub `GroundingEngine` class implementing `GroundingEngineProtocol`."""
+  snap_a_env = SnapshotEnvelope.model_validate(
+    {
+      "target": "torch",
+      "version": "2.4.0",
+      "schema_version": "2.0.0",
+      "categories": {"math": [{"name": "add", "api_path": "torch.add", "kind": "function", "params": []}]},
+    }
+  )
+  snap_b_env = SnapshotEnvelope.model_validate(
+    {
+      "target": "jax",
+      "version": "0.4.30",
+      "schema_version": "2.0.0",
+      "categories": {"math": [{"name": "add", "api_path": "jax.numpy.add", "kind": "function", "params": []}]},
+    }
+  )
+  val_a = prove_envelope_valid(snap_a_env)
+  val_b = prove_envelope_valid(snap_b_env)
+  assert isinstance(val_a, Valid)
+  assert isinstance(val_b, Valid)
+  hyd_a = upgrade_to_hydrated(val_a.value)
+  hyd_b = upgrade_to_hydrated(val_b.value)
+  assert isinstance(hyd_a, Valid)
+  assert isinstance(hyd_b, Valid)
 
-    def __init__(self, base_dirs: typing.Sequence[str | Path] | None = None) -> None:
-      """Initialize stub engine.
+  ge_multi = build_grounding_engine_from_proven((hyd_a.value, hyd_b.value))
+  assert ge_multi.has_symbol("torch", "torch.add")
+  assert ge_multi.has_symbol("jax", "jax.numpy.add")
+  assert sanitize_snapshot_type_str("torch.Tensor") != ""
+  assert "def add" in render_snapshot_stubs(snap_a_env)
 
-      Args:
-          base_dirs: Optional snapshot directories.
-      """
-      self.base_dirs = base_dirs
+  # Monoidal compliance & diff combinators
+  assert isinstance(audit_sources_monoidally(()), Valid)
+  monoid_ok = audit_sources_monoidally(
+    (
+      ({"torch": "def add():\n  pass\n"}, hyd_a.value),
+      ({"jax.numpy": "def add():\n  pass\n"}, hyd_b.value),
+    )
+  )
+  assert isinstance(monoid_ok, Valid)
+  assert merge_compliance_reports([monoid_ok.value]).total_endpoints == monoid_ok.value.total_endpoints
 
-    def _discover_target_files(self, target: str) -> list[Path]:
-      """Return empty list of target files.
+  monoid_err = audit_sources_monoidally((({"torch": "def broken(:\n"}, hyd_a.value),))
+  assert isinstance(monoid_err, Invalid)
 
-      Args:
-          target: Target framework key.
+  fcr = FileComplianceResult(is_ir=True, is_fw=False, implemented_ops={"Add"}, ir_score=(1, 5), fw_score=(0, 4))
+  assert "Add" in fold_file_compliance_results([fcr, fcr]).implemented_ops
 
-      Returns:
-          Empty list.
-      """
-      _ = target
-      return []
-
-    def has_symbol(self, target: str, symbol: str) -> bool:
-      """Return `True`.
-
-      Args:
-          target: Target framework key.
-          symbol: Symbol path.
-
-      Returns:
-          Always `True`.
-      """
-      _ = (target, symbol)
-      return True
-
-    def suggest_closest_symbol(self, target: str, symbol: str) -> str | None:
-      """Return `None`.
-
-      Args:
-          target: Target framework key.
-          symbol: Symbol path.
-
-      Returns:
-          Always `None`.
-      """
-      _ = (target, symbol)
-      return None
-
-  class _EngineModWithCls(types.ModuleType):
-    """Module stub exposing callable `GroundingEngine` class."""
-
-    def __init__(self, name: str) -> None:
-      """Initialize module stub and bind `self.GroundingEngine`.
-
-      Args:
-          name: Module name.
-      """
-      super().__init__(name)
-      self.GroundingEngine = _MockGroundingEngine
-
-  class _EngineModNonCallable(types.ModuleType):
-    """Module stub exposing non-callable `GroundingEngine`."""
-
-    def __init__(self, name: str) -> None:
-      """Initialize module stub with integer `self.GroundingEngine`.
-
-      Args:
-          name: Module name.
-      """
-      super().__init__(name)
-      self.GroundingEngine = 123
-
-  with patch(
-    "importlib.import_module",
-    side_effect=lambda n, *a: _EngineModWithCls(n) if "grounding.engine" in n else orig_import(n, *a),
-  ):
-    assert _resolve_grounding_engine() is _MockGroundingEngine
-
-  attempts = 0
-
-  def _second_succeeds(name: str, *args: str) -> types.ModuleType:
-    """Fail first `grounding.engine` import and succeed on second.
-
-    Args:
-        name: Module path.
-        *args: Optional package arguments.
-
-    Returns:
-        Imported module.
-
-    Raises:
-        ImportError: On first `grounding.engine` attempt.
-    """
-    nonlocal attempts
-    if "grounding.engine" in name:
-      attempts += 1
-      if attempts == 1:
-        raise ImportError("first failed")
-      return _EngineModWithCls(name)
-    return orig_import(name, *args)
-
-  with patch("importlib.import_module", side_effect=_second_succeeds), patch("pathlib.Path.exists", return_value=True):
-    assert _resolve_grounding_engine() is _MockGroundingEngine
-
-  with (
-    patch(
-      "importlib.import_module",
-      side_effect=lambda n, *a: (
-        (_ for _ in ()).throw(ImportError("none")) if "grounding.engine" in n else orig_import(n, *a)
-      ),
-    ),
-    patch("pathlib.Path.exists", return_value=True),
-  ):
-    assert _resolve_grounding_engine() is None
-
-  with patch("importlib.import_module", return_value=_EngineModNonCallable("ml_ecosystem_snapshots.grounding.engine")):
-    assert _resolve_grounding_engine() is None
+  d1 = diff_snapshots(snap_a_env, snap_b_env)
+  merged_diff, md_text = merge_diff_results_and_render([d1])
+  assert "# Changelog" in md_text
+  assert merged_diff is not None
 
   # `audit_against_snapshots.main` across strict/non-strict/empty/missing-fw/report/GroundingEngine failure
   with (
@@ -617,16 +564,6 @@ def test_grounding_engine_resolution_and_main_entrypoints(setup_workspace: Path,
     assert aas.main() == 0
     assert report_file.exists()
 
-  with (
-    patch("sys.argv", ["audit_against_snapshots.py"]),
-    patch.object(aas, "GroundingEngine", None),
-    patch.object(aas, "load_snapshots_multi", return_value={}),
-    patch.object(aas, "audit_frameworks", return_value=[]),
-    patch.object(aas, "audit_python_ast", return_value=[]),
-    patch.object(aas, "audit_inline_snippets", return_value=[]),
-  ):
-    assert aas.main() == 0
-
   repo_script = Path(__file__).resolve().parent.parent.parent / "scripts" / "audit_against_snapshots.py"
   with (
     patch("sys.argv", ["audit_against_snapshots.py"]),
@@ -647,47 +584,15 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
       tmp_path: Pytest temporary directory fixture.
       monkeypatch: Pytest monkeypatch fixture.
   """
-  # Companion scripts & defensive auditor/checksum branches
-  with pytest.MonkeyPatch.context() as mp:
-    mp.setitem(sys.modules, "ml_ecosystem_snapshots.api", None)
-    mp.setitem(sys.modules, "ml_ecosystem_snapshots.diff", None)
-    importlib.reload(csr)
-    assert csr.diff_snapshots is None
-  importlib.reload(csr)
-
+  assert callable(csr.diff_snapshots)
   assert callable(vsg.main)
   with patch("scripts.audit_against_snapshots.main", return_value=0), pytest.raises(SystemExit) as exc_info:
     runpy.run_module("scripts.validate_snapshot_grounding", run_name="__main__")
   assert exc_info.value.code == 0
 
-  class _EngineWithoutDiscover:
-    """Engine stub lacking `_discover_target_files`."""
-
-    def has_symbol(self, target: str, symbol: str) -> bool:
-      """Return `False`.
-
-      Args:
-          target: Target framework key.
-          symbol: Qualified symbol string.
-
-      Returns:
-          Always `False`.
-      """
-      _ = (target, symbol)
-      return False
-
-    def suggest_closest_symbol(self, target: str, symbol: str) -> str | None:
-      """Suggest `'torch.add'`.
-
-      Args:
-          target: Target framework key.
-          symbol: Qualified symbol string.
-
-      Returns:
-          Literal `'torch.add'`.
-      """
-      _ = (target, symbol)
-      return "torch.add"
+  custom_eng = GroundingEngine()
+  with patch.object(ast_aud, "_has_discover_target_files", return_value=False):
+    assert ast_aud._grounding_has_target_files(custom_eng, "torch") is True
 
   edge_mgr = SemanticsManager(load_defaults=False)
   edge_mgr.data = {
@@ -704,11 +609,16 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
     },
   }
   assert audit_inline_snippets(edge_mgr, {}) == []
-  errs = audit_frameworks(
-    edge_mgr,
-    {"non_mapping_snap": 123, "torch": {}, "jax": {"jax.op_non_list_args": {"params": "bad", "overloads": "bad"}}},
-    grounding_engine=_EngineWithoutDiscover(),
-  )
+  with (
+    patch.object(custom_eng, "_discover_target_files", return_value=[Path("torch.json")]),
+    patch.object(custom_eng, "has_symbol", return_value=False),
+    patch.object(custom_eng, "suggest_closest_symbol", return_value="torch.add"),
+  ):
+    errs = audit_frameworks(
+      edge_mgr,
+      {"non_mapping_snap": 123, "torch": {}, "jax": {"jax.op_non_list_args": {"params": "bad", "overloads": "bad"}}},
+      grounding_engine=custom_eng,
+    )
   assert any("did you mean" in e for e in errs)
   assert (
     audit_frameworks(
@@ -764,7 +674,7 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
   )
 
   with (
-    patch("importlib.resources.files", side_effect=ImportError("no res")),
+    patch("importlib.resources.files", side_effect=OSError("no res")),
     patch.object(snap_loader, "Path", return_value=tmp_path / "nonexistent_root"),
   ):
     assert load_snapshots_multi(None) == {}

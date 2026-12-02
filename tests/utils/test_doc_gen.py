@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.utils.doc_gen import MigrationGuideGenerator
@@ -47,6 +48,7 @@ class MockSemantics(SemanticsManager):
     self.data[name] = {"variants": variants, "std_args": std_args}
     self._key_origins[name] = tier
 
+  @override
   def get_known_apis(self) -> dict[str, dict[str, JsonValue]]:
     """Mock implementation of get known apis.
 
@@ -55,6 +57,7 @@ class MockSemantics(SemanticsManager):
     """
     return self.data
 
+  @override
   def get_definition_by_id(self, op_name: str) -> dict[str, JsonValue] | None:
     """Mock implementation of get definition by id.
 
@@ -167,6 +170,7 @@ def test_doc_gen_missing() -> None:
   class DummySM(SemanticsManager):
     """Stub `SemanticsManager` subclass implementing `get_definition_by_id` for doc gen tests."""
 
+    @override
     def get_definition_by_id(self, op_name: str) -> dict[str, JsonValue] | None:
       """Mock implementation of get definition by id.
 
@@ -192,6 +196,7 @@ def test_doc_gen_missing_tuple_arg() -> None:
   class DummySM(SemanticsManager):
     """Stub `SemanticsManager` subclass implementing `get_definition_by_id` for doc gen tests."""
 
+    @override
     def get_definition_by_id(self, op_name: str) -> dict[str, JsonValue] | None:
       """Mock implementation of get definition by id.
 
@@ -224,6 +229,7 @@ def test_doc_gen_missing_dict_arg() -> None:
   class DummySM(SemanticsManager):
     """Stub `SemanticsManager` subclass for dict `std_args` doc gen tests."""
 
+    @override
     def get_definition_by_id(self, op_name: str) -> dict[str, JsonValue] | None:
       """Get definition by id.
 

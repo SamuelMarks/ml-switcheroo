@@ -9,6 +9,8 @@ from __future__ import annotations
 import typing
 from abc import ABC, abstractmethod
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.ir import (
   AcyclicSortedPhase,
   IrCompilerBackend,
@@ -20,6 +22,8 @@ from ml_switcheroo.core.compiler.ir import (
   topological_sort,
 )
 from ml_switcheroo.core.compiler.proven_pipeline import lift_acyclic_sorted, lift_schema_valid
+from ml_switcheroo.errors import IrDomainFault
+from ml_switcheroo.exceptions import to_switcheroo_exception
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -51,15 +55,18 @@ def coerce_to_acyclic_proven(
     schema_proven = schema_res.value
   else:
     isolated = clone_logical_graph(graph)
-    schema_proven = ProvenGraph[SchemaValidPhase](graph=isolated, ordered_nodes=tuple(isolated.nodes.values()))
+    schema_proven = ProvenGraph[SchemaValidPhase].mint(
+      isolated,
+      ordered_nodes=tuple(isolated.nodes.values()),
+    )
 
   acyclic_res = lift_acyclic_sorted(schema_proven)
   if isinstance(acyclic_res, Ok):
     return acyclic_res.value
   if allow_cycle_fallback:
     isolated_fallback = clone_logical_graph(graph)
-    return ProvenGraph(graph=isolated_fallback, ordered_nodes=tuple(topological_sort(isolated_fallback)))
-  raise acyclic_res.error
+    return ProvenGraph.mint(isolated_fallback, ordered_nodes=tuple(topological_sort(isolated_fallback)))
+  raise to_switcheroo_exception(IrDomainFault(acyclic_res.error))
 
 
 class CompilerBackend(IrCompilerBackend[str], ABC):
@@ -108,6 +115,7 @@ class CompilerBackend(IrCompilerBackend[str], ABC):
     _ = proven
     raise NotImplementedError
 
+  @override
   def compile(self, graph: LogicalGraph) -> str:
     """Lift a ``LogicalGraph`` into ``ProvenGraph[AcyclicSortedPhase]`` and delegate to ``compile_proven``.
 

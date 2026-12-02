@@ -6,6 +6,7 @@ RNG, device, or checkpoint stubs.
 """
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.core.latex.parser import LatexParser
 from ml_switcheroo.frameworks.base import (
@@ -48,6 +49,7 @@ class LatexDSLAdapter(
     """Initialize the LaTeX DSL adapter."""
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return `DialectCapabilities` declaring `midl` namespace imports and custom LaTeX parser.
 
@@ -56,6 +58,7 @@ class LatexDSLAdapter(
     """
     return DialectCapabilities(python_imports=self, custom_syntax=self)
 
+  @override
   def create_parser(self, code: str) -> LatexParser:
     """Create a parser instance for the LaTeX DSL.
 
@@ -68,6 +71,7 @@ class LatexDSLAdapter(
     return LatexParser(code)
 
   @property
+  @override
   def import_alias(self) -> tuple[str, str]:
     """Get the recommended import alias for the MIDL pseudo-Python namespace.
 
@@ -77,6 +81,7 @@ class LatexDSLAdapter(
     return "midl", "midl"
 
   @property
+  @override
   def import_namespaces(self) -> dict[str, dict[str, str] | ImportConfig]:
     """Get the namespace import configuration for MIDL.
 
@@ -86,6 +91,7 @@ class LatexDSLAdapter(
     return {"midl": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="midl")}
 
   @property
+  @override
   def declared_magic_args(self) -> list[str]:
     """Get declared magic arguments for MIDL.
 
@@ -95,6 +101,7 @@ class LatexDSLAdapter(
     return []
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Get semantic tiers supported by the LaTeX DSL.
 
@@ -104,6 +111,7 @@ class LatexDSLAdapter(
     return [SemanticTier.NEURAL, SemanticTier.ARRAY_API]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Get structural traits for LaTeX MIDL models.
 
@@ -118,6 +126,7 @@ class LatexDSLAdapter(
     )
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Get plugin traits for the LaTeX DSL adapter.
 
@@ -127,6 +136,7 @@ class LatexDSLAdapter(
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Load and retrieve standard API mappings for LaTeX DSL operations.
 
@@ -146,6 +156,7 @@ class LatexDSLAdapter(
     return defs
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get detailed specifications of operations supported by the LaTeX DSL.
 
@@ -173,6 +184,7 @@ class LatexDSLAdapter(
       ),
     }
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Get reference documentation URL for a given API symbol.
 
@@ -184,6 +196,7 @@ class LatexDSLAdapter(
     """
     return None
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Get examples demonstrating code for various semantic tiers.
 

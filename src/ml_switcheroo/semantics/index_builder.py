@@ -156,7 +156,7 @@ class IndexBuilder:
       if aliases_json_path.is_file():
         with aliases_json_path.open("r", encoding="utf-8") as f:
           alias_map.update(json.load(f))
-    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError, ModuleNotFoundError):
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
       pass
 
     if framework_traits is not None:

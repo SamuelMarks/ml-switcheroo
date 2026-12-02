@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from pydantic import JsonValue
 from rich.console import Console
+from typing_extensions import override
 
 from ml_switcheroo.cli.matrix import CompatibilityMatrix
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -14,6 +15,7 @@ from tests.conftest import SnapshotAssert
 class StableMockSemantics(SemanticsManager):
   """Test double `StableMockSemantics` used in CLI visuals tests."""
 
+  @override
   def get_known_apis(self) -> dict[str, dict[str, JsonValue]]:
     """Mock implementation of get known apis.
 
@@ -29,6 +31,7 @@ class StableMockSemantics(SemanticsManager):
       "unsupported_op": {"std_args": ["x"], "variants": {"torch": {"api": "torch.oops"}}},
     }
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 

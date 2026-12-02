@@ -13,6 +13,7 @@ if typing.TYPE_CHECKING:
 import json
 import logging
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -140,40 +141,126 @@ def _candidate_repo_names(pkg: str, clean_pkg: str) -> list[str]:
   return [pkg, pkg.replace("-", "_"), pkg.replace("_", "-")]
 
 
-def _select_matching_wheel(wheels: list[Path], clean_pkg: str) -> Path | None:
-  """Select the newest exact or prefix-matching wheel file from ``wheels``.
+def _normalize_pkg_key(pkg: str) -> str:
+  """Normalize a package identifier to its canonical lookup key.
 
   Args:
-      wheels: Candidate ``.whl`` paths found in a sibling repository.
-      clean_pkg: Lowercased stripped package name.
+      pkg: Raw package name string.
 
   Returns:
-      Newest matching ``Path``, or ``None`` if no wheel matches ``clean_pkg``.
+      Normalized lowercase underscore package key.
+  """
+  clean = pkg.strip().lower().replace("-", "_")
+  if clean in ("cdd", "python_cdd", "cdd_python"):
+    return "cdd"
+  if clean in ("zero_pytorch", "zero_torch"):
+    return "zero_pytorch"
+  return clean
+
+
+def _parse_pinned_wheels(root_dir: Path) -> dict[str, str]:
+  """Extract pinned GitHub release wheel filenames from ``requirements.txt``.
+
+  Args:
+      root_dir: Project root directory containing ``requirements.txt``.
+
+  Returns:
+      Mapping from normalized package key to exact pinned ``.whl`` filename.
+  """
+  reqs_file = root_dir / "requirements.txt"
+  if not reqs_file.exists():
+    return {}
+  pinned: dict[str, str] = {}
+  for raw_line in reqs_file.read_text(encoding="utf-8").splitlines():
+    line = raw_line.strip()
+    if not line or line.startswith("#") or " @ " not in line:
+      continue
+    pkg_raw, url_raw = line.split(" @ ", 1)
+    url_or_spec = url_raw.strip().split(";")[0].strip()
+    if url_or_spec.startswith(("http://", "https://")) and "github.com" in url_or_spec and ".whl" in url_or_spec:
+      pinned[_normalize_pkg_key(pkg_raw)] = url_or_spec.split("/")[-1].split("?")[0]
+  return pinned
+
+
+def _wheel_matches_package(whl: Path, clean_pkg: str, exact_only: bool = False) -> bool:
+  """Check whether ``whl`` belongs to package ``clean_pkg``.
+
+  Args:
+      whl: Candidate ``.whl`` path.
+      clean_pkg: Lowercased stripped package name.
+      exact_only: Whether to require an exact distribution prefix match.
+
+  Returns:
+      True when ``whl`` matches ``clean_pkg``.
+  """
+  whl_name = whl.name.lower()
+  norm_whl_name = whl_name.replace("-", "_")
+  prefix = clean_pkg.replace("-", "_")
+  if clean_pkg in ("cdd", "python-cdd", "cdd-python"):
+    return whl_name.startswith(("cdd-", "cdd_", "python_cdd"))
+  if clean_pkg in ("zero_pytorch", "zero-pytorch", "zero_torch", "zero-torch"):
+    return norm_whl_name.startswith(("zero_torch_", "zero_pytorch_"))
+  if exact_only:
+    return whl_name.startswith((f"{prefix}-", f"{clean_pkg}-"))
+  return prefix in norm_whl_name
+
+
+def _wheel_version_key(whl: Path) -> tuple[tuple[tuple[int, int, str], ...], float]:
+  """Compute a deterministic version + modification-time sort key for ``whl``.
+
+  Args:
+      whl: Candidate ``.whl`` path.
+
+  Returns:
+      Comparable tuple of parsed version segments and filesystem modification time.
+  """
+  parts = whl.stem.split("-")
+  ver_part = parts[1] if len(parts) > 1 else ""
+  segments: list[tuple[int, int, str]] = [
+    (1, int(tok), "") if tok.isdigit() else (0, 0, tok.lower()) for tok in re.findall(r"\d+|[a-zA-Z]+", ver_part)
+  ]
+  return (tuple(segments), os.path.getmtime(whl))
+
+
+def purge_stale_package_wheels(static_dst: Path, pkg: str, keep_filename: str) -> None:
+  """Delete stale ``.whl`` files in ``static_dst`` for ``pkg`` other than ``keep_filename``.
+
+  Args:
+      static_dst: Static destination directory containing staged ``.whl`` files.
+      pkg: Package name whose older wheel versions should be purged.
+      keep_filename: Exact wheel filename to preserve.
+  """
+  clean_pkg = pkg.strip().lower()
+  for whl in list(static_dst.glob("*.whl")):
+    if whl.name != keep_filename and _wheel_matches_package(whl, clean_pkg, exact_only=True):
+      whl.unlink()
+
+
+def _select_matching_wheel(wheels: list[Path], clean_pkg: str, exact_only: bool = False) -> Path | None:
+  """Select the highest-version exact or prefix-matching wheel file from ``wheels``.
+
+  Args:
+      wheels: Candidate ``.whl`` paths found in a directory.
+      clean_pkg: Lowercased stripped package name.
+      exact_only: Whether to restrict selection to exact distribution prefix matches.
+
+  Returns:
+      Highest-version matching ``Path``, or ``None`` if no wheel matches ``clean_pkg``.
   """
   matching: list[Path] = []
   exact_matching: list[Path] = []
-  prefix = clean_pkg.replace("-", "_")
 
   for whl in wheels:
-    whl_name = whl.name.lower()
-    norm_whl_name = whl_name.replace("-", "_")
-    if clean_pkg in ("cdd", "python-cdd", "cdd-python"):
-      if whl_name.startswith(("cdd-", "cdd_", "python_cdd")):
-        matching.append(whl)
-        exact_matching.append(whl)
-    elif clean_pkg in ("zero_pytorch", "zero-pytorch", "zero_torch", "zero-torch"):
-      if norm_whl_name.startswith(("zero_torch_", "zero_pytorch_")):
-        matching.append(whl)
-        exact_matching.append(whl)
-    elif prefix in norm_whl_name:
+    if _wheel_matches_package(whl, clean_pkg, exact_only=True):
       matching.append(whl)
-      if whl_name.startswith((f"{prefix}-", f"{clean_pkg}-")):
-        exact_matching.append(whl)
+      exact_matching.append(whl)
+    elif not exact_only and _wheel_matches_package(whl, clean_pkg, exact_only=False):
+      matching.append(whl)
 
   if exact_matching:
-    return sorted(exact_matching, key=os.path.getmtime)[-1]
+    return sorted(exact_matching, key=_wheel_version_key)[-1]
   if matching:
-    return sorted(matching, key=os.path.getmtime)[-1]
+    return sorted(matching, key=_wheel_version_key)[-1]
   return None
 
 
@@ -196,7 +283,7 @@ def _try_build_candidate_wheel(candidate_dir: Path, dist_dir: Path) -> Path | No
     if dist_dir.is_dir():
       built = list(dist_dir.glob("*.whl"))
       if built:
-        return sorted(built, key=os.path.getmtime)[-1]
+        return sorted(built, key=_wheel_version_key)[-1]
   except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
     logging.getLogger(__name__).debug("Wheel build candidate failed: %s", exc)
   return None
@@ -206,16 +293,18 @@ def find_local_wheel(root_dir: Path, pkg: str) -> Path | None:
   """Locate a local wheel for a given package in sibling repository directories.
 
   Checks sibling directories for existing .whl distribution artifacts (or builds
-  them if the repository exists but no wheels are found).
+  them if the repository exists but no wheels are found), honoring exact pinned
+  wheel filenames in ``requirements.txt`` when present.
 
   Args:
       root_dir: Root directory of the current project.
       pkg: Package name (e.g., 'cdd', 'python-cdd', 'ml-switcheroo-ir', 'zero_pytorch').
 
   Returns:
-      Path to the newest matching wheel file if found, otherwise None.
+      Path to the matching wheel file if found, otherwise None.
   """
   clean_pkg = pkg.strip().lower()
+  pinned_name = _parse_pinned_wheels(root_dir).get(_normalize_pkg_key(clean_pkg))
   for name in _candidate_repo_names(pkg, clean_pkg):
     candidate_dir = root_dir.parent / name
     if not candidate_dir.is_dir():
@@ -224,6 +313,15 @@ def find_local_wheel(root_dir: Path, pkg: str) -> Path | None:
     dist_dir = candidate_dir / "dist"
     wheels = list(dist_dir.glob("*.whl")) if dist_dir.is_dir() else []
     wheels.extend(candidate_dir.glob("*.whl"))
+
+    if pinned_name is not None:
+      exact_pin = next((w for w in wheels if w.name == pinned_name), None)
+      if exact_pin is not None:
+        return exact_pin
+      built_pin = _try_build_candidate_wheel(candidate_dir, dist_dir)
+      if built_pin is not None and built_pin.name == pinned_name:
+        return built_pin
+      continue
 
     selected = _select_matching_wheel(wheels, clean_pkg)
     if selected is not None:
@@ -254,6 +352,8 @@ def bundle_on_device_wheels(
 ) -> list[str]:
   """Bundle `ml-switcheroo-compiler` and all `zero-*` wheels into `static_dst` and write `wheels.json`.
 
+  Purges stale wheel artifacts for any bundled package so obsolete versions cannot linger.
+
   Args:
       root_dir: Project root directory.
       static_dst: Destination `_static` directory.
@@ -264,25 +364,43 @@ def bundle_on_device_wheels(
   """
   static_dst.mkdir(exist_ok=True, parents=True)
   bundled: list[str] = []
+  pinned_wheels = _parse_pinned_wheels(root_dir)
 
   for pkg in ON_DEVICE_WHEEL_PACKAGES:
+    clean_pkg = pkg.strip().lower()
     local_whl = find_local_wheel(root_dir, pkg)
     if local_whl is not None and local_whl.exists():
+      purge_stale_package_wheels(static_dst, clean_pkg, local_whl.name)
       _copy_if_newer(local_whl, static_dst / local_whl.name)
       bundled.append(local_whl.name)
+      continue
 
-  if main_wheel_name and main_wheel_name not in bundled:
-    bundled.append(main_wheel_name)
+    pinned_name = pinned_wheels.get(_normalize_pkg_key(clean_pkg))
+    if pinned_name is not None:
+      if (static_dst / pinned_name).exists():
+        purge_stale_package_wheels(static_dst, clean_pkg, pinned_name)
+        bundled.append(pinned_name)
+    else:
+      staged = _select_matching_wheel(list(static_dst.glob("*.whl")), clean_pkg, exact_only=True)
+      if staged is not None:
+        purge_stale_package_wheels(static_dst, clean_pkg, staged.name)
+        bundled.append(staged.name)
+
+  if main_wheel_name:
+    purge_stale_package_wheels(static_dst, "ml_switcheroo", main_wheel_name)
+    if main_wheel_name not in bundled:
+      bundled.append(main_wheel_name)
 
   wheels_manifest = static_dst / "wheels.json"
   wheels_manifest.write_text(json.dumps({"wheels": bundled}, indent=2) + "\n", encoding="utf-8")
   return bundled
 
 
-def _stage_github_release_wheel(url_or_spec: str, root_dir: Path, static_dst: Path) -> str:
+def _stage_github_release_wheel(pkg: str, url_or_spec: str, root_dir: Path, static_dst: Path) -> str:
   """Stage a GitHub release ``.whl`` into ``static_dst`` from cache or HTTPS download.
 
   Args:
+      pkg: Package name corresponding to the wheel requirement.
       url_or_spec: Direct GitHub wheel URL.
       root_dir: Project root directory.
       static_dst: Destination ``_static`` directory.
@@ -293,6 +411,7 @@ def _stage_github_release_wheel(url_or_spec: str, root_dir: Path, static_dst: Pa
   import urllib.request
 
   filename = url_or_spec.split("/")[-1].split("?")[0]
+  purge_stale_package_wheels(static_dst, pkg, filename)
   target_path = static_dst / filename
   if not target_path.exists():
     src_static = root_dir / "docs" / "_static" / filename
@@ -331,12 +450,13 @@ def _rewrite_requirement_line(line: str, root_dir: Path, static_dst: Path) -> st
 
   local_wheel = find_local_wheel(root_dir, pkg)
   if local_wheel is not None:
+    purge_stale_package_wheels(static_dst, pkg, local_wheel.name)
     _copy_if_newer(local_wheel, static_dst / local_wheel.name)
     print(f"Grabbed {local_wheel.name} from {local_wheel.parent} for WASM demo...")
     return f"{pkg} @ {local_wheel.name}"
 
   if url_or_spec.startswith(("http://", "https://")) and "github.com" in url_or_spec and ".whl" in url_or_spec:
-    filename = _stage_github_release_wheel(url_or_spec, root_dir, static_dst)
+    filename = _stage_github_release_wheel(pkg, url_or_spec, root_dir, static_dst)
     return f"{pkg} @ {filename}"
 
   return line

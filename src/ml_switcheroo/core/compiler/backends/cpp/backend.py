@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import typing
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.cpp.cst import (
   BinaryExpression,
@@ -43,6 +45,7 @@ class CppBackend(CompilerBackend):
     super().__init__(semantics=semantics)
     self.mapper: CppMapper = CppMapper()
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into a C++ extension source file.
 

@@ -19,8 +19,103 @@ import typing
 from pathlib import Path
 
 from ml_switcheroo.core.dsl import OperationDef
+from ml_switcheroo.core.monad import CompileM, interpret_cli_compile_m
 from ml_switcheroo.discovery.inspector import InspectionObject
+from ml_switcheroo.errors import SemanticLookupFault, SwitcherooDomainError
 from ml_switcheroo.utils.console import log_error
+
+
+def suggest_monadic(
+  api_path: str,
+  out_dir: Path | None = None,
+  batch_size: int = 50,
+) -> CompileM[None, int, SwitcherooDomainError]:
+  """Generate LLM ODL suggestion prompts inside ``CompileM[None, int, SwitcherooDomainError]``.
+
+  Args:
+      api_path: Dotted API path or ``module.*`` wildcard.
+      out_dir: Optional output directory for batched Markdown files.
+      batch_size: Number of operations per prompt batch.
+
+  Returns:
+      ``CompileM`` yielding exit code ``0`` or failing with ``SemanticLookupFault``.
+  """
+  targets: list[tuple[str, dict[str, str]]] = []
+
+  if api_path.endswith(".*"):
+    module_name = api_path[:-2]
+    try:
+      module = importlib.import_module(module_name)
+      for name, obj in inspect.getmembers(module):
+        if name.startswith("_"):
+          continue
+        full_path = f"{module_name}.{name}"
+        try:
+          if inspect.ismodule(obj):
+            continue
+          info = _extract_metadata(obj)
+          targets.append((full_path, info))
+        except (ValueError, TypeError, AttributeError, OSError, RuntimeError) as exc:
+          logging.getLogger(__name__).debug("Skipping unreadable member %s: %s", full_path, exc)
+          continue
+    except ImportError as e:
+      return CompileM.fail(
+        SemanticLookupFault(
+          op_or_api=api_path,
+          framework=module_name,
+          detail=f"Could not import module '{module_name}': {e}",
+        )
+      )
+  else:
+    try:
+      live_info: dict[str, str] = _inspect_live_object(str(api_path)) or {}
+      targets.append((str(api_path), live_info))
+    except (ImportError, AttributeError) as e:
+      return CompileM.fail(
+        SemanticLookupFault(
+          op_or_api=str(api_path),
+          framework=None,
+          detail=f"Could not inspect '{api_path}': {e}. Is the library installed?",
+        )
+      )
+
+  if not targets:
+    return CompileM.fail(
+      SemanticLookupFault(
+        op_or_api=api_path,
+        framework=None,
+        detail=f"No valid API targets found for '{api_path}'.",
+      )
+    )
+
+  targets.sort(key=lambda x: x[0])
+  schema = json.dumps(OperationDef.model_json_schema(), indent=2)
+  base_name = api_path.replace(".*", "").replace(".", "_")
+  source_framework = targets[0][0].split(".")[0]
+  header_text = _build_header(schema)
+  footer_text = _build_footer(source_framework)
+  chunks = [targets[i : i + batch_size] for i in range(0, len(targets), batch_size)]
+
+  if out_dir:
+    if not out_dir.exists():
+      out_dir.mkdir(parents=True, exist_ok=True)
+    for i, chunk in enumerate(chunks):
+      content = [header_text]
+      for path, info in chunk:
+        content.append(_build_target_block(path, info))
+      content.append(footer_text)
+      filename = out_dir / f"suggest_{base_name}_{i + 1:03d}.md"
+      with open(filename, "w", encoding="utf-8") as f:
+        f.write("\n".join(content))
+      print(f"Generated {filename}")
+  else:
+    print(header_text)
+    for chunk in chunks:
+      for path, info in chunk:
+        print(_build_target_block(path, info))
+    print(footer_text)
+
+  return CompileM.pure(0)
 
 
 def handle_suggest(api_path: str, out_dir: Path | None = None, batch_size: int = 50) -> int:
@@ -28,13 +123,6 @@ def handle_suggest(api_path: str, out_dir: Path | None = None, batch_size: int =
 
   Supports both single API paths (e.g. ``torch.nn.Linear``) and
   module wildcards (e.g. ``jax.numpy.*``).
-
-  Steps:
-  1.  Resolves target objects (single or list from wildcard).
-  2.  Inspects live Python objects to get signatures and docs.
-  3.  Retrieves the JSON Schema for ``OperationDef``.
-  4.  Constructs structured prompts with Header, Batched Ops, and Footer.
-  5.  Writes output to stdout or files if out_dir specified.
 
   Args:
       api_path: The path to inspect. Can be a dotted path to an object
@@ -46,86 +134,10 @@ def handle_suggest(api_path: str, out_dir: Path | None = None, batch_size: int =
       int: Exit code (0 for success, 1 for failure).
 
   """
-  # 1. Resolve Targets
-  targets = []
-
-  if api_path.endswith(".*"):
-    module_name = api_path[:-2]
-    try:
-      module = importlib.import_module(module_name)
-      # Scan public members
-      for name, obj in inspect.getmembers(module):
-        if name.startswith("_"):
-          continue
-        full_path = f"{module_name}.{name}"
-        try:
-          # We skip modules/builtins that might clutter unless they look like ops
-          if inspect.ismodule(obj):
-            continue
-          info = _extract_metadata(obj)
-          targets.append((full_path, info))
-        except (ValueError, TypeError, AttributeError, OSError, RuntimeError) as exc:
-          logging.getLogger(__name__).debug("Skipping unreadable member %s: %s", full_path, exc)
-          continue
-    except ImportError as e:
-      log_error(f"Could not import module '{module_name}': {e}")
-      return 1
-  else:
-    # Single mode
-    try:
-      live_info: dict[str, str] = _inspect_live_object(str(api_path)) or {}
-      targets.append((str(api_path), live_info))
-    except (ImportError, AttributeError) as e:
-      log_error(f"Could not inspect '{api_path}': {e}. Is the library installed?")
-      return 1
-
-  if not targets:
-    log_error(f"No valid API targets found for '{api_path}'.")
-    return 1
-
-  # Sort deterministically
-  targets.sort(key=lambda x: x[0])
-
-  # 2. Get Schema
-  schema = json.dumps(OperationDef.model_json_schema(), indent=2)
-
-  # Determine base properties for filename generation
-  base_name = api_path.replace(".*", "").replace(".", "_")
-
-  # Guess source framework from first target found
-  source_framework = targets[0][0].split(".")[0]
-
-  header_text = _build_header(schema)
-  footer_text = _build_footer(source_framework)
-
-  # 3. Chunking logic
-  chunks = [targets[i : i + batch_size] for i in range(0, len(targets), batch_size)]
-
-  if out_dir:
-    if not out_dir.exists():
-      out_dir.mkdir(parents=True, exist_ok=True)
-
-    for i, chunk in enumerate(chunks):
-      content = [header_text]
-      for path, info in chunk:
-        content.append(_build_target_block(path, info))
-      content.append(footer_text)
-
-      filename = out_dir / f"suggest_{base_name}_{i + 1:03d}.md"
-      with open(filename, "w", encoding="utf-8") as f:
-        f.write("\n".join(content))
-      print(f"Generated {filename}")
-
-  else:
-    # Stdout Logic (Same structure, single stream)
-    print(header_text)
-    for chunk in chunks:
-      # Print blocks
-      for path, info in chunk:
-        print(_build_target_block(path, info))
-    print(footer_text)
-
-  return 0
+  return interpret_cli_compile_m(
+    suggest_monadic(api_path, out_dir=out_dir, batch_size=batch_size),
+    error_logger=log_error,
+  )
 
 
 def _extract_metadata(

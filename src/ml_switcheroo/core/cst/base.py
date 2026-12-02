@@ -7,9 +7,12 @@ for maximum compatibility with environments like Pyodide/WASM.
 
 import enum
 import typing
+from collections.abc import Callable
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.exceptions import CSTValidationError
 
@@ -224,6 +227,7 @@ class CSTNode(pydantic.BaseModel):
     prefix = "  " * indent_level
     return "\n".join(f"{prefix}{line}" if line else line for line in text.split("\n"))
 
+  @override
   def __str__(self) -> str:
     """Alias for to_text() to integrate easily with built-ins.
 
@@ -288,13 +292,112 @@ class CSTVisitor:
     Args:
         node (CSTNode): The node whose children should be visited.
     """
-    for _, value in node:
-      if isinstance(value, CSTNode):
-        self.visit(value)
-      elif isinstance(value, list):
-        for item in value:
-          if isinstance(item, CSTNode):
-            self.visit(item)
+    for child in iter_cst_children(node, CSTNode):
+      self.visit(child)
+
+
+RootT = typing.TypeVar("RootT", bound=CSTNode)
+
+
+def iter_cst_children(node: CSTNode, child_cls: type[NodeT]) -> tuple[NodeT, ...]:
+  """Collect immediate scalar and sequence ``child_cls`` children from ``node``.
+
+  Args:
+      node: Parent ``CSTNode`` to inspect.
+      child_cls: Concrete or abstract ``CSTNode`` subclass filter.
+
+  Returns:
+      Immutable tuple of immediate ``child_cls`` children in field declaration order.
+  """
+  children: list[NodeT] = []
+  for _, value in node:
+    if isinstance(value, child_cls):
+      children.append(value)
+    elif isinstance(value, (list, tuple)):
+      children.extend(item for item in value if isinstance(item, child_cls))
+  return tuple(children)
+
+
+def map_cst_children(
+  node: RootT,
+  child_cls: type[NodeT],
+  fn: Callable[[NodeT], NodeT],
+) -> RootT:
+  """Map ``fn`` across all immediate scalar, ``list``, and ``tuple`` ``child_cls`` fields of ``node``.
+
+  Args:
+      node: Parent ``CSTNode`` instance.
+      child_cls: ``CSTNode`` subclass matching target child fields.
+      fn: Single-step child endomorphism ``NodeT -> NodeT``.
+
+  Returns:
+      ``node`` unchanged when no child fields match, or a shallow ``model_copy`` with mapped children.
+  """
+  updates: dict[str, CstFieldValue] = {}
+  for field_name, value in node:
+    if isinstance(value, child_cls):
+      updates[field_name] = fn(value)
+    elif isinstance(value, list) and any(isinstance(item, child_cls) for item in value):
+      updates[field_name] = [fn(item) if isinstance(item, child_cls) else item for item in value]
+    elif isinstance(value, tuple) and any(isinstance(item, child_cls) for item in value):
+      updates[field_name] = tuple(fn(item) if isinstance(item, child_cls) else item for item in value)
+  if not updates:
+    return node
+  return node.model_copy(update=updates)
+
+
+def make_cst_endo_rewrite(child_cls: type[NodeT]) -> EndoRewrite[NodeT]:
+  """Construct a lawful ``EndoRewrite[NodeT]`` witness over a ``CSTNode`` hierarchy.
+
+  Args:
+      child_cls: Root ``CSTNode`` class of the target AST/CST dialect.
+
+  Returns:
+      ``EndoRewrite[NodeT]`` supporting ``bottom_up``, ``top_down``, and ``fixpoint`` rewrites.
+  """
+  return EndoRewrite(map_children=lambda curr, step: map_cst_children(curr, child_cls, step))
+
+
+def _strip_node_trivia(node: NodeT) -> NodeT:
+  """Return ``node`` with empty ``leading_trivia`` and ``trailing_trivia`` lists.
+
+  Args:
+      node: ``CSTNode`` instance to strip.
+
+  Returns:
+      Trivia-free copy of ``node`` (or ``node`` unchanged when already clean).
+  """
+  if not node.leading_trivia and not node.trailing_trivia:
+    return node
+  return node.model_copy(update={"leading_trivia": [], "trailing_trivia": []})
+
+
+def canonicalize_cst_trivia(
+  node: NodeT,
+  rewrite: EndoRewrite[NodeT] | None = None,
+) -> NodeT:
+  """Strip leading and trailing trivia recursively across ``node`` via ``EndoRewrite.bottom_up``.
+
+  Args:
+      node: Root ``CSTNode`` subtree to canonicalize.
+      rewrite: Optional dialect-specific ``EndoRewrite[NodeT]`` witness.
+
+  Returns:
+      Canonicalized ``NodeT`` with all trivia removed across every nested ``CSTNode``.
+  """
+  if rewrite is not None:
+    return rewrite.bottom_up(node, _strip_node_trivia)
+  mapped_children = map_cst_children(node, CSTNode, lambda child: canonicalize_cst_trivia(child, CST_NODE_ENDO_REWRITE))
+  return _strip_node_trivia(mapped_children)
+
+
+CST_NODE_ENDO_REWRITE: EndoRewrite[CSTNode] = make_cst_endo_rewrite(CSTNode)
+
+CST_NODE_COUNT_FOLD: RecursiveFold[CSTNode, int] = RecursiveFold(
+  fold_step=lambda curr, recurse: 1 + sum(recurse(child) for child in iter_cst_children(curr, CSTNode))
+)
+
+CST_NODE_TEXT_FOLD: RecursiveFold[CSTNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
 
 
 class CSTTransformer:
@@ -357,7 +460,7 @@ class CSTTransformer:
     return res
 
   def generic_transform(self, node: NodeT) -> NodeT:
-    """Execute default child transformation logic when no specific handler is registered.
+    """Execute default child transformation logic via ``map_cst_children``.
 
     Args:
         node (NodeT): The node whose children should be transformed.
@@ -365,12 +468,4 @@ class CSTTransformer:
     Returns:
         NodeT: A copy of `node` with all scalar and sequence `CSTNode` children transformed.
     """
-    updates: dict[str, CstFieldValue] = {}
-    for field_name, value in node:
-      if isinstance(value, CSTNode):
-        updates[field_name] = self.transform(value)
-      elif isinstance(value, list) and any(isinstance(item, CSTNode) for item in value):
-        updates[field_name] = [self.transform(item) if isinstance(item, CSTNode) else item for item in value]
-    if not updates:
-      return node
-    return node.model_copy(update=updates)
+    return map_cst_children(node, CSTNode, self.transform)

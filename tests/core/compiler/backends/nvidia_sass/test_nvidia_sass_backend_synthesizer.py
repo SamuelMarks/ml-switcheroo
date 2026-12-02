@@ -6,6 +6,7 @@ from unittest.mock import patch
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer import NvidiaSassSynthesizer
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
@@ -314,6 +315,7 @@ def test_synthesizer_to_python() -> None:
   class FakeNode(NvidiaSassNode):
     """Fake node for testing."""
 
+    @override
     def __str__(self) -> str:
       """Return string representation.
 

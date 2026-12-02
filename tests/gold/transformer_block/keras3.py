@@ -27,3 +27,4 @@ class TransformerBlock:
     Returns:
         Resulting `keras.KerasTensor` from call.
     """
+    return x

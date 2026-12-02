@@ -4,6 +4,7 @@ import libcst as cst
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
 from ml_switcheroo.core.hooks import HookContext, register_hook
@@ -52,6 +53,7 @@ class MockSemantics(SemanticsManager):
     self._reverse_index["jax.numpy.add"] = ("add", add_def)
     self._reverse_index["torch.add"] = ("add", add_def)
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -60,6 +62,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -71,6 +74,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -89,6 +93,7 @@ class MockSemantics(SemanticsManager):
           return res
     return None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock implementation of is verified.
 
@@ -100,6 +105,7 @@ class MockSemantics(SemanticsManager):
     """
     return True
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 
@@ -151,7 +157,11 @@ def test_custom_framework_plugin_registration() -> None:
 
   @register_framework("plugin_test_fw")
   class PluginTestAdapter:
-    """Sentinel `PluginTestAdapter` fixture class used in plugins tests."""
+    """Sentinel `PluginTestAdapter` fixture class used in plugins tests.
+
+    Attributes:
+        display_name: Configured `str` attribute on `PluginTestAdapter`.
+    """
 
     display_name: str = "PluginTestFW"
 

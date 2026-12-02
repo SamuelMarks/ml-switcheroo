@@ -9,6 +9,7 @@ import libcst as cst
 import pytest
 from ml_switcheroo_ir import AttributeValue
 from pydantic import JsonValue
+from typing_extensions import override
 
 import ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer as synth_mod
 from ml_switcheroo.core.compiler.backends.nvidia_sass.backend import NvidiaSassBackend
@@ -30,7 +31,11 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 class _RawSassOperand(NvidiaSassOperand):
-  """Custom `NvidiaSassOperand` emitting raw operand text."""
+  """Custom `NvidiaSassOperand` emitting raw operand text.
+
+  Attributes:
+      raw: Configured `str` attribute on `_RawSassOperand`.
+  """
 
   raw: str = ""
 
@@ -42,6 +47,7 @@ class _RawSassOperand(NvidiaSassOperand):
     """
     super().__init__(raw=raw)
 
+  @override
   def to_text(self) -> str:
     """Return `self.raw`.
 
@@ -50,6 +56,7 @@ class _RawSassOperand(NvidiaSassOperand):
     """
     return self.raw
 
+  @override
   def __str__(self) -> str:
     """Return `self.raw`.
 
@@ -62,6 +69,7 @@ class _RawSassOperand(NvidiaSassOperand):
 class _OtherSassNode(NvidiaSassNode):
   """Unhandled `NvidiaSassNode` subclass ignored by `to_python`."""
 
+  @override
   def __str__(self) -> str:
     """Return `'; other'`.
 

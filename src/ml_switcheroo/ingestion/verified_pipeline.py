@@ -12,7 +12,10 @@ import typing
 
 from ml_switcheroo_ir import Err, Ok, Result
 
+from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
+from ml_switcheroo.core.monad import CompileM, DiagnosticLog
 from ml_switcheroo.enums import InspectedSymbol
+from ml_switcheroo.errors import CliConfigurationFault, CstSyntaxFault, SwitcherooDomainError
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -69,12 +72,24 @@ class VerifiedPipeline:
     """Execute the verified ingestion pipeline on ``source_code``.
 
     Args:
-        source_code: Raw unstructured Python source code.
+        source_code: Raw Python source code string.
 
     Returns:
-        ``Ok(VerifiedIngestionSummary)`` on valid Python source, or ``Err(VerifiedIngestionError)``.
+        ``Ok(VerifiedIngestionSummary)`` on success, or ``Err(VerifiedIngestionError)`` on failure.
     """
     return run_verified_pipeline(source_code)
+
+  @staticmethod
+  def run_monadic(source_code: str) -> CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError]:
+    """Execute the verified ingestion pipeline inside ``CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError]``.
+
+    Args:
+        source_code: Raw Python source code string.
+
+    Returns:
+        ``CompileM`` yielding ``VerifiedIngestionSummary`` and ``DiagnosticLog`` or ``SwitcherooDomainError``.
+    """
+    return run_verified_pipeline_monadic(source_code)
 
 
 def run_verified_pipeline(
@@ -129,9 +144,40 @@ def run_verified_pipeline(
   )
 
 
+def run_verified_pipeline_monadic(
+  source_code: str,
+) -> CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError]:
+  """Run the verified ingestion pipeline inside ``CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError]``.
+
+  Args:
+      source_code: Raw unstructured Python source code.
+
+  Returns:
+      ``CompileM`` preserving ``griffe_note`` warnings in ``DiagnosticLog`` and lifting errors to ``SwitcherooDomainError``.
+  """
+  res = run_verified_pipeline(source_code)
+  if isinstance(res, Err):
+    fault: SwitcherooDomainError = (
+      CliConfigurationFault(field_name="cdd", detail=res.error.message)
+      if res.error.kind == "missing_dependency"
+      else CstSyntaxFault(source_path=None, line=None, column=None, detail=res.error.message)
+    )
+    return CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError].fail(fault)
+  summary = res.value
+  log = (
+    DiagnosticLog(
+      diagnostics=(Diagnostic(code="GRIFFE_NOTE", severity=DiagnosticSeverity.WARNING, message=summary.griffe_note),)
+    )
+    if summary.griffe_note is not None
+    else DiagnosticLog()
+  )
+  return CompileM[None, VerifiedIngestionSummary, SwitcherooDomainError].lift_result(Ok(summary), log=log)
+
+
 __all__ = [
   "VerifiedIngestionError",
   "VerifiedIngestionSummary",
   "VerifiedPipeline",
   "run_verified_pipeline",
+  "run_verified_pipeline_monadic",
 ]

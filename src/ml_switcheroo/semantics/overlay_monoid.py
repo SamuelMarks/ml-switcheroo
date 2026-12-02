@@ -15,28 +15,83 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import functools
+import json
 import types
+import typing
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 
-from ml_switcheroo_ir import Monoid, Ord, Ordering, Semigroup
+import pydantic
+from ml_switcheroo_ir import (
+  Codec,
+  CodecError,
+  Err,
+  IrCodecDecodeError,
+  JsonCodec,
+  Monoid,
+  Ok,
+  Ord,
+  Ordering,
+  Result,
+  Semigroup,
+)
 from ml_switcheroo_ir.schema.ghost import SemanticTier
-from ml_switcheroo_ir.typeclasses import INT_ORD, contramap_ord, lexical_pair_ord
+from ml_switcheroo_ir.typeclasses import INT_ORD, contramap_ord, dict_str_codec, lexical_pair_ord
 from pydantic import JsonValue, ValidationError
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
 from ml_switcheroo.core.typeclass_instances import ORD_SEMANTIC_TIER
+from ml_switcheroo.errors import IrDomainFault, SnapshotDomainFault
+from ml_switcheroo.exceptions import to_switcheroo_exception
 from ml_switcheroo.semantics.schema import (
   FrameworkAlias,
   FrameworkTraits,
   PluginTraits,
+  SemanticsFile,
   StructuralTraits,
 )
 from ml_switcheroo.types import (
   AbstractOpId,
-  FrameworkKey,
-  make_abstract_op_id,
-  make_framework_key,
+  FrameworkId,
+  parse_abstract_op_id,
+  parse_framework_id,
 )
+
+
+def _require_op_id(raw: str) -> AbstractOpId:
+  """Validate `raw` via `parse_abstract_op_id` or raise projected boundary `ConfigurationError`.
+
+  Args:
+      raw: Raw abstract operation identifier string.
+
+  Returns:
+      Validated `AbstractOpId`.
+
+  Raises:
+      MLSwitcherooError: If `raw` fails `parse_abstract_op_id` validation.
+  """
+  res = parse_abstract_op_id(raw)
+  if isinstance(res, Ok):
+    return res.value
+  raise to_switcheroo_exception(IrDomainFault(res.error))
+
+
+def _require_framework_id(raw: str) -> FrameworkId:
+  """Validate `raw` via `parse_framework_id` or raise projected boundary `SnapshotLoadError`.
+
+  Args:
+      raw: Raw framework identifier string.
+
+  Returns:
+      Validated `FrameworkId`.
+
+  Raises:
+      MLSwitcherooError: If `raw` fails `parse_framework_id` validation.
+  """
+  res = parse_framework_id(raw)
+  if isinstance(res, Ok):
+    return res.value
+  raise to_switcheroo_exception(SnapshotDomainFault(res.error))
 
 
 def _dedup_preserve_order_str(items: Sequence[str]) -> list[JsonValue]:
@@ -385,21 +440,21 @@ class KnowledgeOverlay:
   Attributes:
       operations: Read-only mapping from `AbstractOpId` to `OperationDef`.
       tier_ranks: Read-only mapping from `AbstractOpId` to `OverlayRank`.
-      framework_traits: Read-only mapping from `FrameworkKey` to `FrameworkTraits`.
-      aliases: Read-only mapping from `FrameworkKey` to `FrameworkAlias`.
+      framework_traits: Read-only mapping from `FrameworkId` to `FrameworkTraits`.
+      aliases: Read-only mapping from `FrameworkId` to `FrameworkAlias`.
       patterns: Deduplicated tuple of fusion `PatternDef` records.
-      test_templates: Read-only mapping from `FrameworkKey` to read-only template dicts.
+      test_templates: Read-only mapping from `FrameworkId` to read-only template dicts.
       key_origins: Read-only mapping from `AbstractOpId` to canonical tier value string.
   """
 
   operations: Mapping[AbstractOpId, OperationDef] = dataclasses.field(default_factory=lambda: types.MappingProxyType({}))
   tier_ranks: Mapping[AbstractOpId, OverlayRank] = dataclasses.field(default_factory=lambda: types.MappingProxyType({}))
-  framework_traits: Mapping[FrameworkKey, FrameworkTraits] = dataclasses.field(
+  framework_traits: Mapping[FrameworkId, FrameworkTraits] = dataclasses.field(
     default_factory=lambda: types.MappingProxyType({})
   )
-  aliases: Mapping[FrameworkKey, FrameworkAlias] = dataclasses.field(default_factory=lambda: types.MappingProxyType({}))
+  aliases: Mapping[FrameworkId, FrameworkAlias] = dataclasses.field(default_factory=lambda: types.MappingProxyType({}))
   patterns: tuple[PatternDef, ...] = ()
-  test_templates: Mapping[FrameworkKey, Mapping[str, str]] = dataclasses.field(
+  test_templates: Mapping[FrameworkId, Mapping[str, str]] = dataclasses.field(
     default_factory=lambda: types.MappingProxyType({})
   )
   key_origins: Mapping[AbstractOpId, str] = dataclasses.field(default_factory=lambda: types.MappingProxyType({}))
@@ -409,10 +464,10 @@ def make_knowledge_overlay(
   *,
   operations: Mapping[AbstractOpId, OperationDef] | Mapping[str, OperationDef] | None = None,
   tier_ranks: Mapping[AbstractOpId, OverlayRank] | Mapping[str, OverlayRank] | None = None,
-  framework_traits: Mapping[FrameworkKey, FrameworkTraits] | Mapping[str, FrameworkTraits] | None = None,
-  aliases: Mapping[FrameworkKey, FrameworkAlias] | Mapping[str, FrameworkAlias] | None = None,
+  framework_traits: Mapping[FrameworkId, FrameworkTraits] | Mapping[str, FrameworkTraits] | None = None,
+  aliases: Mapping[FrameworkId, FrameworkAlias] | Mapping[str, FrameworkAlias] | None = None,
   patterns: Iterable[PatternDef] = (),
-  test_templates: Mapping[FrameworkKey, Mapping[str, str]] | Mapping[str, Mapping[str, str]] | None = None,
+  test_templates: Mapping[FrameworkId, Mapping[str, str]] | Mapping[str, Mapping[str, str]] | None = None,
   key_origins: Mapping[AbstractOpId, str] | Mapping[str, str] | None = None,
 ) -> KnowledgeOverlay:
   """Smart constructor producing a canonical, deeply immutable `KnowledgeOverlay`.
@@ -420,21 +475,21 @@ def make_knowledge_overlay(
   Args:
       operations: Optional mapping from operation ID to `OperationDef`.
       tier_ranks: Optional mapping from operation ID to `OverlayRank`.
-      framework_traits: Optional mapping from framework key to `FrameworkTraits`.
-      aliases: Optional mapping from framework key to `FrameworkAlias`.
+      framework_traits: Optional mapping from framework ID to `FrameworkTraits`.
+      aliases: Optional mapping from framework ID to `FrameworkAlias`.
       patterns: Optional iterable of `PatternDef` records.
-      test_templates: Optional mapping from framework key to template dictionary.
+      test_templates: Optional mapping from framework ID to template dictionary.
       key_origins: Optional mapping from operation ID to canonical tier string.
 
   Returns:
       Canonical `KnowledgeOverlay` satisfying `Monoid` identity invariants.
   """
   raw_ops = operations or {}
-  raw_ranks: dict[AbstractOpId, OverlayRank] = {make_abstract_op_id(str(k)): v for k, v in (tier_ranks or {}).items()}
-  raw_origins: dict[AbstractOpId, str] = {make_abstract_op_id(str(k)): v for k, v in (key_origins or {}).items()}
+  raw_ranks: dict[AbstractOpId, OverlayRank] = {_require_op_id(str(k)): v for k, v in (tier_ranks or {}).items()}
+  raw_origins: dict[AbstractOpId, str] = {_require_op_id(str(k)): v for k, v in (key_origins or {}).items()}
 
   canon_ops: dict[AbstractOpId, OperationDef] = {
-    make_abstract_op_id(str(k)): v.model_copy(deep=True) for k, v in sorted(raw_ops.items())
+    _require_op_id(str(k)): v.model_copy(deep=True) for k, v in sorted(raw_ops.items())
   }
   canon_ranks: dict[AbstractOpId, OverlayRank] = {}
   canon_origins: dict[AbstractOpId, str] = {}
@@ -450,18 +505,18 @@ def make_knowledge_overlay(
     )
     canon_origins[op_id] = raw_origins.get(op_id, tier.value)
 
-  canon_traits: dict[FrameworkKey, FrameworkTraits] = {
-    make_framework_key(str(k)): canonicalize_framework_traits(v) for k, v in sorted((framework_traits or {}).items())
+  canon_traits: dict[FrameworkId, FrameworkTraits] = {
+    _require_framework_id(str(k)): canonicalize_framework_traits(v) for k, v in sorted((framework_traits or {}).items())
   }
-  canon_aliases: dict[FrameworkKey, FrameworkAlias] = {}
+  canon_aliases: dict[FrameworkId, FrameworkAlias] = {}
   for fw_key, trait_val in canon_traits.items():
     if trait_val.alias is not None:
       canon_aliases[fw_key] = trait_val.alias.model_copy(deep=True)
   for k, alias_val in sorted((aliases or {}).items()):
-    canon_aliases[make_framework_key(str(k))] = alias_val.model_copy(deep=True)
+    canon_aliases[_require_framework_id(str(k))] = alias_val.model_copy(deep=True)
 
-  canon_templates: dict[FrameworkKey, Mapping[str, str]] = {
-    make_framework_key(str(k)): types.MappingProxyType(dict(sorted(v.items())))
+  canon_templates: dict[FrameworkId, Mapping[str, str]] = {
+    _require_framework_id(str(k)): types.MappingProxyType(dict(sorted(v.items())))
     for k, v in sorted((test_templates or {}).items())
   }
 
@@ -526,7 +581,7 @@ def _combine_knowledge_overlays(left: KnowledgeOverlay, right: KnowledgeOverlay)
       merged_ranks[op_id] = winner_rank
       merged_origins[op_id] = winner_origin
 
-  merged_traits: dict[FrameworkKey, FrameworkTraits] = {}
+  merged_traits: dict[FrameworkId, FrameworkTraits] = {}
   all_fw_keys = sorted(set(left.framework_traits.keys()) | set(right.framework_traits.keys()))
   for fw_key in all_fw_keys:
     if fw_key in left.framework_traits and fw_key in right.framework_traits:
@@ -539,7 +594,7 @@ def _combine_knowledge_overlays(left: KnowledgeOverlay, right: KnowledgeOverlay)
     else:
       merged_traits[fw_key] = left.framework_traits[fw_key]
 
-  merged_aliases: dict[FrameworkKey, FrameworkAlias] = {
+  merged_aliases: dict[FrameworkId, FrameworkAlias] = {
     **dict(left.aliases),
     **dict(right.aliases),
   }
@@ -547,7 +602,7 @@ def _combine_knowledge_overlays(left: KnowledgeOverlay, right: KnowledgeOverlay)
     if trait_model.alias is not None:
       merged_aliases[fw_key] = trait_model.alias
 
-  merged_templates: dict[FrameworkKey, Mapping[str, str]] = {}
+  merged_templates: dict[FrameworkId, Mapping[str, str]] = {}
   all_tpl_keys = sorted(set(left.test_templates.keys()) | set(right.test_templates.keys()))
   for fw_key in all_tpl_keys:
     merged_templates[fw_key] = {
@@ -590,6 +645,81 @@ def fold_overlays(overlays: Iterable[KnowledgeOverlay]) -> KnowledgeOverlay:
   )
 
 
+def _parse_tier_frameworks_section(raw_val: JsonValue | OperationDef) -> dict[FrameworkId, FrameworkTraits]:
+  """Parse a hub ``__frameworks__`` mapping into validated ``FrameworkTraits`` entries.
+
+  Args:
+      raw_val: Raw ``__frameworks__`` section value.
+
+  Returns:
+      Validated ``dict[FrameworkId, FrameworkTraits]`` mapping.
+  """
+  if not isinstance(raw_val, Mapping):
+    return {}
+  out: dict[FrameworkId, FrameworkTraits] = {}
+  for fw_name, fw_cfg in raw_val.items():
+    if not isinstance(fw_cfg, Mapping):
+      continue
+    fw_parsed = parse_framework_id(str(fw_name))
+    if not isinstance(fw_parsed, Ok):
+      continue
+    dec = FRAMEWORK_TRAITS_JSON_CODEC.decode(dict(fw_cfg))
+    if isinstance(dec, Ok):
+      out[fw_parsed.value] = dec.value
+  return out
+
+
+def _parse_tier_patterns_section(raw_val: JsonValue | OperationDef) -> list[PatternDef]:
+  """Parse a hub ``__patterns__`` sequence into validated ``PatternDef`` models.
+
+  Args:
+      raw_val: Raw ``__patterns__`` section value.
+
+  Returns:
+      List of validated ``PatternDef`` instances.
+  """
+  if not isinstance(raw_val, list):
+    return []
+  out: list[PatternDef] = []
+  for pat_raw in raw_val:
+    if isinstance(pat_raw, Mapping):
+      dec = PATTERN_DEF_JSON_CODEC.decode(dict(pat_raw))
+      if isinstance(dec, Ok):
+        out.append(dec.value)
+  return out
+
+
+def _parse_tier_operation_entry(
+  key: str,
+  raw_val: JsonValue | OperationDef,
+) -> tuple[AbstractOpId, OperationDef] | None:
+  """Parse a single operation entry from a hub tier mapping.
+
+  Args:
+      key: Operation key string.
+      raw_val: Raw ``OperationDef`` or specification mapping.
+
+  Returns:
+      ``(AbstractOpId, OperationDef)`` pair or ``None`` if invalid.
+  """
+  op_parsed = parse_abstract_op_id(key)
+  if not isinstance(op_parsed, Ok):
+    return None
+  if isinstance(raw_val, OperationDef):
+    op_model = raw_val if raw_val.operation else raw_val.model_copy(update={"operation": key})
+    return (op_parsed.value, op_model)
+  if isinstance(raw_val, Mapping):
+    entry = dict(raw_val)
+    entry.setdefault("operation", key)
+    entry.setdefault("description", f"Autogenerated definition for {key}")
+    entry.setdefault("std_args", [])
+    entry.setdefault("variants", {})
+    dec = OPERATION_DEF_JSON_CODEC.decode(entry)
+    if isinstance(dec, Ok):
+      return (op_parsed.value, dec.value)
+  return None
+
+
 def overlay_from_tier_dict(
   content: Mapping[str, JsonValue | OperationDef],
   tier: SemanticTier,
@@ -603,51 +733,25 @@ def overlay_from_tier_dict(
       explicit_overlay: Whether this overlay originates from an explicit specification rather than internal stub.
 
   Returns:
-      Parsed `KnowledgeOverlay` (skipping entries that fail Pydantic validation).
+      Parsed `KnowledgeOverlay` (skipping entries that fail validation).
   """
   ops: dict[AbstractOpId, OperationDef] = {}
   ranks: dict[AbstractOpId, OverlayRank] = {}
   origins: dict[AbstractOpId, str] = {}
-  traits: dict[FrameworkKey, FrameworkTraits] = {}
+  traits: dict[FrameworkId, FrameworkTraits] = {}
   patterns: list[PatternDef] = []
 
   for key, raw_val in content.items():
     if key == "__frameworks__":
-      if isinstance(raw_val, Mapping):
-        for fw_name, fw_cfg in raw_val.items():
-          if isinstance(fw_cfg, Mapping):
-            try:
-              traits[make_framework_key(str(fw_name))] = FrameworkTraits.model_validate(dict(fw_cfg))
-            except ValidationError:
-              continue
+      traits.update(_parse_tier_frameworks_section(raw_val))
       continue
-
     if key == "__patterns__":
-      if isinstance(raw_val, list):
-        for pat_raw in raw_val:
-          if isinstance(pat_raw, Mapping):
-            try:
-              patterns.append(PatternDef.model_validate(dict(pat_raw)))
-            except ValidationError:
-              continue
+      patterns.extend(_parse_tier_patterns_section(raw_val))
       continue
-
-    op_id = make_abstract_op_id(key)
-    if isinstance(raw_val, OperationDef):
-      op_model = raw_val if raw_val.operation else raw_val.model_copy(update={"operation": key})
-    elif isinstance(raw_val, Mapping):
-      entry = dict(raw_val)
-      entry.setdefault("operation", key)
-      entry.setdefault("description", f"Autogenerated definition for {key}")
-      entry.setdefault("std_args", [])
-      entry.setdefault("variants", {})
-      try:
-        op_model = OperationDef.model_validate(entry)
-      except ValidationError:
-        continue
-    else:
+    parsed_entry = _parse_tier_operation_entry(key, raw_val)
+    if parsed_entry is None:
       continue
-
+    op_id, op_model = parsed_entry
     ops[op_id] = op_model
     ranks[op_id] = OverlayRank(tier=tier, explicit_overlay=explicit_overlay, arity=len(op_model.std_args))
     origins[op_id] = tier.value
@@ -682,14 +786,17 @@ def overlay_from_spoke_dict(
   else:
     return KNOWLEDGE_OVERLAY_MONOID.empty()
 
-  fw_key = make_framework_key(target_fw)
-  traits: dict[FrameworkKey, FrameworkTraits] = {}
+  fw_parsed = parse_framework_id(target_fw)
+  if not isinstance(fw_parsed, Ok):
+    return KNOWLEDGE_OVERLAY_MONOID.empty()
+  fw_key = fw_parsed.value
+  traits: dict[FrameworkId, FrameworkTraits] = {}
   raw_fw_cfg = content.get("framework")
   if isinstance(raw_fw_cfg, Mapping):
     with contextlib.suppress(ValidationError):
       traits[fw_key] = FrameworkTraits.model_validate(dict(raw_fw_cfg))
 
-  templates: dict[FrameworkKey, Mapping[str, str]] = {}
+  templates: dict[FrameworkId, Mapping[str, str]] = {}
   raw_tmps = content.get("templates")
   if isinstance(raw_tmps, Mapping):
     str_tmps = {str(k): str(v) for k, v in raw_tmps.items() if isinstance(v, str)}
@@ -702,7 +809,10 @@ def overlay_from_spoke_dict(
   raw_mappings = content.get("mappings")
   if isinstance(raw_mappings, Mapping):
     for op_name, variant_data in raw_mappings.items():
-      op_id = make_abstract_op_id(str(op_name))
+      op_parsed = parse_abstract_op_id(str(op_name))
+      if not isinstance(op_parsed, Ok):
+        continue
+      op_id = op_parsed.value
       inferred_tier = SemanticTier.NEURAL if op_name[:1].isupper() else SemanticTier.EXTRAS
       try:
         variant_obj = FrameworkVariant.model_validate(variant_data) if isinstance(variant_data, Mapping) else None
@@ -729,18 +839,570 @@ def overlay_from_spoke_dict(
   )
 
 
+_CodecValT = typing.TypeVar("_CodecValT")
+_ModelT = typing.TypeVar("_ModelT", bound=pydantic.BaseModel)
+
+JSON_VALUE_IDENTITY_CODEC: JsonCodec[JsonValue] = Codec(
+  encode=lambda val: val,
+  decode=lambda wire: Ok(wire),
+)
+
+JSON_OBJECT_CODEC: JsonCodec[dict[str, JsonValue]] = dict_str_codec(JSON_VALUE_IDENTITY_CODEC)
+
+ODL_CATALOG_JSON_CODEC: JsonCodec[dict[str, dict[str, JsonValue]]] = dict_str_codec(JSON_OBJECT_CODEC)
+
+
+def pydantic_model_json_codec(model_cls: type[_ModelT]) -> JsonCodec[_ModelT]:
+  """Construct a lawful ``JsonCodec[_ModelT]`` backed by Pydantic v2 validation and JSON dump.
+
+  Args:
+      model_cls: Concrete ``pydantic.BaseModel`` subclass.
+
+  Returns:
+      ``JsonCodec[_ModelT]`` witness returning ``Result[CodecError, _ModelT]`` on decode.
+  """
+
+  def _encode_model(instance: _ModelT) -> JsonValue:
+    """Serialize ``instance`` to JSON-compatible primitives.
+
+    Args:
+        instance: Validated ``_ModelT`` model.
+
+    Returns:
+        JSON-serializable representation.
+    """
+    dumped: JsonValue = instance.model_dump(mode="json", exclude_none=True)
+    return dumped
+
+  def _decode_model(wire: JsonValue) -> Result[CodecError, _ModelT]:
+    """Validate ``wire`` into ``_ModelT`` or return a structured ``CodecError``.
+
+    Args:
+        wire: Raw JSON wire value.
+
+    Returns:
+        ``Ok(_ModelT)`` or ``Err(CodecError)``.
+    """
+    try:
+      return Ok(model_cls.model_validate(wire))
+    except (ValidationError, ValueError, TypeError) as exc:
+      return Err(
+        CodecError(
+          path=(),
+          expected=model_cls.__name__,
+          actual_description=type(wire).__name__,
+          message=str(exc),
+        )
+      )
+
+  return Codec(encode=_encode_model, decode=_decode_model)
+
+
+OPERATION_DEF_JSON_CODEC: JsonCodec[OperationDef] = pydantic_model_json_codec(OperationDef)
+FRAMEWORK_TRAITS_JSON_CODEC: JsonCodec[FrameworkTraits] = pydantic_model_json_codec(FrameworkTraits)
+FRAMEWORK_ALIAS_JSON_CODEC: JsonCodec[FrameworkAlias] = pydantic_model_json_codec(FrameworkAlias)
+PATTERN_DEF_JSON_CODEC: JsonCodec[PatternDef] = pydantic_model_json_codec(PatternDef)
+SEMANTICS_FILE_JSON_CODEC: JsonCodec[SemanticsFile] = pydantic_model_json_codec(SemanticsFile)
+
+
+def _encode_knowledge_overlay(overlay: KnowledgeOverlay) -> JsonValue:
+  """Encode a ``KnowledgeOverlay`` into a canonical JSON dictionary.
+
+  Args:
+      overlay: Immutable ``KnowledgeOverlay`` instance.
+
+  Returns:
+      Canonical JSON object wire representation.
+  """
+  ops_wire: dict[str, JsonValue] = {str(k): OPERATION_DEF_JSON_CODEC.encode(v) for k, v in overlay.operations.items()}
+  ranks_wire: dict[str, JsonValue] = {
+    str(k): {
+      "tier": r.tier.value,
+      "explicit_overlay": r.explicit_overlay,
+      "arity": r.arity,
+    }
+    for k, r in overlay.tier_ranks.items()
+  }
+  traits_wire: dict[str, JsonValue] = {
+    str(k): FRAMEWORK_TRAITS_JSON_CODEC.encode(v) for k, v in overlay.framework_traits.items()
+  }
+  aliases_wire: dict[str, JsonValue] = {str(k): FRAMEWORK_ALIAS_JSON_CODEC.encode(v) for k, v in overlay.aliases.items()}
+  patterns_wire: list[JsonValue] = [PATTERN_DEF_JSON_CODEC.encode(p) for p in overlay.patterns]
+  templates_wire: dict[str, JsonValue] = {
+    str(k): {tk: tv for tk, tv in tmap.items()} for k, tmap in overlay.test_templates.items()
+  }
+  origins_wire: dict[str, JsonValue] = {str(k): v for k, v in overlay.key_origins.items()}
+  return {
+    "operations": ops_wire,
+    "tier_ranks": ranks_wire,
+    "framework_traits": traits_wire,
+    "aliases": aliases_wire,
+    "patterns": patterns_wire,
+    "test_templates": templates_wire,
+    "key_origins": origins_wire,
+  }
+
+
+def _decode_overlay_ops(raw_ops: dict[str, JsonValue]) -> Result[CodecError, dict[AbstractOpId, OperationDef]]:
+  """Decode the ``operations`` wire dictionary of a ``KnowledgeOverlay``.
+
+  Args:
+      raw_ops: Wire ``operations`` mapping.
+
+  Returns:
+      ``Ok(dict[AbstractOpId, OperationDef])`` or ``Err(CodecError)``.
+  """
+  ops: dict[AbstractOpId, OperationDef] = {}
+  for k, v in raw_ops.items():
+    op_id_res = parse_abstract_op_id(k)
+    if not isinstance(op_id_res, Ok):
+      return Err(
+        CodecError(
+          path=("operations", k),
+          expected="AbstractOpId",
+          actual_description="str",
+          message=op_id_res.error.reason,
+        )
+      )
+    op_dec = OPERATION_DEF_JSON_CODEC.decode(v)
+    if isinstance(op_dec, Err):
+      return Err(op_dec.error.prepend_path(k).prepend_path("operations"))
+    ops[op_id_res.value] = op_dec.value
+  return Ok(ops)
+
+
+def _parse_semantic_tier_wire(key: str, raw_tier: JsonValue) -> Result[CodecError, SemanticTier]:
+  """Parse a single ``SemanticTier`` wire string without raising.
+
+  Args:
+      key: Operation key breadcrumb.
+      raw_tier: Raw JSON tier value.
+
+  Returns:
+      ``Ok(SemanticTier)`` or ``Err(CodecError)``.
+  """
+  try:
+    return Ok(SemanticTier(str(raw_tier)))
+  except ValueError as exc:
+    return Err(
+      CodecError(
+        path=("tier_ranks", key, "tier"),
+        expected="SemanticTier",
+        actual_description=str(raw_tier),
+        message=str(exc),
+      )
+    )
+
+
+def _decode_overlay_ranks(raw_ranks: dict[str, JsonValue]) -> Result[CodecError, dict[AbstractOpId, OverlayRank]]:
+  """Decode the ``tier_ranks`` wire dictionary of a ``KnowledgeOverlay``.
+
+  Args:
+      raw_ranks: Wire ``tier_ranks`` mapping.
+
+  Returns:
+      ``Ok(dict[AbstractOpId, OverlayRank])`` or ``Err(CodecError)``.
+  """
+  ranks: dict[AbstractOpId, OverlayRank] = {}
+  for k, r_val in raw_ranks.items():
+    op_id_res = parse_abstract_op_id(k)
+    if not isinstance(op_id_res, Ok) or not isinstance(r_val, dict):
+      return Err(
+        CodecError(
+          path=("tier_ranks", k),
+          expected="OverlayRank",
+          actual_description=type(r_val).__name__,
+          message="Invalid tier rank entry.",
+        )
+      )
+    tier_res = _parse_semantic_tier_wire(k, r_val.get("tier"))
+    if isinstance(tier_res, Err):
+      return tier_res
+    raw_exp = r_val.get("explicit_overlay", True)
+    raw_arity = r_val.get("arity", 0)
+    if not isinstance(raw_exp, bool) or not isinstance(raw_arity, int) or isinstance(raw_arity, bool):
+      return Err(
+        CodecError(
+          path=("tier_ranks", k),
+          expected="(bool, int)",
+          actual_description="invalid rank scalars",
+          message="explicit_overlay must be bool and arity int.",
+        )
+      )
+    ranks[op_id_res.value] = OverlayRank(tier=tier_res.value, explicit_overlay=raw_exp, arity=raw_arity)
+  return Ok(ranks)
+
+
+def _decode_overlay_fw_map(
+  section_name: str,
+  raw_map: dict[str, JsonValue],
+  val_codec: JsonCodec[_CodecValT],
+) -> Result[CodecError, dict[FrameworkId, _CodecValT]]:
+  """Decode a ``FrameworkId``-keyed wire dictionary using ``val_codec``.
+
+  Args:
+      section_name: Top-level JSON field breadcrumb.
+      raw_map: Wire dictionary keyed by framework strings.
+      val_codec: ``JsonCodec`` for section values.
+
+  Returns:
+      ``Ok(dict[FrameworkId, _CodecValT])`` or ``Err(CodecError)``.
+  """
+  out: dict[FrameworkId, _CodecValT] = {}
+  for k, v in raw_map.items():
+    fw_res = parse_framework_id(k)
+    if not isinstance(fw_res, Ok):
+      return Err(
+        CodecError(
+          path=(section_name, k),
+          expected="FrameworkId",
+          actual_description="str",
+          message=fw_res.error.reason,
+        )
+      )
+    v_dec = val_codec.decode(v)
+    if isinstance(v_dec, Err):
+      return Err(v_dec.error.prepend_path(k).prepend_path(section_name))
+    out[fw_res.value] = v_dec.value
+  return Ok(out)
+
+
+def _decode_overlay_patterns(raw_patterns: list[JsonValue]) -> Result[CodecError, tuple[PatternDef, ...]]:
+  """Decode the ``patterns`` wire array of a ``KnowledgeOverlay``.
+
+  Args:
+      raw_patterns: Wire ``patterns`` list.
+
+  Returns:
+      ``Ok(tuple[PatternDef, ...])`` or ``Err(CodecError)``.
+  """
+  patterns: list[PatternDef] = []
+  for idx, p_val in enumerate(raw_patterns):
+    p_dec = PATTERN_DEF_JSON_CODEC.decode(p_val)
+    if isinstance(p_dec, Err):
+      return Err(p_dec.error.prepend_path(idx).prepend_path("patterns"))
+    patterns.append(p_dec.value)
+  return Ok(tuple(patterns))
+
+
+def _decode_overlay_templates(
+  raw_templates: dict[str, JsonValue],
+) -> Result[CodecError, dict[FrameworkId, dict[str, str]]]:
+  """Decode the ``test_templates`` wire dictionary of a ``KnowledgeOverlay``.
+
+  Args:
+      raw_templates: Wire ``test_templates`` mapping.
+
+  Returns:
+      ``Ok(dict[FrameworkId, dict[str, str]])`` or ``Err(CodecError)``.
+  """
+  templates: dict[FrameworkId, dict[str, str]] = {}
+  for k, t_val in raw_templates.items():
+    fw_res = parse_framework_id(k)
+    if not isinstance(fw_res, Ok) or not isinstance(t_val, dict):
+      return Err(
+        CodecError(
+          path=("test_templates", k),
+          expected="dict[str, str]",
+          actual_description=type(t_val).__name__,
+          message="Invalid template entry.",
+        )
+      )
+    templates[fw_res.value] = {str(tk): str(tv) for tk, tv in t_val.items() if isinstance(tv, str)}
+  return Ok(templates)
+
+
+def _decode_overlay_origins(raw_origins: dict[str, JsonValue]) -> Result[CodecError, dict[AbstractOpId, str]]:
+  """Decode the ``key_origins`` wire dictionary of a ``KnowledgeOverlay``.
+
+  Args:
+      raw_origins: Wire ``key_origins`` mapping.
+
+  Returns:
+      ``Ok(dict[AbstractOpId, str])`` or ``Err(CodecError)``.
+  """
+  origins: dict[AbstractOpId, str] = {}
+  for k, o_val in raw_origins.items():
+    op_id_res = parse_abstract_op_id(k)
+    if not isinstance(op_id_res, Ok) or not isinstance(o_val, str):
+      return Err(
+        CodecError(
+          path=("key_origins", k),
+          expected="str",
+          actual_description=type(o_val).__name__,
+          message="Invalid key_origins entry.",
+        )
+      )
+    origins[op_id_res.value] = o_val
+  return Ok(origins)
+
+
+def _extract_overlay_wire_sections(
+  wire: JsonValue,
+) -> Result[
+  CodecError,
+  tuple[
+    dict[str, JsonValue],
+    dict[str, JsonValue],
+    dict[str, JsonValue],
+    dict[str, JsonValue],
+    list[JsonValue],
+    dict[str, JsonValue],
+    dict[str, JsonValue],
+  ],
+]:
+  """Validate and extract the 7 top-level container sections of a ``KnowledgeOverlay`` wire dict.
+
+  Args:
+      wire: Raw JSON wire value.
+
+  Returns:
+      ``Ok`` 7-tuple of typed container sections or ``Err(CodecError)``.
+  """
+  if not isinstance(wire, dict):
+    return Err(
+      CodecError(
+        path=(),
+        expected="KnowledgeOverlay object",
+        actual_description=type(wire).__name__,
+        message="Expected top-level JSON object for KnowledgeOverlay.",
+      )
+    )
+  raw_ops = wire.get("operations", {})
+  raw_ranks = wire.get("tier_ranks", {})
+  raw_traits = wire.get("framework_traits", {})
+  raw_aliases = wire.get("aliases", {})
+  raw_patterns = wire.get("patterns", [])
+  raw_templates = wire.get("test_templates", {})
+  raw_origins = wire.get("key_origins", {})
+  valid_dicts = all(
+    isinstance(sec, dict) for sec in (raw_ops, raw_ranks, raw_traits, raw_aliases, raw_templates, raw_origins)
+  )
+  if (
+    not valid_dicts
+    or not isinstance(raw_ops, dict)
+    or not isinstance(raw_ranks, dict)
+    or not isinstance(raw_traits, dict)
+    or not isinstance(raw_aliases, dict)
+    or not isinstance(raw_patterns, list)
+    or not isinstance(raw_templates, dict)
+    or not isinstance(raw_origins, dict)
+  ):
+    return Err(
+      CodecError(
+        path=(),
+        expected="KnowledgeOverlay fields",
+        actual_description="mismatched container types",
+        message="One or more KnowledgeOverlay sections have invalid container types.",
+      )
+    )
+  return Ok((raw_ops, raw_ranks, raw_traits, raw_aliases, raw_patterns, raw_templates, raw_origins))
+
+
+def _decode_knowledge_overlay(wire: JsonValue) -> Result[CodecError, KnowledgeOverlay]:
+  """Decode a canonical JSON wire dictionary back into an immutable ``KnowledgeOverlay``.
+
+  Args:
+      wire: Raw JSON wire value.
+
+  Returns:
+      ``Ok(KnowledgeOverlay)`` or ``Err(CodecError)``.
+  """
+  sections_res = _extract_overlay_wire_sections(wire)
+  if isinstance(sections_res, Err):
+    return sections_res
+  raw_ops, raw_ranks, raw_traits, raw_aliases, raw_patterns, raw_templates, raw_origins = sections_res.value
+
+  ops_res = _decode_overlay_ops(raw_ops)
+  if isinstance(ops_res, Err):
+    return ops_res
+  ranks_res = _decode_overlay_ranks(raw_ranks)
+  if isinstance(ranks_res, Err):
+    return ranks_res
+  traits_res = _decode_overlay_fw_map("framework_traits", raw_traits, FRAMEWORK_TRAITS_JSON_CODEC)
+  if isinstance(traits_res, Err):
+    return traits_res
+  aliases_res = _decode_overlay_fw_map("aliases", raw_aliases, FRAMEWORK_ALIAS_JSON_CODEC)
+  if isinstance(aliases_res, Err):
+    return aliases_res
+  patterns_res = _decode_overlay_patterns(raw_patterns)
+  if isinstance(patterns_res, Err):
+    return patterns_res
+  templates_res = _decode_overlay_templates(raw_templates)
+  if isinstance(templates_res, Err):
+    return templates_res
+  origins_res = _decode_overlay_origins(raw_origins)
+  if isinstance(origins_res, Err):
+    return origins_res
+
+  return Ok(
+    make_knowledge_overlay(
+      operations=ops_res.value,
+      tier_ranks=ranks_res.value,
+      framework_traits=traits_res.value,
+      aliases=aliases_res.value,
+      patterns=patterns_res.value,
+      test_templates=templates_res.value,
+      key_origins=origins_res.value,
+    )
+  )
+
+
+KNOWLEDGE_OVERLAY_JSON_CODEC: JsonCodec[KnowledgeOverlay] = Codec(
+  encode=_encode_knowledge_overlay,
+  decode=_decode_knowledge_overlay,
+)
+
+
+def decode_json_text(
+  codec: JsonCodec[_CodecValT],
+  raw_text: str,
+) -> Result[IrCodecDecodeError, _CodecValT]:
+  """Parse ``raw_text`` as JSON and decode via ``codec`` into ``Result[IrCodecDecodeError, _CodecValT]``.
+
+  Args:
+      codec: Lawful ``JsonCodec[_CodecValT]`` witness.
+      raw_text: Raw UTF-8 JSON string.
+
+  Returns:
+      ``Ok(_CodecValT)`` on success or ``Err(IrCodecDecodeError)`` on syntax/schema failure.
+  """
+  try:
+    wire: JsonValue = json.loads(raw_text)
+  except (json.JSONDecodeError, ValueError, TypeError) as exc:
+    return Err(
+      IrCodecDecodeError(
+        codec_error=CodecError(
+          path=(),
+          expected="valid JSON text",
+          actual_description="malformed JSON",
+          message=str(exc),
+        )
+      )
+    )
+  decoded = codec.decode(wire)
+  if isinstance(decoded, Err):
+    return Err(IrCodecDecodeError(codec_error=decoded.error))
+  return decoded
+
+
+def decode_json_path(
+  codec: JsonCodec[_CodecValT],
+  path: Path,
+) -> Result[IrCodecDecodeError, _CodecValT]:
+  """Read UTF-8 JSON file ``path`` and decode via ``codec`` into ``Result[IrCodecDecodeError, _CodecValT]``.
+
+  Args:
+      codec: Lawful ``JsonCodec[_CodecValT]`` witness.
+      path: Filesystem path to read.
+
+  Returns:
+      ``Ok(_CodecValT)`` on success or ``Err(IrCodecDecodeError)`` on I/O, syntax, or schema failure.
+  """
+  try:
+    with open(path, "r", encoding="utf-8") as handle:
+      raw_text = handle.read()
+  except OSError as exc:
+    return Err(
+      IrCodecDecodeError(
+        codec_error=CodecError(
+          path=(str(path),),
+          expected="readable JSON file",
+          actual_description="OSError",
+          message=str(exc),
+        )
+      )
+    )
+  res = decode_json_text(codec, raw_text)
+  if isinstance(res, Err):
+    return Err(IrCodecDecodeError(codec_error=res.error.codec_error.prepend_path(path.name)))
+  return res
+
+
+def encode_json_text(
+  codec: JsonCodec[_CodecValT],
+  value: _CodecValT,
+  *,
+  indent: int | None = 2,
+  sort_keys: bool = True,
+) -> str:
+  """Encode ``value`` through ``codec`` and serialize to deterministic JSON text.
+
+  Args:
+      codec: Lawful ``JsonCodec[_CodecValT]`` witness.
+      value: Domain value to encode.
+      indent: Optional JSON indentation spaces (default: ``2``).
+      sort_keys: Whether object keys are lexicographically sorted (default: ``True``).
+
+  Returns:
+      Serialized JSON string.
+  """
+  wire = codec.encode(value)
+  return json.dumps(wire, indent=indent, sort_keys=sort_keys)
+
+
+def encode_json_path(
+  codec: JsonCodec[_CodecValT],
+  path: Path,
+  value: _CodecValT,
+  *,
+  indent: int | None = 2,
+  sort_keys: bool = True,
+) -> Result[IrCodecDecodeError, None]:
+  """Encode ``value`` through ``codec`` and write deterministic UTF-8 JSON to ``path``.
+
+  Args:
+      codec: Lawful ``JsonCodec[_CodecValT]`` witness.
+      path: Destination filesystem path.
+      value: Domain value to encode.
+      indent: Optional JSON indentation spaces (default: ``2``).
+      sort_keys: Whether object keys are lexicographically sorted (default: ``True``).
+
+  Returns:
+      ``Ok(None)`` on write success or ``Err(IrCodecDecodeError)`` on I/O failure.
+  """
+  rendered = encode_json_text(codec, value, indent=indent, sort_keys=sort_keys) + "\n"
+  try:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(rendered, encoding="utf-8")
+  except OSError as exc:
+    return Err(
+      IrCodecDecodeError(
+        codec_error=CodecError(
+          path=(str(path),),
+          expected="writable JSON file",
+          actual_description="OSError",
+          message=str(exc),
+        )
+      )
+    )
+  return Ok(None)
+
+
 __all__ = [
+  "FRAMEWORK_TRAITS_JSON_CODEC",
+  "JSON_OBJECT_CODEC",
+  "JSON_VALUE_IDENTITY_CODEC",
+  "KNOWLEDGE_OVERLAY_JSON_CODEC",
   "KNOWLEDGE_OVERLAY_MONOID",
   "KNOWLEDGE_OVERLAY_SEMIGROUP",
+  "ODL_CATALOG_JSON_CODEC",
+  "OPERATION_DEF_JSON_CODEC",
   "ORD_OVERLAY_RANK",
+  "SEMANTICS_FILE_JSON_CODEC",
   "TRAIT_OVERLAY_SEMIGROUP",
   "KnowledgeOverlay",
   "OverlayRank",
   "canonicalize_framework_traits",
+  "decode_json_path",
+  "decode_json_text",
+  "encode_json_path",
+  "encode_json_text",
   "fold_overlays",
   "make_knowledge_overlay",
   "merge_plugin_traits",
   "merge_structural_traits",
   "overlay_from_spoke_dict",
   "overlay_from_tier_dict",
+  "pydantic_model_json_codec",
 ]

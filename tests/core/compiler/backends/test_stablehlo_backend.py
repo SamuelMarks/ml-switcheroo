@@ -1,6 +1,7 @@
 """Test suite for stablehlo backend."""
 
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.mlir_printer import MlirPrinter
 from ml_switcheroo.core.compiler.backends.stablehlo import StableHloBackend
@@ -19,6 +20,7 @@ def test_stablehlo_backend() -> None:
       """Initialize empty semantics manager without disk hydration."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Execute `get_definition` on `MockSemantics` for stablehlo backend tests.
 
@@ -77,6 +79,7 @@ def test_mlir_printer() -> None:
   class DummyNode(MlirNode):
     """Test double `DummyNode` implementing `to_text` for stablehlo backend tests."""
 
+    @override
     def to_text(self) -> str:
       """Execute `to_text` on `DummyNode` for stablehlo backend tests.
 

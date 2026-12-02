@@ -6,6 +6,7 @@ runtime, RNG, device, or checkpoint stubs.
 """
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.core.html.parser import HtmlParser
@@ -52,6 +53,7 @@ class HtmlDSLAdapter(
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return `DialectCapabilities` declaring `html_dsl` namespace imports and custom HTML parser.
 
@@ -60,6 +62,7 @@ class HtmlDSLAdapter(
     """
     return DialectCapabilities(python_imports=self, custom_syntax=self)
 
+  @override
   def create_parser(self, code: str) -> HtmlParser:
     """Create an `HtmlParser` instance for raw HTML Grid DSL markup.
 
@@ -72,6 +75,7 @@ class HtmlDSLAdapter(
     return HtmlParser(code)
 
   @property
+  @override
   def import_alias(self) -> tuple[str, str]:
     """Get canonical import alias for the `html_dsl` CST namespace.
 
@@ -81,6 +85,7 @@ class HtmlDSLAdapter(
     return "html_dsl", "dsl"
 
   @property
+  @override
   def import_namespaces(self) -> dict[str, dict[str, str] | ImportConfig]:
     """Get namespace configuration for `html_dsl`.
 
@@ -90,6 +95,7 @@ class HtmlDSLAdapter(
     return {"html_dsl": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="dsl")}
 
   @property
+  @override
   def declared_magic_args(self) -> list[str]:
     """Get declared magic arguments for `html_dsl`.
 
@@ -99,6 +105,7 @@ class HtmlDSLAdapter(
     return []
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Get semantic tiers supported by the HTML Grid DSL.
 
@@ -108,6 +115,7 @@ class HtmlDSLAdapter(
     return [SemanticTier.NEURAL]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Get structural traits for `html_dsl.Module`.
 
@@ -122,6 +130,7 @@ class HtmlDSLAdapter(
     )
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Get plugin traits for the HTML DSL adapter.
 
@@ -131,6 +140,7 @@ class HtmlDSLAdapter(
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Retrieve standard operator and layer mapping definitions for HTML DSL.
 
@@ -148,6 +158,7 @@ class HtmlDSLAdapter(
     return defs
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Retrieve inline specifications for custom DSL operators.
 
@@ -156,6 +167,7 @@ class HtmlDSLAdapter(
     """
     return {}
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Retrieve documentation URLs for HTML DSL operators.
 
@@ -167,6 +179,7 @@ class HtmlDSLAdapter(
     """
     return None
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Retrieve example snippets categorized by semantic tier.
 

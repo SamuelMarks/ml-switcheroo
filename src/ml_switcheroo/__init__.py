@@ -1,21 +1,19 @@
 """ml-switcheroo Package.
 
-A deterministic AST transpiler for converting Deep Learning models between
-frameworks (e.g., PyTorch -> JAX/Flax).
+A deterministic AST transpiler and verified compiler for converting Deep Learning models
+between frameworks and hardware targets (e.g., PyTorch -> JAX/Flax/MLX/StableHLO/WebGPU).
 
-This package exposes the core compilation engine and configuration utilities
-for programmatic usage.
+This package exposes the core compilation engine, algebraic domain errors, validated
+identifier smart constructors, and configuration utilities for programmatic usage.
 
 Usage:
     Simple String Conversion::
 
         import ml_switcheroo as mls
-        # Auto-detects defaults based on installed libraries (e.g. Torch -> JAX)
         code = "y = torch.abs(x)"
         result = mls.convert(code)
         print(result)
 
-        # Explicit conversion
         result = mls.convert(code, source="torch", target="jax")
 
     Advanced Usage (AST Engine)::
@@ -42,7 +40,57 @@ from ml_switcheroo.config import (
   RuntimeConfigOverrides,
 )
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
+from ml_switcheroo.errors import (
+  SWITCHEROO_DOMAIN_ERROR_EQ,
+  SWITCHEROO_DOMAIN_ERROR_PRETTY,
+  BatchDomainFault,
+  CliConfigurationFault,
+  CompilerDomainFault,
+  CstSyntaxFault,
+  DialectCapabilityFault,
+  IrDomainFault,
+  OnnxIngestionFault,
+  PluginExecutionFault,
+  SemanticLookupFault,
+  SnapshotDomainFault,
+  SwitcherooDomainError,
+  VerificationDivergenceFault,
+  WeightConversionFault,
+  fold_switcheroo_error,
+  format_switcheroo_error,
+)
+from ml_switcheroo.exceptions import raise_switcheroo_boundary, to_switcheroo_exception
 from ml_switcheroo.semantics.manager import SemanticsManager
+from ml_switcheroo.types import (
+  AbstractOpId,
+  ApiPath,
+  CategoryName,
+  CompilerBackendKey,
+  DomainName,
+  FrameworkId,
+  NodeId,
+  OpName,
+  PassName,
+  PluginName,
+  Sha256Hex,
+  SnapshotVersion,
+  SsaValueName,
+  SymbolPath,
+  parse_abstract_op_id,
+  parse_api_path,
+  parse_category_name,
+  parse_compiler_backend_key,
+  parse_domain_name,
+  parse_framework_id,
+  parse_node_id,
+  parse_op_name,
+  parse_pass_name,
+  parse_plugin_name,
+  parse_sha256_hex,
+  parse_snapshot_version,
+  parse_ssa_name,
+  parse_symbol_path,
+)
 
 __version__ = "0.0.6"
 
@@ -101,7 +149,6 @@ def convert(
 
   Raises:
       ValueError: If the conversion fails (e.g. syntax errors or strict mode violations).
-
   """
   opts = options if options is not None else ConvertOptions()
   config: RuntimeConfig = RuntimeConfig.load(
@@ -123,22 +170,70 @@ def convert(
   result: ConversionResult = engine.run(code)
 
   if not result.success:
-    error_msg: str = "\n".join(result.errors)
-    raise ValueError(f"Transpilation failed:\n{error_msg}")
+    nl = chr(10)
+    error_msg: str = nl.join(result.errors)
+    raise ValueError(f"Transpilation failed:{nl}{error_msg}")
 
   return result.code
 
 
 __all__: list[str] = [
+  "SWITCHEROO_DOMAIN_ERROR_EQ",
+  "SWITCHEROO_DOMAIN_ERROR_PRETTY",
   "ASTEngine",
+  "AbstractOpId",
+  "ApiPath",
+  "BatchDomainFault",
+  "CategoryName",
+  "CliConfigurationFault",
+  "CompilerBackendKey",
+  "CompilerDomainFault",
   "ConversionMode",
   "ConversionResult",
   "ConvertOptions",
+  "CstSyntaxFault",
+  "DialectCapabilityFault",
+  "DomainName",
   "ExecutionBackend",
+  "FrameworkId",
+  "IrDomainFault",
+  "NodeId",
+  "OnnxIngestionFault",
+  "OpName",
   "OptimizationLevel",
+  "PassName",
+  "PluginExecutionFault",
+  "PluginName",
   "RuntimeConfig",
   "RuntimeConfigOverrides",
+  "SemanticLookupFault",
   "SemanticsManager",
+  "Sha256Hex",
+  "SnapshotDomainFault",
+  "SnapshotVersion",
+  "SsaValueName",
+  "SwitcherooDomainError",
+  "SymbolPath",
+  "VerificationDivergenceFault",
+  "WeightConversionFault",
   "__version__",
   "convert",
+  "fold_switcheroo_error",
+  "format_switcheroo_error",
+  "parse_abstract_op_id",
+  "parse_api_path",
+  "parse_category_name",
+  "parse_compiler_backend_key",
+  "parse_domain_name",
+  "parse_framework_id",
+  "parse_node_id",
+  "parse_op_name",
+  "parse_pass_name",
+  "parse_plugin_name",
+  "parse_sha256_hex",
+  "parse_snapshot_version",
+  "parse_ssa_name",
+  "parse_symbol_path",
+  "raise_switcheroo_boundary",
+  "to_switcheroo_exception",
 ]

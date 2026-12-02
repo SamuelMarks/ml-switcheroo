@@ -1,5 +1,7 @@
 """Test suite for rdna printer."""
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backends.rdna.printer import RdnaPrinter
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaComment,
@@ -17,6 +19,7 @@ from ml_switcheroo.core.compiler.frontends.rdna.cst import RdnaLabel as Label
 class CustomRdnaNode(RdnaNode):
   """Stub `RdnaNode` subclass implementing `to_text` for RDNA printer tests."""
 
+  @override
   def to_text(self) -> str:
     """Execute `to_text` on `CustomRdnaNode` for RDNA printer tests.
 

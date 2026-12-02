@@ -5,7 +5,21 @@ Provides passes to:
 2. De-fuse a QKV projection back into separate Q, K, V projections.
 """
 
-from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode, PartitionSpec
+import typing
+
+from ml_switcheroo.core.compiler.ir import (
+  GraphTransformPass,
+  LogicalEdge,
+  LogicalGraph,
+  LogicalNode,
+  PartitionSpec,
+  PassExecutionError,
+  ProvenGraph,
+  Result,
+  run_proven_graph_pass,
+)
+
+_PhaseT = typing.TypeVar("_PhaseT")
 
 
 class QKVFusionPass:
@@ -70,6 +84,17 @@ class QKVFusionPass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply QKV fusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="qkv_fusion", apply=self.apply))
+
 
 class QKVDefusionPass:
   """Split a qkv_proj node into separate q_proj, k_proj, and v_proj nodes."""
@@ -129,3 +154,14 @@ class QKVDefusionPass:
       return LogicalGraph(name=graph.name, nodes=new_nodes, edges=new_edges, mesh=graph.mesh)
 
     return graph
+
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply QKV defusion purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="qkv_defusion", apply=self.apply))

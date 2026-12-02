@@ -6,6 +6,9 @@ handling variadic arguments and renaming.
 
 import typing
 
+from ml_switcheroo_compiler.contracts.iso import CheckedIso, invert_checked_iso
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, InvariantViolationFault, ShapeDTypeFault
+from ml_switcheroo_ir import Err, Ok, Result
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, ParameterDef
@@ -159,3 +162,135 @@ class ArgumentUnpacker:
     if variant is None or not variant.args:
       return dict(abstract_kwargs)
     return self.unpack(abstract_kwargs, variant)
+
+
+def build_argument_checked_iso(
+  variant: FrameworkVariant,
+) -> CheckedIso[dict[str, ArgVal], dict[str, ArgVal]]:
+  """Construct a ``CheckedIso[dict[str, ArgVal], dict[str, ArgVal]]`` for parameter name bijection.
+
+  Args:
+      variant: ``FrameworkVariant`` defining injective ``args`` parameter mappings.
+
+  Returns:
+      ``CheckedIso`` mapping framework kwargs `<->` canonical standard kwargs.
+  """
+  packer = ArgumentPacker()
+  unpacker = ArgumentUnpacker()
+  allowed_src = {str(fw_name) for fw_name in (variant.args or {}).values() if fw_name is not None}
+  allowed_std = {std_name for std_name, fw_name in (variant.args or {}).items() if fw_name is not None}
+
+  def _to_std(src_kwargs: dict[str, ArgVal]) -> Result[CompilerDomainError, dict[str, ArgVal]]:
+    """Pack ``src_kwargs`` into standard kwargs, rejecting unmapped parameter keys.
+
+    Args:
+        src_kwargs: Framework-specific keyword arguments.
+
+    Returns:
+        ``Ok(abstract_kwargs)`` or ``Err(InvariantViolationFault)``.
+    """
+    unknown = sorted(set(src_kwargs.keys()) - allowed_src)
+    if unknown:
+      return Err(
+        InvariantViolationFault(
+          subsystem="arguments.pack",
+          invariant="known_source_keys",
+          context=f"Unmapped source parameter keys: {unknown}",
+        )
+      )
+    return Ok(packer.pack(src_kwargs, variant))
+
+  def _from_std(std_kwargs: dict[str, ArgVal]) -> Result[CompilerDomainError, dict[str, ArgVal]]:
+    """Unpack ``std_kwargs`` into framework kwargs, rejecting unmapped standard keys.
+
+    Args:
+        std_kwargs: Canonical standard keyword arguments.
+
+    Returns:
+        ``Ok(target_kwargs)`` or ``Err(InvariantViolationFault)``.
+    """
+    unknown = sorted(set(std_kwargs.keys()) - allowed_std)
+    if unknown:
+      return Err(
+        InvariantViolationFault(
+          subsystem="arguments.unpack",
+          invariant="known_std_keys",
+          context=f"Unmapped abstract parameter keys: {unknown}",
+        )
+      )
+    return Ok(unpacker.unpack(std_kwargs, variant))
+
+  return CheckedIso(to_target=_to_std, from_target=_from_std)
+
+
+def build_axis_permutation_iso(perm: tuple[int, ...]) -> CheckedIso[tuple[int, ...], tuple[int, ...]]:
+  """Construct a lawful ``CheckedIso[tuple[int, ...], tuple[int, ...]]`` for an axis permutation ``perm``.
+
+  Args:
+      perm: Valid permutation of ``tuple(range(len(perm)))``.
+
+  Returns:
+      ``CheckedIso`` permuting and un-permuting shape/axis tuples of rank ``len(perm)``.
+
+  Raises:
+      ValueError: If ``perm`` is not a bijection of ``range(len(perm))``.
+  """
+  rank = len(perm)
+  if sorted(perm) != list(range(rank)):
+    raise ValueError(f"Expected valid axis permutation of range({rank}), got {perm}.")
+  inv = [0] * rank
+  for out_idx, in_idx in enumerate(perm):
+    inv[in_idx] = out_idx
+  inv_perm = tuple(inv)
+
+  def _forward(shape: tuple[int, ...]) -> Result[CompilerDomainError, tuple[int, ...]]:
+    """Permute ``shape`` by ``perm``.
+
+    Args:
+        shape: Input dimension tuple of rank ``rank``.
+
+    Returns:
+        ``Ok(permuted_shape)`` or ``Err(ShapeDTypeFault)``.
+    """
+    if len(shape) != rank:
+      return Err(
+        ShapeDTypeFault(
+          node_id=None,
+          op_type=None,
+          expected=f"rank-{rank}",
+          actual=f"rank-{len(shape)}",
+          reason=f"Expected rank {rank} for permutation {perm}, got {shape}.",
+        )
+      )
+    return Ok(tuple(shape[i] for i in perm))
+
+  def _backward(shape: tuple[int, ...]) -> Result[CompilerDomainError, tuple[int, ...]]:
+    """Un-permute ``shape`` by ``inv_perm``.
+
+    Args:
+        shape: Permuted dimension tuple of rank ``rank``.
+
+    Returns:
+        ``Ok(original_shape)`` or ``Err(ShapeDTypeFault)``.
+    """
+    if len(shape) != rank:
+      return Err(
+        ShapeDTypeFault(
+          node_id=None,
+          op_type=None,
+          expected=f"rank-{rank}",
+          actual=f"rank-{len(shape)}",
+          reason=f"Expected rank {rank} for inverse permutation {inv_perm}, got {shape}.",
+        )
+      )
+    return Ok(tuple(shape[i] for i in inv_perm))
+
+  return CheckedIso(to_target=_forward, from_target=_backward)
+
+
+NCHW_TO_NHWC_SHAPE_ISO: CheckedIso[tuple[int, ...], tuple[int, ...]] = build_axis_permutation_iso((0, 2, 3, 1))
+NHWC_TO_NCHW_SHAPE_ISO: CheckedIso[tuple[int, ...], tuple[int, ...]] = invert_checked_iso(NCHW_TO_NHWC_SHAPE_ISO)
+OIHW_TO_HWIO_WEIGHT_SHAPE_ISO: CheckedIso[tuple[int, ...], tuple[int, ...]] = build_axis_permutation_iso((2, 3, 1, 0))
+HWIO_TO_OIHW_WEIGHT_SHAPE_ISO: CheckedIso[tuple[int, ...], tuple[int, ...]] = invert_checked_iso(
+  OIHW_TO_HWIO_WEIGHT_SHAPE_ISO
+)

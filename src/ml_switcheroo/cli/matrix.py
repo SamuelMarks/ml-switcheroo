@@ -137,6 +137,17 @@ class CompatibilityMatrix:
 
     self.console.print(table)
 
+  def render_monadic(self) -> "CompileM[None, list[dict[str, str]], SwitcherooDomainError]":
+    """Render the compatibility matrix table and return structured rows inside ``CompileM``.
+
+    Returns:
+        ``CompileM[None, list[dict[str, str]], SwitcherooDomainError]`` yielding the rendered matrix rows.
+    """
+    from ml_switcheroo.core.monad import CompileM
+
+    self.render()
+    return CompileM.pure(self.get_json())
+
   def _get_status_icon(self, variant_info: FrameworkVariant | typing.Mapping[str, JsonValue] | None) -> str:
     """Determine the visual status icon for a mapping entry.
 
@@ -160,3 +171,8 @@ class CompatibilityMatrix:
       return "🧩"
 
     return "✅"
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError

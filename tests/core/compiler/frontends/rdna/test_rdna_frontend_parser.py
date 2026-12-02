@@ -2,6 +2,7 @@
 
 import pytest
 from lark import Token
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaComment,
@@ -273,6 +274,7 @@ def test_rdna_tokenize_lexer_state_variants() -> None:
   class ObjWithoutText:
     """Sentinel `ObjWithoutText` fixture class used in RDNA frontend parser tests."""
 
+    @override
     def __str__(self) -> str:
       """Return string representation.
 

@@ -6,18 +6,28 @@ import json
 from pathlib import Path
 
 import pytest
+from ml_switcheroo_ir import Err, Ok
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
+from ml_switcheroo.exceptions import ConfigurationError, SnapshotLoadError
 from ml_switcheroo.semantics.file_loader import KnowledgeBaseLoader
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.semantics.merging import merge_frameworks, reduce_knowledge_overlays
 from ml_switcheroo.semantics.overlay_monoid import (
+  JSON_OBJECT_CODEC,
+  KNOWLEDGE_OVERLAY_JSON_CODEC,
   KNOWLEDGE_OVERLAY_MONOID,
+  ODL_CATALOG_JSON_CODEC,
+  SEMANTICS_FILE_JSON_CODEC,
   TRAIT_OVERLAY_SEMIGROUP,
   OverlayRank,
   canonicalize_framework_traits,
+  decode_json_path,
+  decode_json_text,
+  encode_json_path,
+  encode_json_text,
   fold_overlays,
   make_knowledge_overlay,
   merge_plugin_traits,
@@ -32,7 +42,40 @@ from ml_switcheroo.semantics.schema import (
   PluginTraits,
   StructuralTraits,
 )
-from ml_switcheroo.types import make_abstract_op_id, make_framework_key
+from ml_switcheroo.types import (
+  AbstractOpId,
+  FrameworkId,
+  parse_abstract_op_id,
+  parse_framework_id,
+)
+
+
+def _op_id(raw: str) -> AbstractOpId:
+  """Unwrap `parse_abstract_op_id(raw)` in unit tests.
+
+  Args:
+      raw: Valid operation identifier string.
+
+  Returns:
+      Validated `AbstractOpId`.
+  """
+  res = parse_abstract_op_id(raw)
+  assert isinstance(res, Ok)
+  return res.value
+
+
+def _fw_id(raw: str) -> FrameworkId:
+  """Unwrap `parse_framework_id(raw)` in unit tests.
+
+  Args:
+      raw: Valid framework identifier string.
+
+  Returns:
+      Validated `FrameworkId`.
+  """
+  res = parse_framework_id(raw)
+  assert isinstance(res, Ok)
+  return res.value
 
 
 def test_structural_and_plugin_traits_granular_merge() -> None:
@@ -218,13 +261,18 @@ def test_knowledge_overlay_monoid_conflict_and_identity() -> None:
   assert fold_overlays([ov_math, ov_neural, ov_spoke]) == lhs_assoc
   assert reduce_knowledge_overlays([ov_math, ov_neural, ov_spoke]) == lhs_assoc
 
-  sig_id = make_abstract_op_id("Sigmoid")
+  sig_id = _op_id("Sigmoid")
   assert lhs_assoc.key_origins[sig_id] == SemanticTier.NEURAL.value
   assert lhs_assoc.operations[sig_id].description == "Neural sigmoid"
   assert set(lhs_assoc.operations[sig_id].variants.keys()) == {"numpy", "torch", "jax"}
   assert len(lhs_assoc.patterns) == 2
-  assert make_framework_key("numpy") in lhs_assoc.aliases
-  assert make_framework_key("torch") in lhs_assoc.aliases
+  assert _fw_id("numpy") in lhs_assoc.aliases
+  assert _fw_id("torch") in lhs_assoc.aliases
+
+  with pytest.raises(ConfigurationError):
+    make_knowledge_overlay(operations={"": op_math})
+  with pytest.raises(SnapshotLoadError):
+    make_knowledge_overlay(framework_traits={"bad fw!": FrameworkTraits()})
 
 
 def test_overlay_parsers_and_loader_reductions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -239,6 +287,7 @@ def test_overlay_parsers_and_loader_reductions(tmp_path: Path, monkeypatch: pyte
       "__frameworks__": {
         "torch": {"alias": {"module": "torch", "name": "torch"}},
         "bad_fw": {"tiers": ["invalid_tier_xyz"]},
+        "bad fw!": {"alias": {"module": "x", "name": "x"}},
         "non_map": 123,
       },
       "__patterns__": [
@@ -249,12 +298,13 @@ def test_overlay_parsers_and_loader_reductions(tmp_path: Path, monkeypatch: pyte
       "ValidOp": {"std_args": ["x"], "variants": {"torch": {"api": "torch.abs"}}},
       "DirectModel": OperationDef(operation="", std_args=["x"], variants={}),
       "InvalidOp": {"op_type": "not_valid_op_type"},
+      "   ": {"std_args": ["x"], "variants": {}},
       "NonMapOp": 42,
     },
     SemanticTier.ARRAY_API,
   )
-  assert make_abstract_op_id("ValidOp") in tier_ov.operations
-  assert make_abstract_op_id("DirectModel") in tier_ov.operations
+  assert _op_id("ValidOp") in tier_ov.operations
+  assert _op_id("DirectModel") in tier_ov.operations
   assert len(tier_ov.patterns) == 1
 
   assert (
@@ -266,6 +316,7 @@ def test_overlay_parsers_and_loader_reductions(tmp_path: Path, monkeypatch: pyte
   )
 
   assert overlay_from_spoke_dict({"mappings": {}}, "unparseable.json") == KNOWLEDGE_OVERLAY_MONOID.empty()
+  assert overlay_from_spoke_dict({"__framework__": "bad fw!"}, "ignored.json") == KNOWLEDGE_OVERLAY_MONOID.empty()
   assert (
     overlay_from_spoke_dict({"__framework__": "jax", "templates": {}, "mappings": "bad"}, "ignored.json")
     == KNOWLEDGE_OVERLAY_MONOID.empty()
@@ -278,14 +329,15 @@ def test_overlay_parsers_and_loader_reductions(tmp_path: Path, monkeypatch: pyte
       "mappings": {
         "abs": {"api": "jnp.abs"},
         "Conv2d": None,
+        "   ": {"api": "jnp.bad"},
         "BadVariant": {"transformation_type": "infix", "operator": None},
         "ScalarBad": 99,
       },
     },
     "jax_v0.4.json",
   )
-  assert make_abstract_op_id("abs") in spoke_ov.operations
-  assert make_abstract_op_id("Conv2d") in spoke_ov.operations
+  assert _op_id("abs") in spoke_ov.operations
+  assert _op_id("Conv2d") in spoke_ov.operations
 
   spoke_bad_fw = overlay_from_spoke_dict(
     {"__framework__": "mlx", "framework": {"tiers": ["invalid_tier_xyz"]}, "mappings": {}},
@@ -333,7 +385,7 @@ variants:
 
   mgr = SemanticsManager.empty()
   reduced_file_ov = KnowledgeBaseLoader(mgr).load_reduced_overlay()
-  abs_id = make_abstract_op_id("Abs")
+  abs_id = _op_id("Abs")
   assert abs_id in reduced_file_ov.operations
   assert set(reduced_file_ov.operations[abs_id].variants.keys()) == {"torch", "jax"}
 
@@ -349,3 +401,61 @@ variants:
   monkeypatch.setattr("ml_switcheroo.semantics.registry_loader.available_frameworks", lambda: ["ghost_missing_fw"])
   monkeypatch.setattr("ml_switcheroo.semantics.registry_loader.get_adapter", lambda _name: None)
   assert RegistryLoader(mgr).build_registry_overlay() == KNOWLEDGE_OVERLAY_MONOID.empty()
+
+
+def test_overlay_and_semantics_json_codecs_roundtrip_and_errors(tmp_path: Path) -> None:
+  """Verify `KNOWLEDGE_OVERLAY_JSON_CODEC`, `SEMANTICS_FILE_JSON_CODEC`, and file/text codec helpers.
+
+  Args:
+      tmp_path: Temporary directory fixture.
+  """
+  ov = make_knowledge_overlay(
+    operations={
+      "Abs": OperationDef(operation="Abs", std_args=["x"], variants={"torch": FrameworkVariant(api="torch.abs")})
+    },
+    tier_ranks={"Abs": OverlayRank(tier=SemanticTier.ARRAY_API, explicit_overlay=True, arity=1)},
+    framework_traits={"torch": FrameworkTraits(alias=FrameworkAlias(module="torch", name="torch"))},
+    aliases={"jax": FrameworkAlias(module="jax.numpy", name="jnp")},
+    patterns=(PatternDef(name="P", sequence=["A", "B"], replace_with="AB"),),
+    test_templates={"torch": {"import": "import torch"}},
+    key_origins={"Abs": "array"},
+  )
+  ov_text = encode_json_text(KNOWLEDGE_OVERLAY_JSON_CODEC, ov)
+  ov_roundtrip = decode_json_text(KNOWLEDGE_OVERLAY_JSON_CODEC, ov_text)
+  assert ov_roundtrip == Ok(ov)
+
+  ov_file = tmp_path / "sub" / "overlay.json"
+  assert encode_json_path(KNOWLEDGE_OVERLAY_JSON_CODEC, ov_file, ov) == Ok(None)
+  assert decode_json_path(KNOWLEDGE_OVERLAY_JSON_CODEC, ov_file) == Ok(ov)
+
+  # I/O failure on directory path for both decode_json_path and encode_json_path
+  dir_target = tmp_path / "is_a_dir"
+  dir_target.mkdir()
+  sample_obj: dict[str, JsonValue] = {"a": 1}
+  assert isinstance(decode_json_path(JSON_OBJECT_CODEC, dir_target), Err)
+  assert isinstance(encode_json_path(JSON_OBJECT_CODEC, dir_target, sample_obj), Err)
+  assert isinstance(decode_json_text(JSON_OBJECT_CODEC, "{bad"), Err)
+
+  # Exhaustively exercise error branches in KNOWLEDGE_OVERLAY_JSON_CODEC.decode
+  bad_cases: list[JsonValue] = [
+    [],
+    {"operations": []},
+    {"operations": {"": {}}},
+    {"operations": {"Abs": "not_an_op"}},
+    {"tier_ranks": {"": {}}},
+    {"tier_ranks": {"Abs": {"tier": "not_a_tier"}}},
+    {"tier_ranks": {"Abs": {"tier": "array", "explicit_overlay": "no", "arity": 1}}},
+    {"framework_traits": {"bad fw!": {}}},
+    {"framework_traits": {"torch": {"tiers": ["not_a_tier"]}}},
+    {"aliases": {"bad fw!": {}}},
+    {"aliases": {"torch": "not_an_alias"}},
+    {"patterns": ["not_a_pattern"]},
+    {"test_templates": {"bad fw!": {}}},
+    {"key_origins": {"": "array"}},
+    {"key_origins": {"Abs": 123}},
+  ]
+  for bad_wire in bad_cases:
+    assert isinstance(KNOWLEDGE_OVERLAY_JSON_CODEC.decode(bad_wire), Err)
+
+  assert isinstance(SEMANTICS_FILE_JSON_CODEC.decode([]), Err)
+  assert isinstance(ODL_CATALOG_JSON_CODEC.decode({"Abs": {"operation": "Abs"}}), Ok)

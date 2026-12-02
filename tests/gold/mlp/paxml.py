@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import activations, linears
+from typing_extensions import override
 
 
 class MLP(base_layer.BaseLayer):
@@ -12,6 +13,7 @@ class MLP(base_layer.BaseLayer):
   hidden_features = 0
   out_features = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child("fc1", linears.Linear.HParams(input_dims=self.in_features, output_dims=self.hidden_features))

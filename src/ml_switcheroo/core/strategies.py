@@ -9,6 +9,36 @@ from __future__ import annotations
 
 import dataclasses
 import typing
+from collections.abc import Mapping, Sequence
+
+from ml_switcheroo_ir import (
+  DimensionType,
+  Err,
+  Ok,
+  Result,
+  ShapeUnificationError,
+  TensorShape,
+)
+from ml_switcheroo_ir.shapes import (
+  POLYNOMIAL_RING,
+  POLYNOMIAL_SEMIRING,
+  Polynomial,
+  ShapeMismatchError,
+  SymbolicConstraintTracker,
+  SymbolicSolver,
+  SymConst,
+  SymExpr,
+  SymInt,
+  SymNode,
+  broadcast_shapes_result,
+  is_sym_expr,
+  parse_symbolic_expr_result,
+  poly_from_sym_expr,
+  poly_to_symnode,
+  substitute_sym_expr,
+  sym_expr_simplify,
+)
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.conversion_result import ConversionResult
@@ -192,6 +222,7 @@ def _run_sub_engine_hop(
 class IntermediateMlirStrategy(PipelineStrategy):
   """Strategy for `intermediate='mlir'` and `intermediate='stablehlo'` multi-hop roundtrips."""
 
+  @override
   def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the engine requests an MLIR or StableHLO intermediate bridge.
 
@@ -207,6 +238,7 @@ class IntermediateMlirStrategy(PipelineStrategy):
       and engine.target not in ("mlir", "stablehlo")
     )
 
+  @override
   def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
     """Sequence `Source -> Intermediate -> Target` via `CompileM.and_then` without losing hop-1 warnings.
 
@@ -281,6 +313,7 @@ class IntermediateMlirStrategy(PipelineStrategy):
 class VisualStrategy(PipelineStrategy):
   """Strategy for HTML, TikZ, and LaTeX visualizations."""
 
+  @override
   def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the target is a visual markup DSL (HTML, TikZ, or LaTeX).
 
@@ -292,6 +325,7 @@ class VisualStrategy(PipelineStrategy):
     """
     return engine.target in ["html", "tikz", "latex_dsl"]
 
+  @override
   def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
     """Execute the compiler graph pipeline inside `CompileM` to render visual markup.
 
@@ -311,6 +345,7 @@ class VisualStrategy(PipelineStrategy):
 class MlirCompilationStrategy(PipelineStrategy):
   """Strategy for MLIR and StableHLO targets."""
 
+  @override
   def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the target is MLIR or StableHLO.
 
@@ -322,6 +357,7 @@ class MlirCompilationStrategy(PipelineStrategy):
     """
     return engine.target in ["mlir", "stablehlo"]
 
+  @override
   def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
     """Execute MLIR or StableHLO emission inside `CompileM`.
 
@@ -408,6 +444,7 @@ class MlirCompilationStrategy(PipelineStrategy):
 class IsaCompilationStrategy(PipelineStrategy):
   """Strategy for hardware assembly targets and sources (SASS, RDNA) or sharded graphs."""
 
+  @override
   def can_handle(self, engine: EngineHost) -> bool:
     """Check whether the conversion involves an ISA source/target or sharding.
 
@@ -421,6 +458,7 @@ class IsaCompilationStrategy(PipelineStrategy):
 
     return is_isa_source(engine.source) or is_isa_target(engine.target) or engine.config.enable_sharding
 
+  @override
   def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
     """Execute the compiler graph pipeline inside `CompileM` for ISA or sharded lowering.
 
@@ -457,6 +495,7 @@ class IsaCompilationStrategy(PipelineStrategy):
 class CstRewriterStrategy(PipelineStrategy):
   """Fallback strategy for high-level Python framework CST transpilation."""
 
+  @override
   def can_handle(self, engine: EngineHost) -> bool:
     """Return `True` unconditionally as the default fallback strategy.
 
@@ -469,6 +508,7 @@ class CstRewriterStrategy(PipelineStrategy):
     _ = engine
     return True
 
+  @override
   def execute_monadic(self, code: str) -> CompileM[CompileEnv, str, CompileError]:
     """Execute the high-level CST rewriter pipeline inside `CompileM`.
 
@@ -483,6 +523,307 @@ class CstRewriterStrategy(PipelineStrategy):
       .ask()
       .and_then(lambda env: lift_conversion_result(env.engine.run_rewriter_pipeline(code, env.tracer)))
     )
+
+
+def _coerce_dim_expr(dim: DimensionType) -> Result[ShapeUnificationError, SymExpr]:
+  """Convert a `DimensionType` into a closed `SymExpr` AST node or return `Err(ShapeUnificationError)`.
+
+  Args:
+      dim: Candidate dimension value (`int`, `SymExpr`, `SymInt`, or symbolic `str`).
+
+  Returns:
+      `Ok(SymExpr)` or `Err(ShapeUnificationError)`.
+  """
+  if isinstance(dim, bool):
+    return Err(ShapeUnificationError(lhs="bool", rhs="int", reason="Boolean is not a valid tensor dimension."))
+  if isinstance(dim, int):
+    return Ok(SymConst(dim))
+  if isinstance(dim, SymInt) and is_sym_expr(dim.node):
+    return Ok(dim.node)
+  if is_sym_expr(dim):
+    return Ok(dim)
+  parsed = parse_symbolic_expr_result(str(dim).strip())
+  if isinstance(parsed, Ok):
+    return Ok(parsed.value)
+  return Err(ShapeUnificationError(lhs=dim, rhs="SymExpr", reason=str(parsed.error)))
+
+
+def unify_symbolic_creation_shape(
+  raw_dims: Sequence[DimensionType],
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, tuple[DimensionType, ...]]:
+  """Canonicalize and validate symbolic tensor creation dimensions via `SymExpr` and `SymbolicSolver`.
+
+  Args:
+      raw_dims: Candidate creation shape dimensions (`zeros`, `ones`, `full`, `randn`, etc.).
+      bindings: Optional concrete variable bindings resolved via `SymbolicSolver`.
+
+  Returns:
+      `Ok(tuple[DimensionType, ...])` simplified dimensions or `Err(ShapeUnificationError)`.
+  """
+  tracker = SymbolicConstraintTracker()
+  for var_name, val in (bindings or {}).items():
+    if isinstance(val, bool) or val <= 0:
+      return Err(
+        ShapeUnificationError(
+          lhs=var_name,
+          rhs=val,
+          reason=f"Creation binding '{var_name}={val}' must be a positive integer.",
+        )
+      )
+    tracker.add_constraint(var_name, val)
+  solved = tracker.solve()
+
+  resolved: list[DimensionType] = []
+  for dim in raw_dims:
+    expr_res = _coerce_dim_expr(dim)
+    if isinstance(expr_res, Err):
+      return expr_res
+    simplified = sym_expr_simplify(substitute_sym_expr(expr_res.value, solved))
+    if isinstance(simplified, SymConst):
+      if simplified.value < 0:
+        return Err(
+          ShapeUnificationError(
+            lhs=dim,
+            rhs=0,
+            reason=f"Tensor creation dimension cannot be negative: {simplified.value}.",
+          )
+        )
+      resolved.append(simplified.value)
+    else:
+      resolved.append(simplified)
+  return Ok(tuple(resolved))
+
+
+def _compute_input_volume_poly(
+  input_shape: Sequence[DimensionType],
+  solved: dict[str, int],
+  lhs_shape: TensorShape,
+  rhs_shape: TensorShape,
+) -> Result[ShapeUnificationError, Polynomial]:
+  """Multiply symbolic input dimensions into a canonical `Polynomial` volume via `POLYNOMIAL_SEMIRING`.
+
+  Args:
+      input_shape: Source tensor shape sequence.
+      solved: Concrete symbolic variable bindings.
+      lhs_shape: Source `TensorShape` for diagnostic context.
+      rhs_shape: Target `TensorShape` for diagnostic context.
+
+  Returns:
+      `Ok(Polynomial)` representing total input elements, or `Err(ShapeUnificationError)`.
+  """
+  in_poly = POLYNOMIAL_SEMIRING.one()
+  for dim in input_shape:
+    expr_res = _coerce_dim_expr(dim)
+    if isinstance(expr_res, Err):
+      return expr_res
+    sub_expr = sym_expr_simplify(substitute_sym_expr(expr_res.value, solved))
+    p = poly_from_sym_expr(sub_expr)
+    if p is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Non-polynomial input dimension '{sub_expr}' in reshape.",
+        )
+      )
+    in_poly = POLYNOMIAL_SEMIRING.mul(in_poly, p)
+  return Ok(in_poly)
+
+
+def _safe_diag_shape(dims: Sequence[DimensionType]) -> TensorShape:
+  """Construct a diagnostic ``TensorShape`` sanitizing invalid boolean dimensions to strings.
+
+  Args:
+      dims: Candidate dimension sequence.
+
+  Returns:
+      Safe ``TensorShape`` instance for error diagnostics.
+  """
+  return TensorShape(tuple(str(d) if isinstance(d, bool) else d for d in dims))
+
+
+def _scan_target_reshape_dims(
+  target_dims: Sequence[DimensionType],
+  solved: dict[str, int],
+  lhs_shape: TensorShape,
+  rhs_shape: TensorShape,
+) -> Result[ShapeUnificationError, tuple[list[int], Polynomial, list[DimensionType]]]:
+  """Parse and accumulate non-wildcard target reshape dimensions into a `Polynomial` product.
+
+  Args:
+      target_dims: Target reshape dimension sequence.
+      solved: Concrete variable bindings map.
+      lhs_shape: Source `TensorShape` for diagnostics.
+      rhs_shape: Target `TensorShape` for diagnostics.
+
+  Returns:
+      `Ok((neg_one_indices, known_poly, simplified_targets))` or `Err(ShapeUnificationError)`.
+  """
+  neg_one_indices: list[int] = []
+  known_poly = POLYNOMIAL_SEMIRING.one()
+  simplified_targets: list[DimensionType] = []
+
+  for idx, t_dim in enumerate(target_dims):
+    expr_res = _coerce_dim_expr(t_dim)
+    if isinstance(expr_res, Err):
+      return expr_res
+    sub_expr = sym_expr_simplify(substitute_sym_expr(expr_res.value, solved))
+    if isinstance(sub_expr, SymConst) and sub_expr.value == -1:
+      neg_one_indices.append(idx)
+      simplified_targets.append(-1)
+      continue
+    if isinstance(sub_expr, SymConst) and sub_expr.value <= 0:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Invalid non-positive reshape dimension {sub_expr.value}.",
+        )
+      )
+    p = poly_from_sym_expr(sub_expr)
+    if p is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Non-polynomial target dimension '{sub_expr}' in reshape.",
+        )
+      )
+    known_poly = POLYNOMIAL_SEMIRING.mul(known_poly, p)
+    simplified_targets.append(sub_expr.value if isinstance(sub_expr, SymConst) else sub_expr)
+  return Ok((neg_one_indices, known_poly, simplified_targets))
+
+
+def unify_symbolic_reshape_dims(
+  input_shape: Sequence[DimensionType],
+  target_dims: Sequence[DimensionType],
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, tuple[DimensionType, ...]]:
+  """Unify symbolic `reshape` / `view` dimensions (including `-1` inference) via `Polynomial` algebra.
+
+  Uses `POLYNOMIAL_SEMIRING` for total element products, `Polynomial.div_exact` to infer a single
+  `-1` dimension symbolically (e.g. `(B, 3, 4)` reshaped to `(B, -1)` -> `(B, 12)` or `(2 * B, 6)`
+  reshaped to `(B, -1)` -> `(B, 12)`), and `POLYNOMIAL_RING` difference checking when all target
+  dimensions are explicit.
+
+  Args:
+      input_shape: Source tensor shape sequence.
+      target_dims: Target reshape dimension sequence (at most one `-1` wildcard).
+      bindings: Optional concrete variable bindings for `SymbolicSolver`.
+
+  Returns:
+      `Ok(tuple[DimensionType, ...])` unified target shape or `Err(ShapeUnificationError)`.
+  """
+  lhs_shape = _safe_diag_shape(input_shape)
+  rhs_shape = _safe_diag_shape(target_dims)
+  for raw_d in (*input_shape, *target_dims):
+    if isinstance(raw_d, bool):
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Boolean value {raw_d!r} is not a valid tensor dimension.",
+        )
+      )
+  solved = dict(bindings or {})
+  in_poly_res = _compute_input_volume_poly(input_shape, solved, lhs_shape, rhs_shape)
+  if isinstance(in_poly_res, Err):
+    return in_poly_res
+  in_poly = in_poly_res.value
+
+  scanned_res = _scan_target_reshape_dims(target_dims, solved, lhs_shape, rhs_shape)
+  if isinstance(scanned_res, Err):
+    return scanned_res
+  neg_one_indices, known_poly, simplified_targets = scanned_res.value
+
+  if len(neg_one_indices) > 1:
+    return Err(
+      ShapeUnificationError(
+        lhs=lhs_shape,
+        rhs=rhs_shape,
+        reason="At most one '-1' wildcard dimension is permitted in reshape.",
+      )
+    )
+
+  if len(neg_one_indices) == 1:
+    inferred_poly = in_poly.div_exact(known_poly)
+    if inferred_poly is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Input volume '{in_poly.canonical_str()}' is not divisible by '{known_poly.canonical_str()}'.",
+        )
+      )
+    inferred_node: SymNode = poly_to_symnode(inferred_poly)
+    simplified_targets[neg_one_indices[0]] = inferred_node.value if isinstance(inferred_node, SymConst) else inferred_node
+    return Ok(tuple(simplified_targets))
+
+  diff = POLYNOMIAL_RING.sub(in_poly, known_poly)
+  if not diff.is_zero():
+    if (
+      in_poly.is_const()
+      and known_poly.is_const()
+      and not SymbolicSolver.is_consistent(in_poly.get_const(), known_poly.get_const())
+    ):
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Contradictory reshape volumes: '{in_poly.canonical_str()}' vs '{known_poly.canonical_str()}'.",
+        )
+      )
+    lhs_node = poly_to_symnode(in_poly)
+    rhs_node = poly_to_symnode(known_poly)
+    tracker = SymbolicConstraintTracker()
+    try:
+      tracker.record_equality(lhs_node, rhs_node)
+    except (ShapeMismatchError, TypeError, ValueError) as exc:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=str(exc),
+        )
+      )
+    inferred_map = tracker.solve()
+    if not inferred_map:
+      return Err(
+        ShapeUnificationError(
+          lhs=lhs_shape,
+          rhs=rhs_shape,
+          reason=f"Incompatible reshape volumes: '{in_poly.canonical_str()}' vs '{known_poly.canonical_str()}'.",
+        )
+      )
+    return Ok(tuple(tracker.substitute(tuple(simplified_targets))))
+
+  return Ok(tuple(simplified_targets))
+
+
+def unify_symbolic_broadcast_shapes(
+  lhs: Sequence[DimensionType],
+  rhs: Sequence[DimensionType],
+) -> Result[ShapeUnificationError, tuple[DimensionType, ...]]:
+  """Unify two symbolic or concrete shapes under NumPy/Array-API broadcasting rules.
+
+  Args:
+      lhs: Left operand shape sequence.
+      rhs: Right operand shape sequence.
+
+  Returns:
+      `Ok(tuple[DimensionType, ...])` broadcasted shape or `Err(ShapeUnificationError)`.
+  """
+  res = broadcast_shapes_result(tuple(lhs), tuple(rhs))
+  if isinstance(res, Ok):
+    return res
+  return Err(
+    ShapeUnificationError(
+      lhs=_safe_diag_shape(lhs),
+      rhs=_safe_diag_shape(rhs),
+      reason=str(res.error),
+    )
+  )
 
 
 # Registry of strategies, order matters (Fallback should be last)
@@ -505,4 +846,7 @@ __all__ = [
   "PipelineStrategy",
   "VisualStrategy",
   "make_compile_env",
+  "unify_symbolic_broadcast_shapes",
+  "unify_symbolic_creation_shape",
+  "unify_symbolic_reshape_dims",
 ]

@@ -11,12 +11,26 @@ import importlib
 import logging
 import operator as _op
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from ml_switcheroo_ir import (
+  DimensionType,
   DType,
+  Err,
   LogicalGraph,
   LogicalNode,
+  Ok,
+  Result,
+  ShapeUnificationError,
+)
+from ml_switcheroo_ir.shapes import (
+  SymbolicConstraintTracker,
+  SymConst,
+  SymExpr,
+  is_sym_expr,
+  parse_symbolic_expr_result,
+  substitute_sym_expr,
+  sym_expr_simplify,
 )
 
 from ml_switcheroo.core.compiler.compiler_passes import ensure_compiler_and_zero_on_path
@@ -149,6 +163,51 @@ def _resolve_ir_dtype(dtype_val: str | DType | None) -> DType:
   return DType.float32
 
 
+def resolve_symbolic_shape_tuple(
+  raw_shape: Sequence[DimensionType],
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, tuple[int | SymExpr, ...]]:
+  """Parse and simplify `raw_shape` into closed `int | SymExpr` dimensions via `SymbolicSolver`.
+
+  Args:
+      raw_shape: Sequence of concrete integers, `SymExpr` nodes, or symbolic dimension strings.
+      bindings: Optional concrete dimension variable bindings.
+
+  Returns:
+      `Ok(tuple[int | SymExpr, ...])` or `Err(ShapeUnificationError)`.
+  """
+  tracker = SymbolicConstraintTracker()
+  for var_name, val in (bindings or {}).items():
+    if isinstance(val, bool) or val <= 0:
+      return Err(
+        ShapeUnificationError(
+          lhs=var_name,
+          rhs=val,
+          reason=f"Shape binding '{var_name}={val}' must be a positive integer.",
+        )
+      )
+    tracker.add_constraint(var_name, val)
+  solved = tracker.solve()
+
+  normalized: list[int | SymExpr] = []
+  for dim in raw_shape:
+    if isinstance(dim, bool):
+      return Err(ShapeUnificationError(lhs="bool", rhs="int", reason="Boolean is not a valid dimension."))
+    if isinstance(dim, int):
+      normalized.append(dim)
+      continue
+    if is_sym_expr(dim):
+      sub_expr = sym_expr_simplify(substitute_sym_expr(dim, solved))
+      normalized.append(sub_expr.value if isinstance(sub_expr, SymConst) else sub_expr)
+      continue
+    parsed = parse_symbolic_expr_result(str(dim).strip())
+    if isinstance(parsed, Err):
+      return Err(ShapeUnificationError(lhs=dim, rhs="SymExpr", reason=str(parsed.error)))
+    sub_expr = sym_expr_simplify(substitute_sym_expr(parsed.value, solved))
+    normalized.append(sub_expr.value if isinstance(sub_expr, SymConst) else sub_expr)
+  return Ok(tuple(normalized))
+
+
 def _run_shape_inference_hooks(
   graph: LogicalGraph,
   observed_shapes: typing.Mapping[str, list[int]],
@@ -169,13 +228,13 @@ def _run_shape_inference_hooks(
       run_proven_graph_pass,
     )
 
-    proven_seed: ProvenGraph[SchemaValidPhase] = ProvenGraph(
-      graph=clone_logical_graph(graph),
+    proven_seed: ProvenGraph[SchemaValidPhase] = ProvenGraph.mint(
+      clone_logical_graph(graph),
       ordered_nodes=tuple(graph.nodes.values()),
     )
     prop_res = run_proven_graph_pass(proven_seed, SHAPE_CONSTANT_PROP_PASS)
     if isinstance(prop_res, Ok):
-      updated = prop_res.value.graph
+      updated = prop_res.value.thaw()
       graph.replace_nodes(updated.nodes)
       graph.inputs = list(updated.inputs)
       graph.outputs = list(updated.outputs)
@@ -320,5 +379,6 @@ __all__ = [
   "_eval_proxy_ast_expr",
   "_resolve_ir_dtype",
   "_run_shape_inference_hooks",
+  "resolve_symbolic_shape_tuple",
   "trace_with_zero_proxy_tensors",
 ]

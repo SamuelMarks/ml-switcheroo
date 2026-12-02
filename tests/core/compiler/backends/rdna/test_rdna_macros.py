@@ -109,8 +109,7 @@ def test_rdna_macros_conv2d_linear_bias_and_all_expanders() -> None:
       out = fn(_RdnaMacroAllocator(), "node1", {"k": 3, "d_in": 10, "d_out": 10})
       assert len(out) > 0
 
-  import sys
-
+  import ml_ecosystem_snapshots.grounding.hardware as hw_mod
   import pytest
 
   from ml_switcheroo.core.compiler.backends.rdna.emitter import RdnaEmitter
@@ -118,5 +117,9 @@ def test_rdna_macros_conv2d_linear_bias_and_all_expanders() -> None:
   emitter = RdnaEmitter()
   _ = emitter.validate_instruction("v_fmac_f32")
   with pytest.MonkeyPatch.context() as mp:
-    mp.setitem(sys.modules, "ml_ecosystem_snapshots.grounding.hardware", None)
+    mp.setattr(
+      hw_mod,
+      "validate_rdna_instruction",
+      lambda **_kw: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
     assert emitter.validate_instruction("v_fmac_f32") is None

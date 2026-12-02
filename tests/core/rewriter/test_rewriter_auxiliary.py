@@ -276,6 +276,9 @@ def test_aux_for_loop(context: RewriterContext) -> None:
 
     Returns:
         Resulting `cst.CSTNode` from mock static fail.
+
+    Raises:
+        ValueError: Raised intentionally during `mock_static_fail` test execution.
     """
     raise ValueError("static fail")
 
@@ -315,6 +318,9 @@ def test_aux_for_loop(context: RewriterContext) -> None:
 
     Returns:
         Resulting `cst.CSTNode` from mock loop fail.
+
+    Raises:
+        ValueError: Raised intentionally during `mock_loop_fail` test execution.
     """
     raise ValueError("loop fail")
 
@@ -449,6 +455,9 @@ def test_aux_for_loop_noops_and_non_statement_escape_hatch(
 
     Returns:
         Resulting `cst.CSTNode` from mock loop err.
+
+    Raises:
+        RuntimeError: Raised intentionally during `mock_loop_err` test execution.
     """
     raise RuntimeError("test error")
 

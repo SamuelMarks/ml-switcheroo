@@ -5,6 +5,7 @@ import typing
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -28,6 +29,7 @@ class MockSemantics(SemanticsManager):
     self.defs = defs
     self._key_origins = origins
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -76,6 +78,7 @@ class MockTransformer(cst.CSTTransformer):
     self.marked: set[str] = set()
     self._handler = AttributeRewriteHandler(self)
 
+  @override
   def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.Assign:
     """Delegate ``leave_Assign`` to ``AttributeRewriteHandler``.
 
@@ -88,6 +91,7 @@ class MockTransformer(cst.CSTTransformer):
     """
     return self._handler.rewrite_assign(original_node, updated_node)
 
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Delegate ``leave_Attribute`` to ``AttributeRewriteHandler``.
 

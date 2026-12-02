@@ -136,7 +136,11 @@ def test_registry_loader_prelabel_and_plugin_metadata(monkeypatch: pytest.Monkey
   # Check lines 247-248
   # mock hooks.get_all_hook_metadata
   class MockSpec:
-    """Mock spec."""
+    """Mock spec.
+
+    Attributes:
+        ops: Configured `ClassVar[dict[str, RuntimeTensorOrValue]]` attribute on `MockSpec`.
+    """
 
     ops: ClassVar[dict[str, RuntimeTensorOrValue]] = {"plugin_op": {"frameworks": {"jax": {}}}}
 
@@ -199,7 +203,12 @@ def test_registry_loader_remaining_branches(monkeypatch: pytest.MonkeyPatch) -> 
       return {}
 
   class TestAdapter:
-    """Adapter with None traits, lowercase spec, and non-ImportConfig namespace."""
+    """Adapter with None traits, lowercase spec, and non-ImportConfig namespace.
+
+    Attributes:
+        specifications: Configured `ClassVar[dict[str, MockSpec]]` attribute on `TestAdapter`.
+        import_namespaces: Configured `ClassVar[dict[str, str]]` attribute on `TestAdapter`.
+    """
 
     structural_traits = None
     plugin_traits = None

@@ -9,7 +9,6 @@ Defines `FrameworkAdapter` as the minimal composition of `DialectIdentity` and
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import logging
 import os
@@ -18,6 +17,8 @@ from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 
+from ml_ecosystem_snapshots.models import GhostIsaRef, GhostMlirRef
+from ml_ecosystem_snapshots.serialization import hydrate_ghost_ref
 from ml_switcheroo_ir import Err, Ok, Result
 from ml_switcheroo_ir.schema.ghost import GhostRef as GhostRef
 from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
@@ -49,13 +50,22 @@ from ml_switcheroo.frameworks.typeclasses import (
   DialectCapabilities as DialectCapabilities,
 )
 from ml_switcheroo.frameworks.typeclasses import (
+  DialectContractBearing as DialectContractBearing,
+)
+from ml_switcheroo.frameworks.typeclasses import (
   DialectIdentity as DialectIdentity,
 )
 from ml_switcheroo.frameworks.typeclasses import (
   DisplayNameBearing as DisplayNameBearing,
 )
 from ml_switcheroo.frameworks.typeclasses import (
+  ExecutableDialectContract as ExecutableDialectContract,
+)
+from ml_switcheroo.frameworks.typeclasses import (
   ExplicitRng as ExplicitRng,
+)
+from ml_switcheroo.frameworks.typeclasses import (
+  FrontendDialectContract as FrontendDialectContract,
 )
 from ml_switcheroo.frameworks.typeclasses import (
   FullRuntimeFrameworkAdapter as FullRuntimeFrameworkAdapter,
@@ -91,6 +101,12 @@ from ml_switcheroo.frameworks.typeclasses import (
   SnapshotWirable as SnapshotWirable,
 )
 from ml_switcheroo.frameworks.typeclasses import (
+  SpatialLayout as SpatialLayout,
+)
+from ml_switcheroo.frameworks.typeclasses import (
+  StateParadigm as StateParadigm,
+)
+from ml_switcheroo.frameworks.typeclasses import (
   StructuralTraitsBearing as StructuralTraitsBearing,
 )
 from ml_switcheroo.frameworks.typeclasses import (
@@ -98,6 +114,9 @@ from ml_switcheroo.frameworks.typeclasses import (
 )
 from ml_switcheroo.frameworks.typeclasses import (
   resolve_dialect_capabilities as resolve_dialect_capabilities,
+)
+from ml_switcheroo.frameworks.typeclasses import (
+  resolve_dialect_contract as resolve_dialect_contract,
 )
 from ml_switcheroo.semantics.schema import PluginTraits as PluginTraits
 from ml_switcheroo.semantics.schema import StructuralTraits as StructuralTraits
@@ -121,12 +140,11 @@ def resolve_snapshot_dir(snapshot_dir: Path | None = None) -> Path | None:
   env_dir = os.environ.get("ML_SWITCHEROO_SNAPSHOT_DIR", "").strip()
   if env_dir:
     return Path(env_dir)
-  try:
-    spec = importlib.util.find_spec("ml_ecosystem_snapshots")
-  except (ImportError, ValueError):
-    spec = None
-  if spec is not None and spec.origin:
-    return Path(spec.origin).resolve().parent
+  import ml_ecosystem_snapshots
+
+  pkg_file = ml_ecosystem_snapshots.__file__
+  if pkg_file:
+    return Path(pkg_file).resolve().parent
   return None
 
 
@@ -244,7 +262,18 @@ class FrameworkSnapshot(BaseModel):
     if isinstance(raw_cats, typing.Mapping):
       for cat_key, raw_list in raw_cats.items():
         if isinstance(raw_list, list):
-          parsed_cats[str(cat_key)] = [GhostRef.model_validate(item) for item in raw_list if isinstance(item, dict)]
+          cat_refs: list[GhostRef] = []
+          for item in raw_list:
+            if isinstance(item, dict):
+              norm_item = dict(item)
+              if "api_path" not in norm_item and isinstance(norm_item.get("name"), str):
+                norm_item["api_path"] = norm_item["name"]
+              hyd = hydrate_ghost_ref(norm_item)
+              if isinstance(hyd, Ok):
+                cat_refs.append(hyd.value)
+              else:
+                cat_refs.append(GhostRef.model_validate(item))
+          parsed_cats[str(cat_key)] = cat_refs
     return cls(version=version_str, categories=parsed_cats)
 
   def get_category(self, category: SemanticTier) -> list[GhostRef]:
@@ -257,6 +286,22 @@ class FrameworkSnapshot(BaseModel):
         List of `GhostRef` entries for `category`.
     """
     return list(self.categories.get(category.value, []))
+
+  def isa_instructions(self) -> list[GhostIsaRef]:
+    """Return all hydrated Ghost Protocol v2 `GhostIsaRef` entries across all categories.
+
+    Returns:
+        List of `GhostIsaRef` instruction models.
+    """
+    return [ref for refs in self.categories.values() for ref in refs if isinstance(ref, GhostIsaRef)]
+
+  def mlir_operations(self) -> list[GhostMlirRef]:
+    """Return all hydrated Ghost Protocol v2 `GhostMlirRef` entries across all categories.
+
+    Returns:
+        List of `GhostMlirRef` operation models.
+    """
+    return [ref for refs in self.categories.values() for ref in refs if isinstance(ref, GhostMlirRef)]
 
 
 class SnapshotBackedAdapter:
@@ -667,11 +712,14 @@ __all__ = [
   "CustomSyntaxDialect",
   "DevicePlaceable",
   "DialectCapabilities",
+  "DialectContractBearing",
   "DialectIdentity",
   "DisplayNameBearing",
+  "ExecutableDialectContract",
   "ExplicitRng",
   "FrameworkAdapter",
   "FrameworkSnapshot",
+  "FrontendDialectContract",
   "FullRuntimeFrameworkAdapter",
   "GhostRef",
   "HarnessExecutable",
@@ -689,7 +737,9 @@ __all__ = [
   "SerializationCapable",
   "SnapshotBackedAdapter",
   "SnapshotWirable",
+  "SpatialLayout",
   "StandardMap",
+  "StateParadigm",
   "StructuralTraits",
   "SupportedTiersBearing",
   "available_frameworks",
@@ -709,6 +759,7 @@ __all__ = [
   "register_framework",
   "require_checkpointable",
   "resolve_dialect_capabilities",
+  "resolve_dialect_contract",
   "resolve_snapshot_dir",
   "try_load_snapshot_for_adapter",
 ]

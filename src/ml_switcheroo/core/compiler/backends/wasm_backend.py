@@ -6,6 +6,8 @@ computational steps into its WebAssembly Text (WAT) equivalent.
 
 import typing
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph
 from ml_switcheroo.core.wasm.cst import (
@@ -39,6 +41,7 @@ class WasmBackend(CompilerBackend):
     """
     self.semantics = semantics
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into a WAT string.
 

@@ -16,22 +16,16 @@ import typing
 import hypothesis.extra.numpy as npst
 import hypothesis.strategies as st
 import numpy as np
-from typing_extensions import assert_never
+from ml_switcheroo_ir import RecursiveFold
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.testing.fuzzer.generators import NumpyScalar
 from ml_switcheroo.testing.fuzzer.type_parser import (
-  AnyType,
-  CallableType,
-  DictType,
-  ListType,
-  NoneType,
-  OptionalType,
+  ParsedTypeAlgebra,
   ParsedTypeExpr,
   PrimitiveType,
   TensorType,
-  TupleType,
-  UnionType,
+  make_parsed_type_fold,
   parse_type_annotation,
 )
 
@@ -134,53 +128,6 @@ def _callable_strategy() -> st.SearchStrategy[LiveRuntimeValue]:
   return st.just(_identity_fn)
 
 
-def _tuple_strategy(
-  type_str: TupleType,
-  constraints: typing.Mapping[str, LiveRuntimeValue],
-  shared_dims: dict[str, st.SearchStrategy[int]] | None,
-) -> st.SearchStrategy[LiveRuntimeValue]:
-  """Build a Hypothesis strategy for fixed or variadic ``TupleType`` nodes.
-
-  Args:
-      type_str: Parsed ``TupleType`` node.
-      constraints: Semantic constraints dictionary.
-      shared_dims: Shared symbolic dimension strategies.
-
-  Returns:
-      Strategy producing tuples matching ``type_str``.
-  """
-  if type_str.variadic:
-    inner = type_str.elements[0] if type_str.elements else AnyType()
-    return st.lists(strategies_from_spec(inner, constraints, shared_dims), min_size=1, max_size=4).map(tuple)
-  sub_strats = [strategies_from_spec(s, constraints, shared_dims) for s in type_str.elements]
-  return st.tuples(*sub_strats)
-
-
-def _dict_strategy(
-  type_str: DictType,
-  constraints: typing.Mapping[str, LiveRuntimeValue],
-  shared_dims: dict[str, st.SearchStrategy[int]] | None,
-) -> st.SearchStrategy[LiveRuntimeValue]:
-  """Build a Hypothesis strategy for string-keyed ``DictType`` nodes.
-
-  Args:
-      type_str: Parsed ``DictType`` node.
-      constraints: Semantic constraints dictionary.
-      shared_dims: Shared symbolic dimension strategies.
-
-  Returns:
-      Strategy producing dictionaries matching ``type_str``.
-  """
-  k_ref = type_str.key_type
-  key_strat = strategies_from_spec(k_ref, constraints, shared_dims)
-  if isinstance(k_ref, (TensorType, ListType, DictType)):
-    str_key_strat: st.SearchStrategy[str] = key_strat.map(str)
-  else:
-    str_key_strat = key_strat.map(lambda k: k if isinstance(k, str) else str(k))
-  val_strat = strategies_from_spec(type_str.value_type, constraints, shared_dims)
-  return st.dictionaries(keys=str_key_strat, values=val_strat, min_size=1, max_size=3)
-
-
 def _fallback_default_or_array_strategy(
   constrs: typing.Mapping[str, LiveRuntimeValue],
   shared_dims: dict[str, st.SearchStrategy[int]] | None,
@@ -199,15 +146,89 @@ def _fallback_default_or_array_strategy(
   return _array_strategy(TensorType(dims=None), constrs, shared_dims)
 
 
+def make_strategy_type_fold(
+  constrs: typing.Mapping[str, LiveRuntimeValue],
+  shared_dims: dict[str, st.SearchStrategy[int]] | None = None,
+) -> RecursiveFold[ParsedTypeExpr, st.SearchStrategy[LiveRuntimeValue]]:
+  """Construct a ``RecursiveFold`` mapping ``ParsedTypeExpr`` trees into Hypothesis strategies.
+
+  Args:
+      constrs: Semantic constraints dictionary.
+      shared_dims: Shared symbolic dimension strategies.
+
+  Returns:
+      ``RecursiveFold[ParsedTypeExpr, st.SearchStrategy[LiveRuntimeValue]]`` witness.
+  """
+
+  def _on_primitive(prim: PrimitiveType) -> st.SearchStrategy[LiveRuntimeValue]:
+    """Fold a ``PrimitiveType`` leaf into a constrained primitive or fallback strategy.
+
+    Args:
+        prim: ``PrimitiveType`` leaf node.
+
+    Returns:
+        Hypothesis strategy for ``prim``.
+    """
+    prim_strat = _primitive_strategy(prim, constrs)
+    if prim_strat is not None:
+      return prim_strat
+    return _fallback_default_or_array_strategy(constrs, shared_dims)
+
+  def _on_tuple(
+    sub_strats: tuple[st.SearchStrategy[LiveRuntimeValue], ...],
+    variadic: bool,
+  ) -> st.SearchStrategy[LiveRuntimeValue]:
+    """Fold ``TupleType`` child strategies into a fixed or variadic tuple strategy.
+
+    Args:
+        sub_strats: Folded element strategies.
+        variadic: Whether the tuple is variadic (``...``).
+
+    Returns:
+        Hypothesis tuple strategy.
+    """
+    if variadic:
+      inner_strat = sub_strats[0] if sub_strats else _fallback_default_or_array_strategy(constrs, shared_dims)
+      return st.lists(inner_strat, min_size=1, max_size=4).map(tuple)
+    return st.tuples(*sub_strats)
+
+  def _on_dict(
+    key_strat: st.SearchStrategy[LiveRuntimeValue],
+    val_strat: st.SearchStrategy[LiveRuntimeValue],
+  ) -> st.SearchStrategy[LiveRuntimeValue]:
+    """Fold ``DictType`` key and value strategies into a string-keyed dictionary strategy.
+
+    Args:
+        key_strat: Folded key strategy.
+        val_strat: Folded value strategy.
+
+    Returns:
+        Hypothesis dictionary strategy.
+    """
+    str_key_strat: st.SearchStrategy[str] = key_strat.map(lambda k: k if isinstance(k, str) else str(k))
+    return st.dictionaries(keys=str_key_strat, values=val_strat, min_size=1, max_size=3)
+
+  algebra: ParsedTypeAlgebra[st.SearchStrategy[LiveRuntimeValue]] = ParsedTypeAlgebra(
+    on_any=lambda _a: _fallback_default_or_array_strategy(constrs, shared_dims),
+    on_none=lambda _n: st.none(),
+    on_primitive=_on_primitive,
+    on_tensor=lambda tensor_t: _array_strategy(tensor_t, constrs, shared_dims),
+    on_callable=lambda _c: _callable_strategy(),
+    on_optional=lambda inner_s: st.one_of(st.none(), inner_s),
+    on_list=lambda inner_s: st.lists(inner_s, min_size=1, max_size=4),
+    on_dict=_on_dict,
+    on_tuple=_on_tuple,
+    on_union=lambda member_strats: st.one_of(*member_strats),
+  )
+  return make_parsed_type_fold(algebra)
+
+
 def strategies_from_spec(
   type_str: str | ParsedTypeExpr,
   constraints: typing.Mapping[str, LiveRuntimeValue] | None,
   shared_dims: dict[str, st.SearchStrategy[int]] | None = None,
 ) -> st.SearchStrategy[LiveRuntimeValue]:
-  """Construct a Hypothesis strategy from a type string or ``ParsedTypeExpr`` and constraints.
-
-  Recursively parses complex types (e.g., ``List[int]``) and delegates
-  array creation to `_array_strategy`.
+  """Construct a Hypothesis strategy from a type string or ``ParsedTypeExpr`` via ``RecursiveFold``.
 
   Args:
       type_str: The ODL type hint (e.g. ``"int"``, ``"Array['N']"``) or ``ParsedTypeExpr``.
@@ -223,33 +244,7 @@ def strategies_from_spec(
     return st.sampled_from(raw_opts)
 
   parsed: ParsedTypeExpr = parse_type_annotation(type_str) if isinstance(type_str, str) else type_str
-
-  match parsed:
-    case UnionType(types=members):
-      return st.one_of(*[strategies_from_spec(p, constrs, shared_dims) for p in members])
-    case TensorType():
-      return _array_strategy(parsed, constrs, shared_dims)
-    case PrimitiveType():
-      prim_strat = _primitive_strategy(parsed, constrs)
-      if prim_strat is not None:
-        return prim_strat
-      return _fallback_default_or_array_strategy(constrs, shared_dims)
-    case CallableType():
-      return _callable_strategy()
-    case NoneType():
-      return st.none()
-    case OptionalType(inner=inner):
-      return st.one_of(st.none(), strategies_from_spec(inner, constrs, shared_dims))
-    case ListType(inner=inner):
-      return st.lists(strategies_from_spec(inner, constrs, shared_dims), min_size=1, max_size=4)
-    case TupleType():
-      return _tuple_strategy(parsed, constrs, shared_dims)
-    case DictType():
-      return _dict_strategy(parsed, constrs, shared_dims)
-    case AnyType():
-      return _fallback_default_or_array_strategy(constrs, shared_dims)
-    case _ as unreachable:  # pragma: no cover
-      assert_never(unreachable)
+  return make_strategy_type_fold(constrs, shared_dims).fold(parsed)
 
 
 def _array_strategy(

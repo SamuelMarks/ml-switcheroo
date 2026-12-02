@@ -26,7 +26,11 @@ _NL = chr(10)
 
 
 class _SamplePluginSchema(BaseModel):
-  """Pydantic schema used to test `RuntimeConfig.parse_plugin_settings`."""
+  """Pydantic schema used to test `RuntimeConfig.parse_plugin_settings`.
+
+  Attributes:
+      my_int: Configured `int` attribute on `_SamplePluginSchema`.
+  """
 
   my_int: int = Field(...)
 
@@ -136,7 +140,11 @@ def test_framework_priority_ordering(monkeypatch: pytest.MonkeyPatch) -> None:
     ui_priority = "not_an_int"
 
   class _ListPriorityAdapter:
-    """Adapter whose `ui_priority` raises `TypeError` in `int(...)`."""
+    """Adapter whose `ui_priority` raises `TypeError` in `int(...)`.
+
+    Attributes:
+        ui_priority: Configured `typing.ClassVar[list[int]]` attribute on `_ListPriorityAdapter`.
+    """
 
     inherits_from = None
     ui_priority: typing.ClassVar[list[int]] = [1]

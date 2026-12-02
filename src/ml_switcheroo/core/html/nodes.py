@@ -9,8 +9,15 @@ Defines the structure for the visual elements used in the HTML/SVG DSL:
 import typing
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
 
-from ml_switcheroo.core.cst.base import CstFieldValue, TriviaInput
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  TriviaInput,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 from ml_switcheroo.core.markup.cst import MarkupNode
 from ml_switcheroo.utils.formatting import StructuredFormatter, escape_html
 
@@ -33,6 +40,7 @@ class HtmlNode(MarkupNode):
     """
     super().__init__(leading_trivia=leading_trivia, trailing_trivia=trailing_trivia, **kwargs)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the node and its children to an HTML string with indentation.
 
@@ -80,6 +88,7 @@ class TextNode(HtmlNode):
     """
     super().__init__(content=content, leading_trivia=leading_trivia, trailing_trivia=trailing_trivia)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the text content.
 
@@ -116,6 +125,7 @@ class CommentNode(HtmlNode):
     """
     super().__init__(content=content, leading_trivia=leading_trivia, trailing_trivia=trailing_trivia)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the HTML comment.
 
@@ -166,6 +176,7 @@ class AttributeNode(HtmlNode):
       trailing_trivia=trailing_trivia,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the attribute.
 
@@ -299,6 +310,7 @@ class TagNode(HtmlNode):
     """
     return self.model_copy(update={"attributes": [a for a in self.attributes if a.name != name]})
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the HTML tag.
 
@@ -375,6 +387,7 @@ class SvgArrow(HtmlNode):
       children=[line],
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the arrow as an absolute SVG element.
 
@@ -467,6 +480,7 @@ class GridBox(HtmlNode):
       children=children,
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the grid cell div, its content, and attached arrows.
 
@@ -589,6 +603,7 @@ class HtmlDocument(HtmlNode):
   .sw-grid .s-green { stroke: #080; stroke-width: 2; stroke-dasharray: 4; fill: none; }
 """
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the complete HTML document.
 
@@ -669,3 +684,21 @@ class HtmlDocument(HtmlNode):
     fmt.add_line("</body>", indent_level)
     fmt.add_line("</html>", indent_level)
     return fmt.build()
+
+
+HTML_NODE_ENDO_REWRITE: EndoRewrite[HtmlNode] = make_cst_endo_rewrite(HtmlNode)
+HTML_NODE_RENDER_FOLD: RecursiveFold[HtmlNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_html())
+
+_HtmlT = typing.TypeVar("_HtmlT", bound=HtmlNode)
+
+
+def canonicalize_html_tree(node: _HtmlT) -> _HtmlT:
+  """Canonicalize an ``HtmlNode`` subtree by stripping trivia via ``EndoRewrite.bottom_up``.
+
+  Args:
+      node: Root ``HtmlNode`` subtree.
+
+  Returns:
+      Trivia-canonicalized ``_HtmlT``.
+  """
+  return canonicalize_cst_trivia(node)

@@ -293,3 +293,34 @@ class OnnxSpecImporter:
       count += 1
 
     return count
+
+  def parse_file_monadic(
+    self,
+    target_file: Path,
+  ) -> "CompileM[None, dict[str, OnnxParsedDef], SwitcherooDomainError]":
+    """Parse ``target_file`` inside ``CompileM[None, dict[str, OnnxParsedDef], SwitcherooDomainError]``.
+
+    Args:
+        target_file: Path to the ONNX Markdown specification file.
+
+    Returns:
+        ``CompileM`` yielding parsed ONNX operator definitions or failing with ``OnnxIngestionFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import OnnxIngestionFault
+
+    if not target_file.exists():
+      return CompileM.fail(
+        OnnxIngestionFault(node_name=None, op_type=None, detail=f"Specification file not found: {target_file}")
+      )
+    parsed = self._parse_markdown(target_file)
+    if not parsed:
+      return CompileM.fail(
+        OnnxIngestionFault(node_name=None, op_type=None, detail=f"No valid operators extracted from {target_file}")
+      )
+    return CompileM.pure(parsed)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError

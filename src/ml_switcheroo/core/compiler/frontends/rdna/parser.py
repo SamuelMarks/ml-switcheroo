@@ -7,8 +7,9 @@ infrastructure to convert AMD RDNA / GCN assembly text into a Concrete Syntax Tr
 import re
 import typing
 
-from lark import Transformer, Tree, v_args
-from lark.lexer import Token
+from lark import Token, Transformer, Tree
+from lark.lexer import Lexer
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaComment,
@@ -150,6 +151,7 @@ class RdnaLexer(IsaLexer[RdnaToken]):
 
   SPEC: typing.ClassVar[IsaDialectSpec] = RDNA_SPEC
 
+  @override
   def _make_token(self, kind: str, value: str, leading: list[Trivia]) -> RdnaToken:
     """Create an ``RdnaToken`` with attached ``leading`` trivia.
 
@@ -187,6 +189,7 @@ class RdnaTransformer(
   COMMENT_PREFIX_LEN: typing.ClassVar[int] = 1
   STRIP_COMMENT_TEXT: typing.ClassVar[bool] = False
 
+  @override
   def _is_statement_node(self, value: IsaChild) -> typing.TypeGuard[RdnaNode]:
     """Check whether ``value`` is an ``RdnaNode``.
 
@@ -198,6 +201,7 @@ class RdnaTransformer(
     """
     return isinstance(value, RdnaNode)
 
+  @override
   def _is_operand_node(self, value: IsaChild) -> typing.TypeGuard[RdnaOperand]:
     """Check whether ``value`` is an ``RdnaOperand``.
 
@@ -209,6 +213,7 @@ class RdnaTransformer(
     """
     return isinstance(value, RdnaOperand)
 
+  @override
   def _create_module(self, statements: list[RdnaNode], leading: list[Trivia]) -> RdnaModule:
     """Construct ``RdnaModule`` with ``statements`` and ``leading`` trivia.
 
@@ -221,6 +226,7 @@ class RdnaTransformer(
     """
     return RdnaModule(statements=statements, leading_trivia=leading)
 
+  @override
   def _create_comment(self, text: str, leading: list[Trivia]) -> RdnaComment:
     """Construct ``RdnaComment`` with ``text`` and ``leading`` trivia.
 
@@ -233,6 +239,7 @@ class RdnaTransformer(
     """
     return RdnaComment(text=text, leading_trivia=leading)
 
+  @override
   def _create_directive(self, name: str, params: list[str], leading: list[Trivia]) -> RdnaDirective:
     """Construct ``RdnaDirective`` with ``name``, ``params``, and ``leading`` trivia.
 
@@ -246,6 +253,7 @@ class RdnaTransformer(
     """
     return RdnaDirective(name=name, params=params, leading_trivia=leading)
 
+  @override
   def _create_label(self, name: str, leading: list[Trivia]) -> RdnaLabel:
     """Construct ``RdnaLabel`` with ``name`` and ``leading`` trivia.
 
@@ -258,6 +266,7 @@ class RdnaTransformer(
     """
     return RdnaLabel(name=name, leading_trivia=leading)
 
+  @override
   def _create_immediate(self, value: int | float, is_hex: bool, leading: list[Trivia]) -> RdnaImmediate:
     """Construct ``RdnaImmediate`` with ``value``, ``is_hex``, and ``leading`` trivia.
 
@@ -271,7 +280,6 @@ class RdnaTransformer(
     """
     return RdnaImmediate(value=value, is_hex=is_hex, leading_trivia=leading)
 
-  @v_args(inline=False)
   def instruction(self, children: typing.Sequence[RdnaChild]) -> RdnaInstruction:
     """Transform an instruction line into ``RdnaInstruction``.
 
@@ -308,7 +316,6 @@ class RdnaTransformer(
       offset = sign * (int(imm.value) if isinstance(imm, RdnaImmediate) else 0)
     return RdnaMemory(base=base_reg, offset=offset, leading_trivia=leading)
 
-  @v_args(inline=False)
   def mem_reg(self, children: typing.Sequence[RdnaChild]) -> RdnaMemory:
     """Transform bracketed register memory access ``[v0]``.
 
@@ -320,7 +327,6 @@ class RdnaTransformer(
     """
     return self._make_memory(children, sign=0)
 
-  @v_args(inline=False)
   def mem_reg_pos(self, children: typing.Sequence[RdnaChild]) -> RdnaMemory:
     """Transform bracketed register memory access with positive offset ``[v0 + 4]``.
 
@@ -332,7 +338,6 @@ class RdnaTransformer(
     """
     return self._make_memory(children, sign=1)
 
-  @v_args(inline=False)
   def mem_reg_neg(self, children: typing.Sequence[RdnaChild]) -> RdnaMemory:
     """Transform bracketed register memory access with negative offset ``[v0 - 4]``.
 
@@ -344,7 +349,6 @@ class RdnaTransformer(
     """
     return self._make_memory(children, sign=-1)
 
-  @v_args(inline=False)
   def register(self, children: typing.Sequence[RdnaChild]) -> RdnaSGPR | RdnaVGPR:
     """Transform an SGPR or VGPR register or register range token.
 
@@ -376,7 +380,6 @@ class RdnaTransformer(
       return RdnaSGPR(index=start, count=count, leading_trivia=leading)
     return RdnaVGPR(index=start, count=count, leading_trivia=leading)
 
-  @v_args(inline=False)
   def imm_num(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform an unsigned decimal or floating-point immediate.
 
@@ -388,7 +391,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[0]), leading=_get_trivia(children[0]), is_hex=False, sign=1)
 
-  @v_args(inline=False)
   def imm_hex(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform an unsigned hexadecimal immediate.
 
@@ -400,7 +402,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[0]), leading=_get_trivia(children[0]), is_hex=True, sign=1)
 
-  @v_args(inline=False)
   def neg_num(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform a negative decimal or floating-point immediate.
 
@@ -412,7 +413,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[1]), leading=_get_trivia(children[0]), is_hex=False, sign=-1)
 
-  @v_args(inline=False)
   def neg_hex(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform a negative hexadecimal immediate.
 
@@ -424,7 +424,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[1]), leading=_get_trivia(children[0]), is_hex=True, sign=-1)
 
-  @v_args(inline=False)
   def pos_num(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform an explicit ``+`` decimal or floating-point immediate.
 
@@ -436,7 +435,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[1]), leading=_get_trivia(children[0]), is_hex=False, sign=1)
 
-  @v_args(inline=False)
   def pos_hex(self, children: typing.Sequence[RdnaChild]) -> RdnaImmediate:
     """Transform an explicit ``+`` hexadecimal immediate.
 
@@ -448,7 +446,6 @@ class RdnaTransformer(
     """
     return self._parse_immediate(_tok_val(children[1]), leading=_get_trivia(children[0]), is_hex=True, sign=1)
 
-  @v_args(inline=False)
   def modifier(self, children: typing.Sequence[RdnaChild]) -> RdnaModifier:
     """Transform an instruction modifier token (e.g., ``offset:4``).
 
@@ -460,7 +457,6 @@ class RdnaTransformer(
     """
     return RdnaModifier(name=_tok_val(children[0]), leading_trivia=_get_trivia(children[0]))
 
-  @v_args(inline=False)
   def ident_or_modifier(self, children: typing.Sequence[RdnaChild]) -> RdnaModifier | RdnaLabelRef:
     """Transform an identifier operand into either ``RdnaModifier`` or ``RdnaLabelRef``.
 
@@ -486,8 +482,9 @@ class RdnaParser(IsaParser[RdnaModule, RdnaNode]):
   """
 
   SPEC: typing.ClassVar[IsaDialectSpec] = RDNA_SPEC
-  LEXER_CLS: typing.ClassVar[type[RdnaLexer]] = RdnaLexer
+  LEXER_CLS: typing.ClassVar[type[Lexer]] = RdnaLexer
 
+  @override
   def _build_transformer(self) -> Transformer[Token, RdnaNode]:
     """Instantiate ``RdnaTransformer``.
 
@@ -496,6 +493,7 @@ class RdnaParser(IsaParser[RdnaModule, RdnaNode]):
     """
     return RdnaTransformer()
 
+  @override
   def _empty_module(self, statements: list[RdnaNode] | None = None) -> RdnaModule:
     """Construct an ``RdnaModule``.
 
@@ -507,6 +505,7 @@ class RdnaParser(IsaParser[RdnaModule, RdnaNode]):
     """
     return RdnaModule(statements=statements)
 
+  @override
   def _validate_module(self, node: RdnaNode | Tree[Token]) -> tuple[RdnaModule, list[RdnaNode]]:
     """Validate that Lark reduction produced an ``RdnaModule``.
 

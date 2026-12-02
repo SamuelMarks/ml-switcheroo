@@ -10,16 +10,30 @@ from __future__ import annotations
 import importlib
 import logging
 import typing
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import libcst as cst
 from ml_switcheroo_ir import (
   DType,
+  Err,
   LogicalGraph,
   LogicalNode,
+  Ok,
+  Result,
+  ShapeUnificationError,
   TensorSpec,
   export_to_python,
   topological_sort,
+)
+from ml_switcheroo_ir.shapes import (
+  SymConst,
+  SymExpr,
+  is_sym_expr,
+  parse_symbolic_expr_result,
+  poly_from_sym_expr,
+  substitute_sym_expr,
+  sym_expr_simplify,
 )
 
 from ml_switcheroo.config import LossReduction, RuntimeConfig
@@ -48,6 +62,40 @@ from ml_switcheroo.exceptions import MLSwitcherooError
 from ml_switcheroo.semantics.manager import SemanticsManager
 
 _NL = chr(10)
+
+
+def resolve_lowering_loop_bound(
+  bound: int | str | SymExpr,
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, int | str]:
+  """Canonicalize a loop bound via `SymExpr` and `Polynomial` during target lowering.
+
+  Args:
+      bound: Loop bound integer, symbolic expression string, or `SymExpr`.
+      bindings: Optional concrete variable bindings.
+
+  Returns:
+      `Ok(int)` when constant after substitution, `Ok(str)` canonical polynomial/symbolic form,
+      or `Err(ShapeUnificationError)` on invalid/negative bounds.
+  """
+  if isinstance(bound, bool):
+    return Err(ShapeUnificationError(lhs="bool", rhs="int", reason="Boolean loop bound is invalid."))
+  if isinstance(bound, int):
+    expr: SymExpr = SymConst(bound)
+  elif is_sym_expr(bound):
+    expr = bound
+  else:
+    parsed = parse_symbolic_expr_result(str(bound).strip())
+    if isinstance(parsed, Err):
+      return Err(ShapeUnificationError(lhs=str(bound), rhs="SymExpr", reason=str(parsed.error)))
+    expr = parsed.value
+  simplified = sym_expr_simplify(substitute_sym_expr(expr, dict(bindings or {})))
+  if isinstance(simplified, SymConst):
+    if simplified.value < 0:
+      return Err(ShapeUnificationError(lhs=simplified.value, rhs=0, reason="Negative loop bound in lowering."))
+    return Ok(simplified.value)
+  poly = poly_from_sym_expr(simplified)
+  return Ok(poly.canonical_str() if poly is not None else str(simplified))
 
 
 @dataclass

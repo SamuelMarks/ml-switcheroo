@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable, SymbolTableAnalyzer
 from ml_switcheroo.analysis.symbol_types import (
@@ -826,6 +827,7 @@ class A:
       """Initializes the AttrVisitor instance."""
       self.nodes: list[cst.Attribute] = []
 
+    @override
     def visit_Attribute(self, node: cst.Attribute) -> None:
       """Store references to the 'x' attribute.
 

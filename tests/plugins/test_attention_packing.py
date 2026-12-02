@@ -29,6 +29,9 @@ def parse_call_node(code: str) -> cst.Call:
 
   Returns:
       Resulting `cst.Call` from parse call node.
+
+  Raises:
+      ValueError: Raised intentionally during `parse_call_node` test execution.
   """
   tree = cst.parse_module(code)
   stmt = tree.body[0]

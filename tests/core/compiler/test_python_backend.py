@@ -5,6 +5,7 @@ import typing
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.python import PythonBackend
 from ml_switcheroo.core.compiler.backends.python_snippet import PythonSnippetEmitter
@@ -605,6 +606,7 @@ def test_python_backend_semantics_forward_lookup_none(monkeypatch: pytest.Monkey
   class FakeSemanticsNone(FakeSemantics):
     """Fake semantics none."""
 
+    @override
     def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
       """Resolve variant.
 

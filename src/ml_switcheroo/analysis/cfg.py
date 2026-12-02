@@ -1,54 +1,87 @@
-"""Control Flow Graph (CFG) analysis framework for assembly lifting.
+"""Control Flow Graph (CFG) representation and generic `BoundedLattice` dataflow solvers.
 
-This module provides the core data structures necessary to build and analyze
-Control Flow Graphs from low-level assembly streams, replacing simple string
-heuristics with topological graph analysis.
+Provides `BasicBlock`, `ControlFlowGraph`, `FrozenBasicBlock`, `FrozenCFG`,
+`make_frozenset_bounded_lattice`, `BOOL_REACHABILITY_SEMIRING`, and generic
+forward/backward iterative fixed-point dataflow engines parameterized over
+`ml_switcheroo_ir.BoundedLattice[StateT]` + `Eq[StateT]`.
 """
 
+from __future__ import annotations
+
 import dataclasses
+import typing
+from collections.abc import Callable
+
+from ml_switcheroo_ir import BoundedLattice, Eq, Monoid, Semiring
+from ml_switcheroo_ir.typeclasses import frozenset_union_monoid
 
 from ml_switcheroo.core.compiler.isa.cst import IsaNode
+
+_StateT = typing.TypeVar("_StateT")
+_ElemT = typing.TypeVar("_ElemT")
+
+_STR_SET_MONOID: Monoid[frozenset[str]] = frozenset_union_monoid()
+
+BOOL_REACHABILITY_SEMIRING: Semiring[bool] = Semiring(
+  zero=lambda: False,
+  one=lambda: True,
+  add=lambda a, b: a or b,
+  mul=lambda a, b: a and b,
+)
+
+
+def make_frozenset_bounded_lattice(universe: frozenset[_ElemT]) -> BoundedLattice[frozenset[_ElemT]]:
+  """Construct a subset `BoundedLattice[frozenset[_ElemT]]` over finite `universe`.
+
+  Args:
+      universe: Greatest element (`top`) frozenset of all domain items.
+
+  Returns:
+      Lawful `BoundedLattice[frozenset[_ElemT]]` with `bottom=frozenset()`, `top=universe`, `join=|`, `meet=&`.
+  """
+  return BoundedLattice(
+    eq_witness=Eq(eq=lambda lhs, rhs: lhs == rhs),
+    bottom=frozenset,
+    top=lambda: universe,
+    join=lambda lhs, rhs: lhs | rhs,
+    meet=lambda lhs, rhs: lhs & rhs,
+  )
 
 
 class BasicBlock:
   """Represent a basic block in a Control Flow Graph.
 
-  A basic block is a straight-line sequence of instructions with no branches
-  in except to the entry, and no branches out except at the exit.
-
   Attributes:
-      id: A unique identifier for the block (e.g., a label name or auto-incremented int).
-      instructions: The sequence of instructions contained in this block.
-      successors: A list of blocks that execution can flow to after this block.
-      predecessors: A list of blocks that can flow into this block.
+      id: Unique identifier for the block.
+      instructions: Sequence of instructions contained in this block.
+      successors: Outgoing blocks that execution can flow to after this block.
+      predecessors: Incoming blocks that can flow into this block.
   """
 
   def __init__(self, block_id: str) -> None:
     """Initialize a new BasicBlock.
 
     Args:
-        block_id: The unique identifier for this block.
+        block_id: Unique identifier for this block.
     """
     self.id: str = block_id
     self.instructions: list[IsaNode | str] = []
-    self.successors: list["BasicBlock"] = []
-    self.predecessors: list["BasicBlock"] = []
+    self.successors: list[BasicBlock] = []
+    self.predecessors: list[BasicBlock] = []
 
   def add_instruction(self, instruction: IsaNode | str) -> None:
     """Append an instruction to the basic block.
 
     Args:
-        instruction: The instruction object or string to append.
+        instruction: Instruction object or string to append.
     """
     self.instructions.append(instruction)
 
-  def add_successor(self, successor: "BasicBlock") -> None:
-    """Add a successor block to this block's outgoing edges.
-
-    Also updates the successor's predecessors list to maintain bidirectional linkage.
+  def add_successor(self, successor: BasicBlock) -> None:
+    """Add a successor block to this block's outgoing edges idempotently.
 
     Args:
-        successor: The basic block that can follow this one.
+        successor: Basic block that can follow this one.
     """
     if successor not in self.successors:
       self.successors.append(successor)
@@ -60,78 +93,188 @@ class ControlFlowGraph:
   """Represent a Control Flow Graph (CFG) composed of basic blocks.
 
   Attributes:
-      blocks: A dictionary mapping block IDs to their BasicBlock instances.
-      entry_block: The starting block of the graph, if defined.
+      blocks: Dictionary mapping block IDs to `BasicBlock` instances.
+      entry_block: Entry `BasicBlock` of the CFG, or `None` if empty.
   """
 
   def __init__(self) -> None:
-    """Initialize an empty Control Flow Graph."""
+    """Initialize an empty ControlFlowGraph."""
     self.blocks: dict[str, BasicBlock] = {}
     self.entry_block: BasicBlock | None = None
 
   def get_or_create_block(self, block_id: str) -> BasicBlock:
-    """Retrieve an existing block or creates a new one if it doesn't exist.
+    """Retrieve an existing block or create a new one if absent.
 
     Args:
-        block_id: The unique identifier of the block.
+        block_id: Unique identifier of the block.
 
     Returns:
-        The existing or newly created BasicBlock.
+        Existing or newly created `BasicBlock`.
     """
     if block_id not in self.blocks:
       self.blocks[block_id] = BasicBlock(block_id)
-      # If this is the first block created, mark it as entry
       if self.entry_block is None:
         self.entry_block = self.blocks[block_id]
     return self.blocks[block_id]
 
   def set_entry_block(self, block_id: str) -> None:
-    """Explicitly sets the entry block of the CFG.
+    """Explicitly set the entry block of the CFG.
 
     Args:
-        block_id: The ID of the block to set as the entry point.
+        block_id: ID of the block to designate as entry point.
 
     Raises:
-        ValueError: If the block_id does not exist in the graph.
+        ValueError: If `block_id` does not exist in `self.blocks`.
     """
     if block_id not in self.blocks:
       raise ValueError(f"Cannot set entry block: Block ID '{block_id}' not found in CFG.")
     self.entry_block = self.blocks[block_id]
 
   def traverse_dfs(self, start_block: BasicBlock | None = None) -> list[BasicBlock]:
-    """Travers the CFG in Depth-First Search order.
+    """Traverse the CFG in Depth-First Search order accumulating visited IDs via `Monoid`.
 
     Args:
-        start_block: The block to begin traversal from. Defaults to the entry block.
+        start_block: Optional block to begin traversal from (defaults to `self.entry_block`).
 
     Returns:
-        A list of basic blocks in DFS visitation order.
+        Ordered list of reachable `BasicBlock`s in DFS pre-order.
 
     Raises:
-        ValueError: If no start block is provided and the CFG has no entry block.
+        ValueError: If no `start_block` is provided and `self.entry_block` is `None`.
     """
     start = start_block if start_block is not None else self.entry_block
     if start is None:
       raise ValueError("Cannot traverse CFG: No entry block defined.")
 
-    visited: set[str] = set()
-    result: list[BasicBlock] = []
+    visited: frozenset[str] = _STR_SET_MONOID.empty()
+    ordered: tuple[BasicBlock, ...] = ()
 
     def dfs(block: BasicBlock) -> None:
-      """Traverse recursively in depth-first order.
+      """Visit `block` and recurse on unvisited successors.
 
       Args:
-          block: The current basic block.
+          block: Current `BasicBlock` being visited.
       """
+      nonlocal visited, ordered
       if block.id in visited:
         return
-      visited.add(block.id)
-      result.append(block)
+      visited = _STR_SET_MONOID.combine(visited, frozenset({block.id}))
+      ordered = (*ordered, block)
       for succ in block.successors:
         dfs(succ)
 
     dfs(start)
-    return result
+    return list(ordered)
+
+
+def solve_forward_dataflow(
+  cfg: ControlFlowGraph,
+  lattice: BoundedLattice[_StateT],
+  transfer: Callable[[BasicBlock, _StateT], _StateT],
+  *,
+  entry_init: _StateT | None = None,
+  combine_with_meet: bool = False,
+) -> tuple[dict[str, _StateT], dict[str, _StateT]]:
+  """Compute a forward fixed-point dataflow solution over `cfg` using `lattice` and `lattice.eq_witness`.
+
+  When `combine_with_meet=False` (may-analysis), non-entry blocks initialize to `lattice.bottom()`
+  and predecessor states merge via `lattice.join`. When `combine_with_meet=True` (must-analysis,
+  e.g. dominators), non-entry blocks initialize to `lattice.top()` and non-empty predecessor states
+  merge via `lattice.meet`.
+
+  Args:
+      cfg: Target `ControlFlowGraph`.
+      lattice: `BoundedLattice[_StateT]` providing `bottom`, `top`, `join`, `meet`, and `eq_witness`.
+      transfer: Pure block transfer function `(block, in_state) -> out_state`.
+      entry_init: Optional initial `in_state` for `cfg.entry_block` (defaults to `lattice.bottom()`).
+      combine_with_meet: If `True`, merges predecessors via `lattice.meet` starting from `lattice.top()`.
+
+  Returns:
+      Pair `(in_states, out_states)` mapping each block ID to its converged `_StateT`.
+  """
+  if cfg.entry_block is None:
+    return {}, {}
+
+  entry_id = cfg.entry_block.id
+  seed_entry = entry_init if entry_init is not None else lattice.bottom()
+  default_init = lattice.top if combine_with_meet else lattice.bottom
+  merge_op = lattice.meet if combine_with_meet else lattice.join
+
+  in_states: dict[str, _StateT] = {bid: (seed_entry if bid == entry_id else default_init()) for bid in cfg.blocks}
+  out_states: dict[str, _StateT] = {
+    bid: (transfer(cfg.blocks[entry_id], seed_entry) if bid == entry_id else default_init()) for bid in cfg.blocks
+  }
+
+  changed = True
+  while changed:
+    changed = False
+    for bid, block in cfg.blocks.items():
+      if bid == entry_id:
+        in_val = seed_entry
+      elif block.predecessors:
+        in_val = out_states[block.predecessors[0].id]
+        for pred in block.predecessors[1:]:
+          in_val = merge_op(in_val, out_states[pred.id])
+      else:
+        in_val = lattice.bottom()
+
+      out_val = transfer(block, in_val)
+      if not lattice.eq_witness.eq(in_val, in_states[bid]) or not lattice.eq_witness.eq(out_val, out_states[bid]):
+        in_states[bid] = in_val
+        out_states[bid] = out_val
+        changed = True
+
+  return in_states, out_states
+
+
+def solve_backward_dataflow(
+  cfg: ControlFlowGraph,
+  lattice: BoundedLattice[_StateT],
+  transfer: Callable[[BasicBlock, _StateT], _StateT],
+  *,
+  exit_init: _StateT | None = None,
+  combine_with_meet: bool = False,
+) -> tuple[dict[str, _StateT], dict[str, _StateT]]:
+  """Compute a backward fixed-point dataflow solution over `cfg` using `lattice` and `lattice.eq_witness`.
+
+  Args:
+      cfg: Target `ControlFlowGraph`.
+      lattice: `BoundedLattice[_StateT]` providing `bottom`, `top`, `join`, `meet`, and `eq_witness`.
+      transfer: Pure backward block transfer function `(block, out_state) -> in_state`.
+      exit_init: Optional boundary `out_state` for exit blocks with no successors (defaults to `lattice.bottom()`).
+      combine_with_meet: If `True`, merges successors via `lattice.meet` starting from `lattice.top()`.
+
+  Returns:
+      Pair `(in_states, out_states)` mapping each block ID to its converged `_StateT`.
+  """
+  if not cfg.blocks:
+    return {}, {}
+
+  seed_exit = exit_init if exit_init is not None else lattice.bottom()
+  default_init = lattice.top if combine_with_meet else lattice.bottom
+  merge_op = lattice.meet if combine_with_meet else lattice.join
+
+  out_states: dict[str, _StateT] = {bid: default_init() for bid in cfg.blocks}
+  in_states: dict[str, _StateT] = {bid: default_init() for bid in cfg.blocks}
+
+  changed = True
+  while changed:
+    changed = False
+    for bid, block in reversed(list(cfg.blocks.items())):
+      if block.successors:
+        out_val = in_states[block.successors[0].id]
+        for succ in block.successors[1:]:
+          out_val = merge_op(out_val, in_states[succ.id])
+      else:
+        out_val = seed_exit
+
+      in_val = transfer(block, out_val)
+      if not lattice.eq_witness.eq(out_val, out_states[bid]) or not lattice.eq_witness.eq(in_val, in_states[bid]):
+        out_states[bid] = out_val
+        in_states[bid] = in_val
+        changed = True
+
+  return in_states, out_states
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -184,3 +327,16 @@ def freeze_cfg(cfg: ControlFlowGraph) -> FrozenCFG:
   )
   entry_id = cfg.entry_block.id if cfg.entry_block is not None else None
   return FrozenCFG(entry_block_id=entry_id, blocks=frozen_blocks)
+
+
+__all__ = [
+  "BOOL_REACHABILITY_SEMIRING",
+  "BasicBlock",
+  "ControlFlowGraph",
+  "FrozenBasicBlock",
+  "FrozenCFG",
+  "freeze_cfg",
+  "make_frozenset_bounded_lattice",
+  "solve_backward_dataflow",
+  "solve_forward_dataflow",
+]

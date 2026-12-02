@@ -10,22 +10,22 @@ Updates:
 """
 
 import functools
-import json
 import logging
 import typing
 from pathlib import Path
 
+from ml_ecosystem_snapshots.utils import (
+  parse_docstring_with_griffe,
+  resolve_griffe_parser,
+  strip_sphinx_roles,
+)
+from ml_switcheroo_ir import Err
+from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
 
 import ml_switcheroo
-from ml_switcheroo.enums import InspectedSymbol
-
-if typing.TYPE_CHECKING:
-  import ml_switcheroo.semantics.manager
-
-from ml_switcheroo_ir.schema.ghost import SemanticTier
-
 from ml_switcheroo.core.dsl import OperationDef
+from ml_switcheroo.enums import InspectedSymbol
 from ml_switcheroo.exceptions import SemanticLoadError
 from ml_switcheroo.semantics.merging import (
   JsonValueLike,
@@ -36,14 +36,19 @@ from ml_switcheroo.semantics.merging import (
   merge_tier_with_models,
 )
 from ml_switcheroo.semantics.overlay_monoid import (
+  JSON_OBJECT_CODEC,
   KNOWLEDGE_OVERLAY_MONOID,
   KnowledgeOverlay,
+  decode_json_path,
   overlay_from_spoke_dict,
   overlay_from_tier_dict,
 )
 from ml_switcheroo.semantics.paths import resolve_semantics_dir, resolve_snapshots_dir
 from ml_switcheroo.semantics.schema import FrameworkTraits
 from ml_switcheroo.types import PartialProtocol
+
+if typing.TYPE_CHECKING:
+  import ml_switcheroo.semantics.manager
 
 
 @typing.runtime_checkable
@@ -73,47 +78,6 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_SEM_DIR: Path = resolve_semantics_dir()
 _PARSED_YAML_CACHE: list[tuple[int, JsonValue]] | None = None
-
-try:
-  from ml_ecosystem_snapshots.utils import parse_docstring_with_griffe, resolve_griffe_parser, strip_sphinx_roles
-except ImportError:
-  import re
-
-  def strip_sphinx_roles(text: str | None) -> str | None:
-    """Strip Sphinx cross-referencing roles from text fallback.
-
-    Args:
-        text: The input text containing potential Sphinx roles.
-
-    Returns:
-        Cleaned text with Sphinx roles stripped, or None if input is None.
-    """
-    if text is None:
-      return None
-    return re.sub(r":[a-zA-Z0-9_:]+:`~?([^`]*)`", r"\1", str(text))
-
-  def resolve_griffe_parser(parser_name: str) -> InspectedSymbol:
-    """Resolve a parser identifier into a valid Griffe Parser instance fallback.
-
-    Args:
-        parser_name: The parser name ('rest', 'sphinx', 'google', 'numpy', 'auto').
-
-    Returns:
-        A Griffe Parser instance or None.
-    """
-    return None
-
-  def parse_docstring_with_griffe(docstring: str, parser_name: str | None = None) -> list[InspectedSymbol]:
-    """Parse a docstring using Griffe with dynamic fallback fallback.
-
-    Args:
-        docstring: The docstring text to parse.
-        parser_name: Optional starting parser ('rest', 'google', 'numpy').
-
-    Returns:
-        A list of parsed Griffe DocstringSection objects.
-    """
-    return []
 
 
 def clean_sphinx_roles(text: str | None) -> str | None:
@@ -148,7 +112,8 @@ def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> 
   res = parse_docstring_with_griffe(docstring, parser_name)
   if not isinstance(res, list):
     raise SemanticLoadError(f"Expected list from parse_docstring_with_griffe, got {type(res).__name__}.")
-  return res
+  out: list[InspectedSymbol] = [sec for sec in res]
+  return out
 
 
 def get_docstring_parser(parser_name: str) -> InspectedSymbol:
@@ -162,6 +127,29 @@ def get_docstring_parser(parser_name: str) -> InspectedSymbol:
   """
   res: InspectedSymbol = resolve_griffe_parser(parser_name)
   return res
+
+
+def sanitize_content_descriptions(content: typing.Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+  """Return a fresh dictionary with Sphinx roles cleaned in operation descriptions without mutation.
+
+  Args:
+      content: Input specification mapping.
+
+  Returns:
+      New ``dict[str, JsonValue]`` with cleaned string descriptions.
+  """
+  cleaned_map: dict[str, JsonValue] = {}
+  for key, op_data in content.items():
+    if isinstance(op_data, dict):
+      desc = op_data.get("description")
+      if isinstance(desc, str):
+        cleaned = clean_sphinx_roles(desc)
+        cleaned_map[key] = {**op_data, "description": cleaned or ""}
+      else:
+        cleaned_map[key] = dict(op_data)
+    else:
+      cleaned_map[key] = op_data
+  return cleaned_map
 
 
 def clean_content_descriptions(content: JsonValueLike) -> None:
@@ -274,25 +262,30 @@ class KnowledgeBaseLoader:
           else:
             content = yaml_content
       else:
-        with open(fpath, "r", encoding="utf-8") as f:
-          content = json.load(f)
+        decoded_json = decode_json_path(JSON_OBJECT_CODEC, fpath)
+        if isinstance(decoded_json, Err):
+          logger.warning("⚠️ Error loading %s: %s", fpath.name, decoded_json.error.codec_error)
+          return
+        content = sanitize_content_descriptions(decoded_json.value)
       built_cache.append((priority, content))
       tier = infer_tier_from_priority(priority)
       self._load_tier_content(content, tier)
-    except (OSError, json.JSONDecodeError, yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError) as e:
+    except (OSError, yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError) as e:
       logger.warning("⚠️ Error loading %s: %s", fpath.name, e)
 
   def _load_overlay_file(self, fpath: Path) -> None:
-    """Read and merge a single snapshot overlay JSON file.
+    """Read and merge a single snapshot overlay JSON file via ``JSON_OBJECT_CODEC``.
 
     Args:
         fpath: Path to the snapshot mapping JSON file.
     """
+    decoded = decode_json_path(JSON_OBJECT_CODEC, fpath)
+    if isinstance(decoded, Err):
+      logger.warning("⚠️ Error loading overlay %s: %s", fpath.name, decoded.error.codec_error)
+      return
     try:
-      with open(fpath, "r", encoding="utf-8") as f:
-        content = json.load(f)
-      self._load_overlay_content(content, fpath.name)
-    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError) as e:
+      self._load_overlay_content(sanitize_content_descriptions(decoded.value), fpath.name)
+    except (KeyError, ValueError, TypeError) as e:
       logger.warning("⚠️ Error loading overlay %s: %s", fpath.name, e)
 
   def _load_overlays(self) -> None:
@@ -400,12 +393,11 @@ class KnowledgeBaseLoader:
       spec_dict = loaded
     else:
       return None
-    clean_content_descriptions(spec_dict)
-    return overlay_from_tier_dict(spec_dict, infer_tier_from_priority(priority))
+    return overlay_from_tier_dict(sanitize_content_descriptions(spec_dict), infer_tier_from_priority(priority))
 
   @staticmethod
   def _read_spoke_overlay(fpath: Path) -> KnowledgeOverlay | None:
-    """Parse a single spoke snapshot JSON file into a `KnowledgeOverlay` or `None` on error.
+    """Parse a single spoke snapshot JSON file via ``JSON_OBJECT_CODEC`` into a `KnowledgeOverlay`.
 
     Args:
         fpath: Path to `*_map.json` snapshot overlay file.
@@ -413,15 +405,10 @@ class KnowledgeBaseLoader:
     Returns:
         Parsed `KnowledgeOverlay` or `None` if unreadable/non-dict.
     """
-    try:
-      with open(fpath, "r", encoding="utf-8") as handle:
-        raw_spoke = json.load(handle)
-    except (OSError, json.JSONDecodeError, ValueError, TypeError):
+    decoded_spoke = decode_json_path(JSON_OBJECT_CODEC, fpath)
+    if isinstance(decoded_spoke, Err):
       return None
-    if not isinstance(raw_spoke, dict):
-      return None
-    clean_content_descriptions(raw_spoke)
-    return overlay_from_spoke_dict(raw_spoke, fpath.name)
+    return overlay_from_spoke_dict(sanitize_content_descriptions(decoded_spoke.value), fpath.name)
 
   def load_reduced_overlay(self) -> KnowledgeOverlay:
     """Load hub YAML/JSON specifications and spoke snapshots via `KNOWLEDGE_OVERLAY_MONOID`.

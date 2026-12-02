@@ -6,6 +6,7 @@ runtime, RNG, or checkpoint stubs.
 """
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from typing_extensions import override
 
 from ml_switcheroo.frameworks.base import (
   CapabilityBearingDialect,
@@ -39,6 +40,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """Initialize the TikZ framework adapter."""
 
   @property
+  @override
   def capabilities(self) -> DialectCapabilities:
     """Return empty runtime `DialectCapabilities` witness bundle for TikZ visualization.
 
@@ -48,6 +50,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return DialectCapabilities()
 
   @property
+  @override
   def supported_tiers(self) -> list[SemanticTier]:
     """Get the semantic tiers supported by this adapter.
 
@@ -57,6 +60,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return [SemanticTier.NEURAL]
 
   @property
+  @override
   def structural_traits(self) -> StructuralTraits:
     """Get the structural characteristics of the TikZ dialect.
 
@@ -66,6 +70,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return StructuralTraits()
 
   @property
+  @override
   def plugin_traits(self) -> PluginTraits:
     """Get plugin capability flags for TikZ.
 
@@ -75,6 +80,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return PluginTraits()
 
   @property
+  @override
   def definitions(self) -> dict[str, StandardMap]:
     """Get standard operation mappings and definitions for TikZ.
 
@@ -84,6 +90,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return load_definitions("tikz")
 
   @property
+  @override
   def specifications(self) -> dict[str, OperationDef]:
     """Get inline `OperationDef` specifications for TikZ operations.
 
@@ -92,6 +99,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """
     return {}
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Get external documentation URL for a TikZ node or macro.
 
@@ -103,6 +111,7 @@ class TikzAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """
     return None
 
+  @override
   def get_tiered_examples(self) -> dict[str, str]:
     """Get representative examples of TikZ-rendered representations per tier.
 

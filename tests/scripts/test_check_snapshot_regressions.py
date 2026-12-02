@@ -9,6 +9,7 @@ import pytest
 from pydantic import JsonValue
 
 from scripts.check_snapshot_regressions import (
+  combine_diff_results,
   compare_snapshots,
   has_breaking_changes,
   load_snapshot_file,
@@ -81,23 +82,18 @@ def test_load_snapshot_file_invalid(tmp_path: Path) -> None:
 
 
 def test_compare_snapshots_and_changelog() -> None:
-  """Verifies compare_snapshots and render_markdown_changelog."""
+  """Verifies compare_snapshots, combine_diff_results, and render_markdown_changelog."""
   snap1: dict[str, JsonValue] = {"categories": {"math": [{"name": "foo", "api_path": "test.foo"}]}}
   snap2: dict[str, JsonValue] = {
     "categories": {"math": [{"name": "foo", "api_path": "test.foo"}, {"name": "bar", "api_path": "test.bar"}]}
   }
 
   diff = compare_snapshots(snap1, snap2)
-  assert diff is not None
+  combined = combine_diff_results([diff, diff])
+  assert combined.added == diff.added
   changelog = render_markdown_changelog(diff)
   assert "Added" in changelog or "test.bar" in changelog
-
-  with patch("scripts.check_snapshot_regressions.diff_snapshots", None):
-    assert compare_snapshots(snap1, snap2) is None
-
-  with patch("scripts.check_snapshot_regressions.generate_changelog", None):
-    assert "Diff engine not available" in render_markdown_changelog(diff)
-  assert "Diff engine not available" in render_markdown_changelog(None)
+  assert "No diff result provided" in render_markdown_changelog(None)
 
 
 def test_has_breaking_changes() -> None:
@@ -147,70 +143,34 @@ def test_run_regression_check_no_newer_or_fw(tmp_path: Path) -> None:
 
 
 def test_run_regression_check_framework_extraction(tmp_path: Path) -> None:
-  """Verifies framework extraction via isolated child process across v0.0.8 Ok/Err/ProvenSnapshot and dict outcomes.
+  """Verifies framework extraction via isolated child process across v0.0.9 Ok/Err/ProvenSnapshot and dict outcomes.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
-  from ml_switcheroo_ir import Err, Ok
+  from ml_ecosystem_snapshots import SnapshotNotFoundFault
+  from ml_ecosystem_snapshots.proofs import prove_envelope_valid
+  from ml_switcheroo_ir import Err, Ok, Valid
 
-  class _WireStub:
-    """Stub verified snapshot wrapper exposing `to_wire_dict`."""
+  from scripts.check_snapshot_regressions import _unwrap_isolated_snapshot
 
-    def __init__(self, payload: dict[str, JsonValue]) -> None:
-      """Initialize stub wire wrapper.
-
-      Args:
-          payload: Wire dictionary payload.
-      """
-      self._payload = payload
-
-    def to_wire_dict(self) -> dict[str, JsonValue]:
-      """Return wire dictionary.
-
-      Returns:
-          Configured wire dictionary.
-      """
-      return self._payload
+  val_snap = prove_envelope_valid({"target": "torch", "version": "2.4.0", "schema_version": "2.0.0", "categories": {}})
+  assert isinstance(val_snap, Valid)
+  proven = val_snap.value
 
   older_file = tmp_path / "older.json"
   older_file.write_text(json.dumps({"categories": {}}))
 
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", None):
+  err_fault = SnapshotNotFoundFault(target="torch", searched_paths=())
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Err(err_fault)):
     assert run_regression_check(older=str(older_file), framework="torch") == 1
 
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Err("boom")):
-    assert run_regression_check(older=str(older_file), framework="torch") == 1
-
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Ok(_WireStub({}))):
-    assert run_regression_check(older=str(older_file), framework="torch") == 1
-
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Ok("not_wire")):
-    assert run_regression_check(older=str(older_file), framework="torch") == 1
-
-  with patch(
-    "scripts.check_snapshot_regressions.extract_snapshot_isolated",
-    return_value=Ok(_WireStub({"categories": {}})),
-  ):
+  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=Ok(proven)):
     assert run_regression_check(older=str(older_file), framework="torch") == 0
 
-  with patch(
-    "scripts.check_snapshot_regressions.extract_snapshot_isolated",
-    return_value=_WireStub({"categories": {}}),
-  ):
-    assert run_regression_check(older=str(older_file), framework="torch") == 0
-
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value=_WireStub({})):
-    assert run_regression_check(older=str(older_file), framework="torch") == 1
-
-  with patch("scripts.check_snapshot_regressions.extract_snapshot_isolated", return_value={}):
-    assert run_regression_check(older=str(older_file), framework="torch") == 1
-
-  with patch(
-    "scripts.check_snapshot_regressions.extract_snapshot_isolated",
-    return_value={"categories": {}},
-  ):
-    assert run_regression_check(older=str(older_file), framework="torch") == 0
+  assert _unwrap_isolated_snapshot(proven) is not None
+  assert _unwrap_isolated_snapshot({}) is None
+  assert _unwrap_isolated_snapshot({"categories": {}}) == {"categories": {}}
 
 
 def test_run_regression_check_success_and_changelog_output(tmp_path: Path) -> None:

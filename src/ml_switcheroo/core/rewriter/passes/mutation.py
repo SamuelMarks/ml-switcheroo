@@ -17,6 +17,7 @@ Consolidates transformation logic for:
 import dataclasses
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
@@ -61,6 +62,7 @@ STOCHASTIC_CALL_NAMES: tuple[str, ...] = (
 class FunctionalMutationPass(RewriterPass):
   """Pass responsible for desugaring mutations and managing functional PRNG state."""
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Execute functional mutation and PRNG desugaring on the module.
 
@@ -173,6 +175,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     slice_elements = list(subscript.slice)
     return base_expr, slice_elements, method_name, val_expr
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Push lexical RNG parameter state and stochastic call counter for `node`.
 
@@ -187,6 +190,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, has_rng_param=has_rng))
     return True
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
     """Pop lexical RNG state and inject `PRNGKey` initialization if stochastic calls lacked an RNG param.
 
@@ -234,6 +238,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
 
     return updated_node
 
+  @override
   def leave_AugAssign(self, original_node: cst.AugAssign, updated_node: cst.AugAssign) -> cst.AugAssign | cst.Assign:
     """Desugar augmented assignments to functional assignments for JAX targets.
 
@@ -284,6 +289,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
       value=bin_op,
     )
 
+  @override
   def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.Assign | cst.AugAssign:
     """Handle indexed assignment desugaring for JAX and reverse desugaring for eager targets.
 
@@ -337,6 +343,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
 
     return updated_node
 
+  @override
   def leave_Expr(self, original_node: cst.Expr, updated_node: cst.Expr) -> cst.Expr | cst.Assign:
     """Handle standalone expression reverse desugaring: x.at[indices].set(values) -> x[indices] = values.
 
@@ -422,6 +429,7 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
       cleaned_args[-1] = cleaned_args[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
     return updated_node.with_changes(args=cleaned_args)
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Manage stochastic calls and seed generation across functional and eager targets.
 

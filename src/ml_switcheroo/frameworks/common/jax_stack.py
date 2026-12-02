@@ -21,19 +21,44 @@ import textwrap
 
 from pydantic import JsonValue
 
+from ml_switcheroo.frameworks.dialect_contracts import (
+  JAX_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+  SpatialLayout,
+  StateParadigm,
+  build_executable_dialect_contract,
+)
+
 
 class JAXStackMixin:
-  """Mixin providing shared implementations for JAX ecosystem adapters.
+  """Mixin providing shared implementations and `FrontendDialectContract` for JAX ecosystem adapters."""
 
-  This ensures consistent translation for:
+  def build_jax_dialect_contract(
+    self,
+    spatial_layout: SpatialLayout = SpatialLayout.NHWC,
+    state_paradigm: StateParadigm = StateParadigm.PURE_PYTREE,
+    dialect_name: str = "jax",
+  ) -> ExecutableDialectContract:
+    """Construct a JAX-ecosystem `FrontendDialectContract` with configurable `spatial_layout`.
 
-  - Optimization (Torch Optimizers -> Optax Factory Functions).
-  - Serialization (Torch Save/Load -> Orbax Checkpointing).
-  - Device Management (Torch Device -> JAX Devices).
-  - **Test Configuration** (Gen-Tests templates).
-  - **Verification Normalization** (JAX Array -> NumPy).
-  - **Weight Migration** (Loading/Saving checkpoints via Orbax).
-  """
+    Args:
+        spatial_layout: Spatial layout (`SpatialLayout.NHWC` or `SpatialLayout.NCHW`).
+        state_paradigm: Module state paradigm (`StateParadigm`).
+        dialect_name: Dialect identifier.
+
+    Returns:
+        Configured `ExecutableDialectContract`.
+    """
+    return build_executable_dialect_contract(dialect_name, spatial_layout, state_paradigm, "jnp")
+
+  @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the default JAX `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.PURE_PYTREE`).
+
+    Returns:
+        `JAX_DIALECT_CONTRACT`.
+    """
+    return JAX_DIALECT_CONTRACT
 
   # --- Test Configuration (Shared) ---
 

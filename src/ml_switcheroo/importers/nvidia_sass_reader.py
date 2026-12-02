@@ -12,6 +12,8 @@ import typing
 from html.parser import HTMLParser
 from pathlib import Path
 
+from typing_extensions import override
+
 from ml_switcheroo.utils.console import log_error, log_info, log_success
 
 
@@ -34,6 +36,7 @@ class NvidiaSassHtmlParser(HTMLParser):
     self.extracted_ops: list[tuple[str, str]] = []  # (Opcode, Description)
     self.cell_buffer = ""
 
+  @override
   def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
     """Handle the start of an HTML tag.
 
@@ -58,6 +61,7 @@ class NvidiaSassHtmlParser(HTMLParser):
       self.in_cell = True
       self.cell_buffer = ""
 
+  @override
   def handle_endtag(self, tag: str) -> None:
     """Handle the closing of an HTML tag.
 
@@ -89,6 +93,7 @@ class NvidiaSassHtmlParser(HTMLParser):
     elif tag == "table":
       self.in_table = False
 
+  @override
   def handle_data(self, data: str) -> None:
     """Handle textual data inside HTML tags.
 
@@ -182,6 +187,31 @@ class NvidiaSassSpecImporter:
 
     return final_map
 
+  def parse_file_monadic(
+    self,
+    html_path: Path,
+  ) -> "CompileM[None, dict[str, dict[str, str]], SwitcherooDomainError]":
+    """Parse NVIDIA SASS HTML specification inside ``CompileM[None, dict[str, dict[str, str]], SwitcherooDomainError]``.
+
+    Args:
+        html_path: Path to the ``.html`` file containing NVIDIA SASS documentation.
+
+    Returns:
+        ``CompileM`` yielding extracted instruction mappings or failing with ``SemanticLookupFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import SemanticLookupFault
+
+    if not html_path.exists():
+      return CompileM.fail(
+        SemanticLookupFault(
+          op_or_api=str(html_path),
+          framework="nvidia_sass",
+          detail=f"NVIDIA SASS HTML specification not found: {html_path}",
+        )
+      )
+    return CompileM.pure(self.parse_file(html_path))
+
   def _infer_abstract_op(self, opcode: str, desc: str) -> str | None:
     """Derive the Abstract Operation ID (e.g., 'Add') from the NVIDIA_SASS text.
 
@@ -228,3 +258,8 @@ class NvidiaSassSpecImporter:
       return "CastInt"
 
     return None
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError

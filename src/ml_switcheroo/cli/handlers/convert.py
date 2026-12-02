@@ -21,6 +21,8 @@ from ml_switcheroo.config import RuntimeConfig, RuntimeConfigOverrides
 from ml_switcheroo.core.engine import ASTEngine
 from ml_switcheroo.core.engine import ConversionResult as ConversionResult
 from ml_switcheroo.core.hooks import load_plugins
+from ml_switcheroo.core.monad import CompileM, interpret_cli_compile_m
+from ml_switcheroo.errors import CliConfigurationFault, SwitcherooDomainError
 from ml_switcheroo.exceptions import MLSwitcherooError
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.testing.harness_generator import HarnessGenerator
@@ -65,17 +67,14 @@ class CliConvertOptions(BaseModel):
   enable_on_device_execution: bool | None = None
 
 
-def handle_convert(options: CliConvertOptions) -> int:
-  """Handle the ``convert`` CLI command execution.
-
-  Orchestrates the loading of configuration, initialization of the semantic
-  knowledge base, and the execution of the transpilation engine on files or directories.
+def convert_monadic(options: CliConvertOptions) -> CompileM[None, int, SwitcherooDomainError]:
+  """Execute ``convert`` CLI workflow inside ``CompileM[None, int, SwitcherooDomainError]``.
 
   Args:
       options: Typed ``CliConvertOptions`` bundle describing input/output paths and compiler flags.
 
   Returns:
-      int: Exit code (0 for success, 1 for failure).
+      ``CompileM`` yielding exit code ``0`` / ``1`` or failing with ``CliConfigurationFault``.
   """
   input_path = options.input_path
   output_path = options.output_path
@@ -84,8 +83,7 @@ def handle_convert(options: CliConvertOptions) -> int:
   json_trace_path = options.json_trace_path
 
   if not input_path.exists():
-    log_error(f"Input not found: {input_path}")
-    return 1
+    return CompileM.fail(CliConfigurationFault(field_name="input_path", detail=f"Input not found: {input_path}"))
 
   # 1. Infer source from extension if omitted
   if not source and input_path.is_file():
@@ -127,17 +125,20 @@ def handle_convert(options: CliConvertOptions) -> int:
     result = _convert_single_file(input_path, output_path, semantics, verify, config, json_trace_path)
     batch_results[input_path.name] = result
     if not result.success:
-      return 1
+      return CompileM.pure(1)
 
   elif input_path.is_dir():
     if not output_path:
-      log_error("Directory conversion requires --out destination directory.")
-      return 1
+      return CompileM.fail(
+        CliConfigurationFault(
+          field_name="output_path", detail="Directory conversion requires --out destination directory."
+        )
+      )
 
     py_files = list(input_path.rglob("*.py"))
     if not py_files:
       log_warning(f"No .py files found in {input_path}")
-      return 0
+      return CompileM.pure(0)
 
     log_info(f"Processing {len(py_files)} files from {input_path}...")
 
@@ -147,15 +148,28 @@ def handle_convert(options: CliConvertOptions) -> int:
 
       batch_trace = None
       if json_trace_path:
-        # If doing a directory batch, we cannot write all traces to one file.
-        # Heuristic: write side-by-side with output
         batch_trace = (output_path / rel_path).with_suffix(".trace.json")
 
       result = _convert_single_file(src_file, dest_file, semantics, verify, config, batch_trace)
       batch_results[str(rel_path)] = result
 
   _print_batch_summary(batch_results)
-  return 0
+  return CompileM.pure(0)
+
+
+def handle_convert(options: CliConvertOptions) -> int:
+  """Handle the ``convert`` CLI command execution.
+
+  Orchestrates the loading of configuration, initialization of the semantic
+  knowledge base, and the execution of the transpilation engine on files or directories.
+
+  Args:
+      options: Typed ``CliConvertOptions`` bundle describing input/output paths and compiler flags.
+
+  Returns:
+      int: Exit code (0 for success, 1 for failure).
+  """
+  return interpret_cli_compile_m(convert_monadic(options), error_logger=log_error)
 
 
 def _convert_single_file(

@@ -36,6 +36,10 @@ from ml_switcheroo.frameworks.base import (
   load_snapshot_for_adapter,
   register_framework,
 )
+from ml_switcheroo.frameworks.dialect_contracts import (
+  NUMPY_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+)
 from ml_switcheroo.frameworks.loader import load_definitions
 
 
@@ -107,11 +111,20 @@ class NumpyAdapter:
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the NumPy `FrontendDialectContract` (`SpatialLayout.NCHW`, `StateParadigm.PURE_PYTREE`).
+
+    Returns:
+        `NUMPY_DIALECT_CONTRACT`.
+    """
+    return NUMPY_DIALECT_CONTRACT
+
+  @property
   def capabilities(self) -> DialectCapabilities:
     """Return full runtime `DialectCapabilities` witness bundle for NumPy.
 
     Returns:
-        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, and wiring witnesses.
+        Frozen `DialectCapabilities` exposing Python, RNG, device, checkpoint, harness, wiring, and dialect contract.
     """
     return DialectCapabilities(
       python_imports=self,
@@ -121,6 +134,7 @@ class NumpyAdapter:
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   @property

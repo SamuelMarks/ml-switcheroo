@@ -10,6 +10,12 @@
       "target": "output"
     }
   ],
+  "inputs": [
+    "x",
+    "model",
+    "optimizer",
+    "y"
+  ],
   "name": "MLP",
   "nodes": [
     {
@@ -96,7 +102,8 @@
       "op_type": "Output",
       "version": 1
     }
-  ]
+  ],
+  "outputs": []
 }
 --- Backward ---
 import mlx.core as mx

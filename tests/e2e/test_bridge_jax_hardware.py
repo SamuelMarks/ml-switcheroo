@@ -8,6 +8,7 @@ import ast
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo import convert
 from ml_switcheroo.core.compiler.backends.nvidia_sass import NvidiaSassBackend
@@ -25,6 +26,7 @@ class MockBridgeSemantics(SemanticsManager):
   def __init__(self) -> None:
     """Initialize mock semantics manager without disk I/O."""
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Return mock definition for operation kind.
 
@@ -36,6 +38,7 @@ class MockBridgeSemantics(SemanticsManager):
     """
     return (name, {})
 
+  @override
   def resolve_variant(self, abstract_id: str, target_fw: str) -> dict[str, JsonValue] | None:
     """Resolve framework variant for abstract ID.
 

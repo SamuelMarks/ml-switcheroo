@@ -4,6 +4,7 @@ import typing
 from unittest.mock import MagicMock
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import FrameworkVariant, OpType
@@ -46,7 +47,12 @@ def get_context(
   """
 
   class MockConfig(RuntimeConfig):
-    """Minimal `RuntimeConfig` test double used in plugin flatten new tests."""
+    """Minimal `RuntimeConfig` test double used in plugin flatten new tests.
+
+    Attributes:
+        source_framework: Configured `str` attribute on `MockConfig`.
+        target_framework: Configured `str` attribute on `MockConfig`.
+    """
 
     source_framework: str = "torch"
     target_framework: str = "numpy"
@@ -59,6 +65,7 @@ def get_context(
     """Scoped HookContext subclass overriding current_variant and lookup_api without class-level leaks."""
 
     @property
+    @override
     def current_variant(self) -> FrameworkVariant | None:
       """Return scoped test variant.
 
@@ -67,6 +74,7 @@ def get_context(
       """
       return active_variant
 
+    @override
     def lookup_api(self, op_name: str) -> str | None:
       """Return configured test API string.
 

@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import libcst as cst
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.analysis.dependencies import DependencyScanner
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -89,6 +90,7 @@ def test_get_root_package_fallback() -> None:
       """Initialize the mock ImportFrom element."""
 
     @property
+    @override
     def relative(self) -> tuple[cst.Dot, ...]:
       """Return an empty tuple to simulate an absolute import.
 
@@ -98,6 +100,7 @@ def test_get_root_package_fallback() -> None:
       return ()
 
     @property
+    @override
     def module(self) -> cst.Name | cst.Attribute | None:
       """Return None to simulate a missing module node.
 

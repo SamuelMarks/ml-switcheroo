@@ -1,6 +1,7 @@
 """Test suite for rewriter normalization utils."""
 
 import libcst as _cst
+from typing_extensions import override
 
 from ml_switcheroo.core.rewriter.normalization_utils import (
   convert_value_to_cst,
@@ -531,11 +532,15 @@ def test_normalize_arguments_inject_defaults_false_and_bad_cst() -> None:
   class BadCST:
     """Sentinel `BadCST` fixture class used in rewriter normalization utils tests."""
 
+    @override
     def __repr__(self) -> str:
       """Raise RuntimeError on repr.
 
       Returns:
           Resulting `str` from repr.
+
+      Raises:
+          RuntimeError: Raised intentionally during `__repr__` test execution.
       """
       raise RuntimeError("fail")
 
@@ -591,82 +596,33 @@ def test_convert_value_to_cst_literal_eval_same_str() -> None:
   assert res.evaluated_value == "test"
 
 
-def test_normalize_arguments_dynamic_receiver_attribute_check() -> None:
-  """Test normalize_arguments when original_node.func ceases to be an attribute mid-processing."""
-  counts: dict[int, int] = {}
-  func_pairs: dict[int, tuple[cst.BaseExpression, cst.BaseExpression]] = {}
-
-  class _DynamicFuncCall(cst.Call):
-    """Mock `cst.Call` subclass with dynamic `func` property."""
-
-    def __init__(self, first_func: cst.BaseExpression, second_func: cst.BaseExpression, args: list[cst.Arg]) -> None:
-      """Initialize mock call.
-
-      Args:
-          first_func: Input `first_func` parameter value (`cst.BaseExpression`).
-          second_func: Input `second_func` parameter value (`cst.BaseExpression`).
-          args: Positional argument specifications (`list[cst.Arg]`).
-      """
-      counts[id(self)] = 0
-      func_pairs[id(self)] = (first_func, second_func)
-      super().__init__(func=first_func, args=args)
-
-    @property
-    def func(self) -> cst.BaseExpression:
-      """Return first_func on initial checks, then second_func.
-
-      Returns:
-          Resulting `cst.BaseExpression` from func.
-      """
-      key = id(self)
-      counts[key] += 1
-      first_fn, second_fn = func_pairs[key]
-      if counts[key] <= 2:
-        return first_fn
-      return second_fn
-
-    @func.setter
-    def func(self, value: cst.BaseExpression) -> None:
-      """Ignore dataclass init assignment to `func` so property remains active.
-
-      Args:
-          value: Assigned `cst.BaseExpression` from superclass initialization.
-      """
-      _ = value
-
-  # Branch 211->220: std_args_order present, but func becomes non-attribute
-  mock_call = _DynamicFuncCall(
-    cst.Attribute(value=cst.Name("obj"), attr=cst.Name("method")),
-    cst.Name("not_attr"),
-    [cst.Arg(value=cst.Name("val"))],
+def test_normalize_arguments_method_receiver_with_and_without_std_args() -> None:
+  """Test normalize_arguments method receiver injection with non-empty and empty std_args."""
+  method_call = cst.Call(
+    func=cst.Attribute(value=cst.Name("obj"), attr=cst.Name("method")),
+    args=[cst.Arg(value=cst.Name("val"))],
   )
   config: dict[str, RuntimeTensorOrValue] = {"std_args": ["first", "second"], "library_to_std_args": {}}
   res1 = normalize_arguments(
-    mock_call,
+    method_call,
     cst.Call(func=cst.Name("method"), args=[cst.Arg(value=cst.Name("val"))]),
     config,
     target_impl={},
     source_framework="torch",
     is_module_alias_fn=lambda _: False,
   )
-  assert len(res1) == 1
+  assert len(res1) == 2
 
-  # Branch 216->220: std_args_order empty, but func becomes non-attribute
-  mock_call_no_std = _DynamicFuncCall(
-    cst.Attribute(value=cst.Name("obj"), attr=cst.Name("method")),
-    cst.Name("not_attr"),
-    [cst.Arg(value=cst.Name("val"))],
-  )
   config_no_std: dict[str, RuntimeTensorOrValue] = {"std_args": [], "library_to_std_args": {}}
   res2 = normalize_arguments(
-    mock_call_no_std,
+    method_call,
     cst.Call(func=cst.Name("method"), args=[cst.Arg(value=cst.Name("val"))]),
     config_no_std,
     target_impl={},
     source_framework="torch",
     is_module_alias_fn=lambda _: False,
   )
-  assert len(res2) == 1
+  assert len(res2) == 2
 
 
 def test_normalize_arguments_val_options_dict_unmatched_key() -> None:

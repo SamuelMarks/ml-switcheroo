@@ -36,68 +36,73 @@ def test_get_arg() -> None:
   assert _get_arg(args, 5, "missing") is None
 
 
-@patch("ml_switcheroo.plugins.io_handler.get_adapter")
-@patch("ml_switcheroo.plugins.io_handler.capture_node_source")
-def test_transform_io_calls(mock_capture: MagicMock, mock_get_adapter: MagicMock) -> None:
-  """Verify `Call` handles transform I/O calls as expected.
+def test_transform_io_calls() -> None:
+  """Verify `Call` handles transform I/O calls as expected."""
 
-  Args:
-      mock_capture: Mock object for capture.
-      mock_get_adapter: Mock object for get adapter.
-  """
-  ctx = MagicMock(spec=HookContext)
-  ctx.target_framework = "jax"
+  def _impl(mock_capture: MagicMock, mock_get_adapter: MagicMock) -> None:
+    """Verify `Call` handles transform I/O calls as expected.
 
-  # 1. No adapter
-  mock_get_adapter.return_value = None
-  node = cst.Call(func=cst.Name("load"), args=[])
-  assert transform_io_calls(node, ctx) == node
+    Args:
+        mock_capture: Mock object for capture.
+        mock_get_adapter: Mock object for get adapter.
+    """
+    ctx = MagicMock(spec=HookContext)
+    ctx.target_framework = "jax"
 
-  # Setup adapter
-  adapter = MagicMock(spec=SerializationCapable)
-  mock_get_adapter.return_value = adapter
+    # 1. No adapter
+    mock_get_adapter.return_value = None
+    node = cst.Call(func=cst.Name("load"), args=[])
+    assert transform_io_calls(node, ctx) == node
 
-  # 2. No func name
-  node2 = cst.Call(func=cst.Call(func=cst.Name("f"), args=[]), args=[])
-  assert transform_io_calls(node2, ctx) == node2
+    # Setup adapter
+    adapter = MagicMock(spec=SerializationCapable)
+    mock_get_adapter.return_value = adapter
 
-  # 3. Not save or load
-  node3 = cst.Call(func=cst.Name("other_func"), args=[])
-  assert transform_io_calls(node3, ctx) == node3
+    # 2. No func name
+    node2 = cst.Call(func=cst.Call(func=cst.Name("f"), args=[]), args=[])
+    assert transform_io_calls(node2, ctx) == node2
 
-  # 4. Save missing args
-  node_save_missing = cst.Call(func=cst.Name("save"), args=[cst.Arg(value=cst.Name("x"))])
-  assert transform_io_calls(node_save_missing, ctx) == node_save_missing
+    # 3. Not save or load
+    node3 = cst.Call(func=cst.Name("other_func"), args=[])
+    assert transform_io_calls(node3, ctx) == node3
 
-  # 5. Load missing args
-  node_load_missing = cst.Call(func=cst.Name("load"), args=[])
-  assert transform_io_calls(node_load_missing, ctx) == node_load_missing
+    # 4. Save missing args
+    node_save_missing = cst.Call(func=cst.Name("save"), args=[cst.Arg(value=cst.Name("x"))])
+    assert transform_io_calls(node_save_missing, ctx) == node_save_missing
 
-  # 6. Save valid
-  node_save = cst.Call(
-    func=cst.Name("save"), args=[cst.Arg(value=cst.Name("obj_var")), cst.Arg(value=cst.Name("file_var"))]
-  )
-  mock_capture.side_effect = lambda x: x.value
-  adapter.get_serialization_imports.return_value = ["import os"]
-  adapter.get_serialization_syntax.return_value = "jax.save(obj_var, file_var)"
-  result = transform_io_calls(node_save, ctx)
-  ctx.inject_preamble.assert_called_with("import os")
-  adapter.get_serialization_syntax.assert_called_with("save", "file_var", "obj_var")
-  assert isinstance(result, cst.Call)
-  assert isinstance(result.func, cst.Attribute)
-  assert result.func.attr.value == "save"
+    # 5. Load missing args
+    node_load_missing = cst.Call(func=cst.Name("load"), args=[])
+    assert transform_io_calls(node_load_missing, ctx) == node_load_missing
 
-  # 7. Load valid
-  node_load = cst.Call(func=cst.Name("load"), args=[cst.Arg(value=cst.Name("file_var"))])
-  adapter.get_serialization_syntax.return_value = "jax.load(file_var)"
-  result2 = transform_io_calls(node_load, ctx)
-  adapter.get_serialization_syntax.assert_called_with("load", "file_var", None)
-  assert isinstance(result2, cst.Call)
+    # 6. Save valid
+    node_save = cst.Call(
+      func=cst.Name("save"), args=[cst.Arg(value=cst.Name("obj_var")), cst.Arg(value=cst.Name("file_var"))]
+    )
+    mock_capture.side_effect = lambda x: x.value
+    adapter.get_serialization_imports.return_value = ["import os"]
+    adapter.get_serialization_syntax.return_value = "jax.save(obj_var, file_var)"
+    result = transform_io_calls(node_save, ctx)
+    ctx.inject_preamble.assert_called_with("import os")
+    adapter.get_serialization_syntax.assert_called_with("save", "file_var", "obj_var")
+    assert isinstance(result, cst.Call)
+    assert isinstance(result.func, cst.Attribute)
+    assert result.func.attr.value == "save"
 
-  # 8. Syntax returns None
-  adapter.get_serialization_syntax.return_value = None
-  assert transform_io_calls(node_load, ctx) == node_load
+    # 7. Load valid
+    node_load = cst.Call(func=cst.Name("load"), args=[cst.Arg(value=cst.Name("file_var"))])
+    adapter.get_serialization_syntax.return_value = "jax.load(file_var)"
+    result2 = transform_io_calls(node_load, ctx)
+    adapter.get_serialization_syntax.assert_called_with("load", "file_var", None)
+    assert isinstance(result2, cst.Call)
 
-  # 9. Exception in parsing/syntax
-  adapter.get_serialization_syntax.side_effect = RuntimeError("error")
-  assert transform_io_calls(node_load, ctx) == node_load
+    # 8. Syntax returns None
+    adapter.get_serialization_syntax.return_value = None
+    assert transform_io_calls(node_load, ctx) == node_load
+
+    # 9. Exception in parsing/syntax
+    adapter.get_serialization_syntax.side_effect = RuntimeError("error")
+    assert transform_io_calls(node_load, ctx) == node_load
+
+  (patch("ml_switcheroo.plugins.io_handler.get_adapter"))(
+    (patch("ml_switcheroo.plugins.io_handler.capture_node_source"))(_impl)
+  )()

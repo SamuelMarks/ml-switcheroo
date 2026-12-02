@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -25,6 +26,7 @@ class MockCastSemantics(SemanticsManager):
     self._inject("ArgMax", "torch.argmax", "jax.numpy.argmax", output_cast="jnp.int64")
     self._inject("Normalize", "torch.simple_op", "jax.op", output_cast="jnp.float32")
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -33,6 +35,7 @@ class MockCastSemantics(SemanticsManager):
     """
     return set()
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -64,6 +67,7 @@ class MockCastSemantics(SemanticsManager):
     self.data[name] = op_def
     self._reverse_index[s_api] = (name, op_def)
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -75,6 +79,7 @@ class MockCastSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 

@@ -13,21 +13,51 @@ Capabilities:
 """
 
 import copy
+import dataclasses
 import logging
 import typing
 
-from pydantic import JsonValue
-
+from ml_switcheroo.enums import OdlSpecValue
 from ml_switcheroo.exceptions import VerificationExecutionError
 from ml_switcheroo.testing.runner import EquivalenceRunner
 
-_UnpackedOpSpec: typing.TypeAlias = tuple[
-  dict[str, JsonValue],
-  list[str],
-  dict[str, str],
-  dict[str, dict[str, JsonValue]],
-  str | None,
-]
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ParamConstraintRecord:
+  """Immutable fuzzer constraint specification extracted for a single parameter.
+
+  Attributes:
+      entries: Immutable tuple of ``(constraint_key, OdlSpecValue)`` pairs.
+  """
+
+  entries: tuple[tuple[str, OdlSpecValue], ...]
+
+  def to_fuzzer_dict(self) -> dict[str, OdlSpecValue]:
+    """Project this record into a fuzzer constraint mapping.
+
+    Returns:
+        Dictionary mapping constraint keys to ``OdlSpecValue`` values.
+    """
+    return dict(self.entries)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class UnpackedBisectorSpec:
+  """Immutable unpacked operation verification specification for ``SemanticsBisector``.
+
+  Attributes:
+      variants: Mapping of framework variant keys to ``OdlSpecValue`` specs.
+      params: Ordered tuple of parameter names.
+      hints: Mapping of parameter names to type-hint strings.
+      constraints: Mapping of parameter names to ``ParamConstraintRecord`` entries.
+      output_shape_calc: Optional output shape calculation expression.
+  """
+
+  variants: dict[str, OdlSpecValue]
+  params: tuple[str, ...]
+  hints: dict[str, str]
+  constraints: dict[str, ParamConstraintRecord]
+  output_shape_calc: str | None
 
 
 class SemanticsBisector:
@@ -51,7 +81,7 @@ class SemanticsBisector:
     self,
     runner: EquivalenceRunner,
     op_name: str,
-    spec: _UnpackedOpSpec,
+    spec: UnpackedBisectorSpec,
     rtol: float,
     atol: float,
   ) -> bool:
@@ -60,21 +90,21 @@ class SemanticsBisector:
     Args:
         runner: Active ``EquivalenceRunner`` instance.
         op_name: Name of the operation being verified.
-        spec: Unpacked ``(variants, params, hints, constraints, shape_calc)`` tuple.
+        spec: Frozen ``UnpackedBisectorSpec`` record.
         rtol: Candidate relative tolerance.
         atol: Candidate absolute tolerance.
 
     Returns:
         ``True`` if verification succeeded at ``(rtol, atol)``, otherwise ``False``.
     """
-    variants, params, hints, constraints, output_shape_calc = spec
+    fuzzer_constraints = {k: rec.to_fuzzer_dict() for k, rec in spec.constraints.items()}
     try:
       success, _ = runner.verify(
-        variants,
-        params,
-        hints=hints,
-        constraints=constraints,
-        shape_calc=output_shape_calc,
+        spec.variants,
+        list(spec.params),
+        hints=spec.hints,
+        constraints=fuzzer_constraints,
+        shape_calc=spec.output_shape_calc,
         rtol=rtol,
         atol=atol,
       )
@@ -83,7 +113,7 @@ class SemanticsBisector:
       self.logger.debug("Bisector relaxation step (%s, %s) failed for %s: %s", rtol, atol, op_name, exc)
       return False
 
-  def propose_fix(self, op_name: str, op_def: typing.Mapping[str, JsonValue]) -> dict[str, JsonValue] | None:
+  def propose_fix(self, op_name: str, op_def: typing.Mapping[str, OdlSpecValue]) -> dict[str, OdlSpecValue] | None:
     """Attempt to satisfy verification by mutating verification parameters.
 
     Strategies:
@@ -99,28 +129,24 @@ class SemanticsBisector:
     Raises:
         VerificationExecutionError: If ``self.runner`` is ``None``.
     """
-    # Standard Relaxation Ladder
-    # (rtol, atol) tuples
     relaxation_steps = [
-      (1e-3, 1e-4),  # Standard
-      (1e-3, 1e-3),  # Loose Absolute
-      (1e-2, 1e-3),  # Loose Relative
-      (0.05, 0.05),  # Approximate (e.g. for fast-math approxs)
-      (0.1, 0.1),  # Very Loose
+      (1e-3, 1e-4),
+      (1e-3, 1e-3),
+      (1e-2, 1e-3),
+      (0.05, 0.05),
+      (0.1, 0.1),
     ]
 
-    # Extract static info
     raw_vars = op_def.get("variants", {})
-    variants = raw_vars if isinstance(raw_vars, dict) else {}
+    variants: dict[str, OdlSpecValue] = dict(raw_vars) if isinstance(raw_vars, dict) else {}
     raw_std_args = op_def.get("std_args", [])
     std_args_raw = raw_std_args if isinstance(raw_std_args, list) else []
     raw_shape_calc = op_def.get("output_shape_calc")
     output_shape_calc = str(raw_shape_calc) if isinstance(raw_shape_calc, str) else None
 
-    # Unpack info using runner helpers logic (simplified manual unpack here)
     params: list[str] = []
     hints: dict[str, str] = {}
-    constraints: dict[str, dict[str, JsonValue]] = {}
+    constraints: dict[str, ParamConstraintRecord] = {}
 
     for arg in std_args_raw:
       if isinstance(arg, dict):
@@ -128,13 +154,11 @@ class SemanticsBisector:
         params.append(name)
         if "type" in arg:
           hints[name] = str(arg["type"])
-        # Collect constraints
-        cons: dict[str, JsonValue] = {}
-        for k in ["min", "max", "options", "rank", "dtype", "shape_spec"]:
-          if k in arg and arg[k] is not None:
-            cons[k] = arg[k]
-        if cons:
-          constraints[name] = cons
+        cons_entries: list[tuple[str, OdlSpecValue]] = [
+          (k, arg[k]) for k in ("min", "max", "options", "rank", "dtype", "shape_spec") if k in arg and arg[k] is not None
+        ]
+        if cons_entries:
+          constraints[name] = ParamConstraintRecord(entries=tuple(cons_entries))
 
       elif isinstance(arg, (list, tuple)) and len(arg) >= 1:
         name = str(arg[0])
@@ -145,26 +169,27 @@ class SemanticsBisector:
       elif isinstance(arg, str):
         params.append(arg)
 
-    # Iterate steps
     if self.runner is None:
       raise VerificationExecutionError("SemanticsBisector requires an active EquivalenceRunner instance.")
-    spec: _UnpackedOpSpec = (variants, params, hints, constraints, output_shape_calc)
+    spec = UnpackedBisectorSpec(
+      variants=variants,
+      params=tuple(params),
+      hints=hints,
+      constraints=constraints,
+      output_shape_calc=output_shape_calc,
+    )
     for rtol, atol in relaxation_steps:
       if self._verify_relaxation_step(self.runner, op_name, spec, rtol, atol):
-        # If this passed, check if it's different from original defaults declared in op_def
         orig_rtol = op_def.get("test_rtol", 1e-3)
         orig_atol = op_def.get("test_atol", 1e-4)
 
-        # Only propose a fix if values are different than current config
         if rtol != orig_rtol or atol != orig_atol:
           self.logger.info(f"Bisector found fix for {op_name}: rtol={rtol}, atol={atol}")
-          patch: dict[str, JsonValue] = copy.deepcopy(dict(op_def))
+          patch: dict[str, OdlSpecValue] = copy.deepcopy(dict(op_def))
           patch["test_rtol"] = rtol
           patch["test_atol"] = atol
           return patch
 
-        # If it passed with settings matching current config (or standard default),
-        # then no fix needed (false alarm or flaky test).
         return None
 
     return None

@@ -8,9 +8,17 @@ and trivia preservation for high-fidelity round-tripping.
 import typing
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
 from pydantic import JsonValue
+from typing_extensions import override
 
-from ml_switcheroo.core.cst.base import CstFieldValue, CSTNode, Trivia
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  CSTNode,
+  Trivia,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 from ml_switcheroo.core.cst.base import TriviaInput as TriviaInput
 
 
@@ -61,6 +69,7 @@ class TypeNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation.
 
@@ -116,6 +125,7 @@ class ValueNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -177,6 +187,7 @@ class AttributeNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -231,6 +242,7 @@ class BlockNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -287,6 +299,7 @@ class RegionNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -375,6 +388,7 @@ class OperationNode(MlirNode):
     """
     return [Trivia(v)] if isinstance(v, str) else cls._coerce_trivia(v)
 
+  @override
   def _post_init(self) -> None:
     """Initialize node after creation."""
     super()._post_init()
@@ -473,6 +487,7 @@ class OperationNode(MlirNode):
     prefix = " " if current_text and not current_text.endswith(" ") and not self.regions[0].leading_trivia else ""
     return prefix + "".join(reg.to_text() for reg in self.regions)
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -488,6 +503,7 @@ class OperationNode(MlirNode):
 class StableHloConstantOp(OperationNode):
   """Specialized node for stablehlo.constant preserving dialect trivia."""
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -581,6 +597,7 @@ class AttributeAliasDefNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation.
 
@@ -639,6 +656,7 @@ class TypeAliasDefNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -687,6 +705,7 @@ class ModuleNode(MlirNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Return textual representation of the node.
 
@@ -706,7 +725,27 @@ TriviaNode = Trivia
 BlockNode.model_rebuild()
 ModuleNode.model_rebuild()
 
+MLIR_NODE_ENDO_REWRITE: EndoRewrite[MlirNode] = make_cst_endo_rewrite(MlirNode)
+MLIR_NODE_TEXT_FOLD: RecursiveFold[MlirNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
+
+_MlirT = typing.TypeVar("_MlirT", bound=MlirNode)
+
+
+def canonicalize_mlir_cst_trivia(node: _MlirT) -> _MlirT:
+  """Strip leading and trailing trivia recursively across an MLIR CST subtree.
+
+  Args:
+      node: Root ``MlirNode`` subtree.
+
+  Returns:
+      Canonicalized ``_MlirT`` with leading and trailing trivia cleared.
+  """
+  return canonicalize_cst_trivia(node)
+
+
 __all__ = [
+  "MLIR_NODE_ENDO_REWRITE",
+  "MLIR_NODE_TEXT_FOLD",
   "AttributeAliasDefNode",
   "AttributeNode",
   "BlockNode",
@@ -720,4 +759,5 @@ __all__ = [
   "TypeAliasDefNode",
   "TypeNode",
   "ValueNode",
+  "canonicalize_mlir_cst_trivia",
 ]

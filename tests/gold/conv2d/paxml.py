@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import convolutions
+from typing_extensions import override
 
 
 class ConvModel(base_layer.BaseLayer):
@@ -12,6 +13,7 @@ class ConvModel(base_layer.BaseLayer):
   out_channels = 0
   kernel_size = 3
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(

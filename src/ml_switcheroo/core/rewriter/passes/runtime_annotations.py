@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
@@ -64,6 +65,7 @@ class SourceLazyConcretizer(cst.CSTTransformer):
     self.runtime_trace = runtime_trace
     self._for_cursor: int = 0
 
+  @override
   def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.Assign:
     """Concretize ``self.<layer> = ...LazyLinear(out)`` assignments before ``ApiPass``.
 
@@ -96,6 +98,7 @@ class SourceLazyConcretizer(cst.CSTTransformer):
             return updated_node.with_changes(value=call.with_changes(func=new_func, args=[in_arg, *call.args]))
     return updated_node
 
+  @override
   def leave_For(self, original_node: cst.For, updated_node: cst.For) -> cst.For:
     """Concretize symbolic ``range(expr)`` bounds on ``for`` loops using ``loop_trip_counts``.
 
@@ -147,6 +150,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     """
     return self.context.lexical_env.in_forward_method
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool:
     """Push forward-method lexical tracking state when entering a function definition.
 
@@ -160,6 +164,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, in_forward_method=is_fwd))
     return True
 
+  @override
   def leave_FunctionDef(
     self,
     original_node: cst.FunctionDef,
@@ -297,6 +302,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
 
     return updated_node
 
+  @override
   def leave_SimpleStatementLine(
     self,
     original_node: cst.SimpleStatementLine,
@@ -324,6 +330,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
       return self._annotate_forward_statement(updated_node, small, trace)
     return updated_node
 
+  @override
   def visit_If(self, node: cst.If) -> bool:
     """Track nesting depth of ``if`` / ``elif`` statements.
 
@@ -336,6 +343,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     self._if_depth += 1
     return True
 
+  @override
   def leave_If(
     self,
     original_node: cst.If,
@@ -446,6 +454,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
     taken_stmts[0] = first_stmt.with_changes(leading_lines=[*all_leading, *existing_leading])
     return cst.FlattenSentinel(taken_stmts)
 
+  @override
   def leave_For(self, original_node: cst.For, updated_node: cst.For) -> cst.For:
     """Concretize symbolic ``range(expr)`` bounds on remaining ``for`` loops and attach trip-count comments.
 
@@ -468,6 +477,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
           updated_node = updated_node.with_changes(body=new_body)
     return updated_node
 
+  @override
   def leave_While(self, original_node: cst.While, updated_node: cst.While) -> cst.While:
     """Attach ``# [on-device loop] iterations=...`` comments to while loops.
 
@@ -532,6 +542,7 @@ class RuntimeAnnotationTransformer(cst.CSTTransformer):
 class RuntimeAnnotationPass(RewriterPass):
   """Rewriter pass that applies on-device constructor concretization, annotations, and assertions."""
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Transform ``module`` using ``context.runtime_trace``.
 

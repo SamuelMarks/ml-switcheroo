@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.utils.readme_editor import ReadmeEditor, _guess_category
@@ -34,6 +35,7 @@ class MockReadmeSemantics(SemanticsManager):
       }
     )
 
+  @override
   def get_known_apis(self) -> dict[str, dict[str, JsonValue]]:
     """Return configured operation mapping dictionary.
 

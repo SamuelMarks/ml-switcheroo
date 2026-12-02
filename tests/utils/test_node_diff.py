@@ -2,6 +2,7 @@
 
 import libcst as _cst
 from libcst._nodes.internal import CodegenState
+from typing_extensions import override
 
 from ml_switcheroo.utils.node_diff import capture_node_source, diff_nodes
 
@@ -47,6 +48,7 @@ def test_capture_fallback() -> None:
   class UnrepresentableNode(_cst.CSTNode):
     """Unrepresentable CST node for testing fallback."""
 
+    @override
     def _visit_and_replace_children(self, visitor: _cst.CSTVisitorT) -> "UnrepresentableNode":
       """Visit children stub.
 
@@ -58,6 +60,7 @@ def test_capture_fallback() -> None:
       """
       return self
 
+    @override
     def _codegen_impl(self, state: CodegenState) -> None:
       """Codegen stub that raises an error.
 

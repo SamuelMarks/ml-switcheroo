@@ -76,6 +76,9 @@ def test_zero_framework_sandbox_aliasing_and_restore() -> None:
 
     Returns:
         Fake module or raises ImportError.
+
+    Raises:
+        ImportError: Raised intentionally during `fake_import` test execution.
     """
     if name == "zero_torch":
       return fake_zero_torch
@@ -564,6 +567,9 @@ def test_autodiff_strategies_and_compiler_hooks(monkeypatch: pytest.MonkeyPatch)
 
     Args:
         _tree: Input tree.
+
+    Raises:
+        ValueError: Raised intentionally during `fail_finite` test execution.
     """
     raise ValueError("NaN detected")
 
@@ -667,6 +673,9 @@ def test_autodiff_strategies_and_compiler_hooks(monkeypatch: pytest.MonkeyPatch)
 
     Returns:
         Stubbed module.
+
+    Raises:
+        ImportError: Raised intentionally during `fake_compiler_import` test execution.
     """
     if name in compiler_mods:
       return compiler_mods[name]
@@ -744,3 +753,97 @@ def test_executor_edge_branches() -> None:
   call_reshape = cst.parse_expression("x.reshape([-1, 2, d], other)")
   assert isinstance(call_reshape, cst.Call)
   assert ex._parse_call_int_args(call_reshape.args) == [-1, 2]
+
+
+def test_canonical_op_tape_and_typeclass_autodiff() -> None:
+  """Verify `CanonicalOp` tape entries, `ON_DEVICE_TRACE_ALGEBRA_BUNDLE`, and pure typeclass autodiff."""
+  from ml_switcheroo_compiler import verify_backend_algebra_bundle
+  from ml_switcheroo_compiler.backends.op_adt import (
+    BinaryMathKind,
+    BinaryMathOp,
+    ReductionKind,
+    ReductionOp,
+    UnaryMathKind,
+    UnaryMathOp,
+  )
+  from ml_switcheroo_ir import Err, LogicalEdge, LogicalGraph, LogicalNode, Ok, Valid
+
+  from ml_switcheroo.core.compiler.proven_pipeline import prove_graph_acyclic
+  from ml_switcheroo.core.runtime_tracer import (
+    ON_DEVICE_DIFFERENTIABLE_OPS,
+    ON_DEVICE_TRACE_ALGEBRA_BUNDLE,
+    evaluate_autodiff_mode,
+    evaluate_trace_canonical_op,
+    evaluate_traced_proven_graph,
+  )
+  from ml_switcheroo.core.tensor_core import (
+    ON_DEVICE_CORE_EAGER_DICT,
+    ON_DEVICE_EXT_MATH_DICT,
+    ON_DEVICE_TENSOR_APPROX_EQ,
+    _compute_strides,
+    _flatten_host_operand,
+    _trace_reduce_axes,
+    _trace_reduce_max,
+    _trace_where,
+  )
+
+  # 1. Verify BackendAlgebraBundle laws and CanonicalOp tape tags
+  assert isinstance(
+    verify_backend_algebra_bundle(ON_DEVICE_TRACE_ALGEBRA_BUNDLE, ON_DEVICE_TENSOR_APPROX_EQ),
+    Valid,
+  )
+  x = OnDeviceTraceTensor((2, 2), data=[1.0, 2.0, 3.0, 4.0])
+  y = (x + 1.0).relu()
+  assert y._tape is not None
+  assert isinstance(evaluate_trace_canonical_op(UnaryMathOp(kind=UnaryMathKind.EXP), [x]), Ok)
+  assert isinstance(evaluate_trace_canonical_op(BinaryMathOp(kind=BinaryMathKind.ADD), [x, x]), Ok)
+  assert isinstance(
+    evaluate_trace_canonical_op(ReductionOp(kind=ReductionKind.SUM, axis=(0, 1), keepdims=False), [x]),
+    Ok,
+  )
+
+  # Edge branches of pure-Python tensor helpers (0D scalar, empty list, unknown object, negative power)
+  assert _compute_strides(()) == ()
+  assert _flatten_host_operand(3.5) == ((), [3.5])
+  assert _flatten_host_operand([]) == ((0,), [])
+  assert _flatten_host_operand("fallback") == ((), [0.0])
+  scalar_t = OnDeviceTraceTensor((), data=[2.0])
+  assert _trace_reduce_axes(scalar_t, None, False, op_kind=ReductionKind.SUM).shape == ()
+  assert _trace_reduce_axes(x, 0, True, op_kind=ReductionKind.MEAN).shape == (1, 2)
+  assert _trace_reduce_max(scalar_t, 0, False).shape == ()
+  assert _trace_reduce_max(x, 0, False).shape == (2,)
+  assert _trace_where(OnDeviceTraceTensor((), data=[1.0]), scalar_t, OnDeviceTraceTensor((), data=[-1.0])).data == [2.0]
+  assert ON_DEVICE_CORE_EAGER_DICT.add(scalar_t, scalar_t).data == [4.0]
+  assert ON_DEVICE_EXT_MATH_DICT.power_fn(
+    OnDeviceTraceTensor((2,), data=[-2.0, 0.0]), OnDeviceTraceTensor((2,), data=[3.0, -1.0])
+  ).shape == (2,)
+
+  # 2. Pure DifferentiableOpDictionary autodiff modes (jvp, vjp, grad, jacobian) + Err branches
+  for op_key in ON_DEVICE_DIFFERENTIABLE_OPS:
+    primals = (2.0, 0.5) if op_key in ("Add", "Subtract", "Multiply", "Divide") else (0.5,)
+    assert isinstance(evaluate_autodiff_mode(op_key, "jvp", primals), Ok)
+    assert isinstance(evaluate_autodiff_mode(op_key, "vjp", primals), Ok)
+    assert isinstance(evaluate_autodiff_mode(op_key, "grad", primals), Ok)
+    assert isinstance(evaluate_autodiff_mode(op_key, "jacobian", primals), Ok)
+  assert isinstance(evaluate_autodiff_mode("UnknownOp", "jvp", (1.0,)), Err)
+  assert isinstance(evaluate_autodiff_mode("Add", "jvp", ()), Err)
+  assert isinstance(evaluate_autodiff_mode("Divide", "jvp", (1.0, 0.0)), Err)
+
+  # 3. evaluate_traced_proven_graph Ok and Err branches
+  g_ok = LogicalGraph(
+    nodes={
+      "x": LogicalNode(id="x", op_type="Input"),
+      "r": LogicalNode(id="r", op_type="Exp"),
+    },
+    edges=[LogicalEdge(source="x", target="r")],
+    inputs=["x"],
+    outputs=["r"],
+  )
+  prov_ok = prove_graph_acyclic(g_ok)
+  assert isinstance(prov_ok, Ok)
+  eval_ok = evaluate_traced_proven_graph(prov_ok.value, {"x": x})
+  assert isinstance(eval_ok, Ok)
+  # Missing required input triggers CompilerDomainFault -> Err(CompilerDomainError)
+  assert isinstance(evaluate_traced_proven_graph(prov_ok.value, {}), Err)
+  # Invalid input key string triggers IrDomainFault fallback branch
+  assert isinstance(evaluate_traced_proven_graph(prov_ok.value, {"": x}), Err)

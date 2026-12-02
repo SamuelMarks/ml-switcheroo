@@ -1,9 +1,20 @@
-"""Type casting utilities for semantic resolution.
+"""Type casting utilities and `CheckedIso` dtype bijections for semantic resolution.
 
-Aligns numeric types and handles casting edge cases across frameworks.
+Aligns numeric types and provides lawful `CheckedIso[str, str]` witnesses composed via
+`compose_checked_iso` and `invert_checked_iso` across frameworks.
 """
 
+from __future__ import annotations
+
 import typing
+
+from ml_switcheroo_compiler.contracts.iso import (
+  CheckedIso,
+  compose_checked_iso,
+  invert_checked_iso,
+)
+from ml_switcheroo_compiler.core.errors import CompilerDomainError, ShapeDTypeFault
+from ml_switcheroo_ir import Err, Ok, Result
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
 
@@ -15,22 +26,46 @@ class TypeCaster:
       CAST_ALIASES: Mapping of framework names to canonical numeric type aliases (`typing.ClassVar[dict[str, dict[str, str]]]`).
   """
 
-  # Simplistic direct cast map
   CAST_ALIASES: typing.ClassVar[dict[str, dict[str, str]]] = {
     "pytorch": {
       "torch.float64": "float64",
       "torch.float32": "float32",
       "torch.float16": "float16",
+      "torch.int64": "int64",
+      "torch.int32": "int32",
+      "torch.bool": "bool",
     },
     "torch": {
       "torch.float64": "float64",
       "torch.float32": "float32",
       "torch.float16": "float16",
+      "torch.int64": "int64",
+      "torch.int32": "int32",
+      "torch.bool": "bool",
     },
     "jax": {
       "jnp.float64": "float64",
       "jnp.float32": "float32",
       "jnp.float16": "float16",
+      "jnp.int64": "int64",
+      "jnp.int32": "int32",
+      "jnp.bool_": "bool",
+    },
+    "mlx": {
+      "mx.float64": "float64",
+      "mx.float32": "float32",
+      "mx.float16": "float16",
+      "mx.int64": "int64",
+      "mx.int32": "int32",
+      "mx.bool_": "bool",
+    },
+    "numpy": {
+      "np.float64": "float64",
+      "np.float32": "float32",
+      "np.float16": "float16",
+      "np.int64": "int64",
+      "np.int32": "int32",
+      "np.bool_": "bool",
     },
   }
 
@@ -88,3 +123,91 @@ class TypeCaster:
     if aligned == source_type and op_def is not None and op_def.return_type and op_def.return_type != "Any":
       return op_def.return_type
     return aligned
+
+
+def build_framework_to_canonical_dtype_iso(
+  framework: str,
+  caster: TypeCaster | None = None,
+) -> CheckedIso[str, str]:
+  """Build a checked bijection ``CheckedIso[str, str]`` between ``framework`` dtypes and canonical dtypes.
+
+  Args:
+      framework: Registered framework key in ``TypeCaster.CAST_ALIASES``.
+      caster: Optional ``TypeCaster`` instance.
+
+  Returns:
+      ``CheckedIso[str, str]`` mapping framework dtype strings `<->` canonical dtype names.
+  """
+  active_caster = caster or TypeCaster()
+  fw_map = active_caster.CAST_ALIASES.get(framework, {})
+  inv_map = {canon: fw_dt for fw_dt, canon in fw_map.items()}
+
+  def _to_canonical(fw_dtype: str) -> Result[CompilerDomainError, str]:
+    """Map ``fw_dtype`` to canonical dtype name.
+
+    Args:
+        fw_dtype: Framework-qualified dtype string.
+
+    Returns:
+        ``Ok(canonical_dtype)`` or ``Err(ShapeDTypeFault)``.
+    """
+    if fw_dtype in fw_map:
+      return Ok(fw_map[fw_dtype])
+    return Err(
+      ShapeDTypeFault(
+        node_id=None,
+        op_type=None,
+        expected=f"known {framework} dtype",
+        actual=fw_dtype,
+        reason=f"Unknown {framework} dtype '{fw_dtype}'.",
+      )
+    )
+
+  def _from_canonical(canon_dtype: str) -> Result[CompilerDomainError, str]:
+    """Map canonical dtype name back to ``framework`` dtype string.
+
+    Args:
+        canon_dtype: Canonical dtype string.
+
+    Returns:
+        ``Ok(framework_dtype)`` or ``Err(ShapeDTypeFault)``.
+    """
+    if canon_dtype in inv_map:
+      return Ok(inv_map[canon_dtype])
+    return Err(
+      ShapeDTypeFault(
+        node_id=None,
+        op_type=None,
+        expected="canonical dtype",
+        actual=canon_dtype,
+        reason=f"Unknown canonical dtype '{canon_dtype}' for {framework}.",
+      )
+    )
+
+  return CheckedIso(to_target=_to_canonical, from_target=_from_canonical)
+
+
+def build_dtype_checked_iso(
+  source_framework: str,
+  target_framework: str,
+  caster: TypeCaster | None = None,
+) -> CheckedIso[str, str]:
+  """Compose ``source_framework <-> canonical <-> target_framework`` via ``compose_checked_iso``.
+
+  Args:
+      source_framework: Source dialect key.
+      target_framework: Target dialect key.
+      caster: Optional ``TypeCaster`` instance.
+
+  Returns:
+      Composed ``CheckedIso[str, str]`` bijection.
+  """
+  src_iso = build_framework_to_canonical_dtype_iso(source_framework, caster)
+  dst_iso = invert_checked_iso(build_framework_to_canonical_dtype_iso(target_framework, caster))
+  return compose_checked_iso(src_iso, dst_iso)
+
+
+TORCH_CANONICAL_DTYPE_ISO: CheckedIso[str, str] = build_framework_to_canonical_dtype_iso("torch")
+JAX_CANONICAL_DTYPE_ISO: CheckedIso[str, str] = build_framework_to_canonical_dtype_iso("jax")
+TORCH_TO_JAX_DTYPE_ISO: CheckedIso[str, str] = build_dtype_checked_iso("torch", "jax")
+JAX_TO_TORCH_DTYPE_ISO: CheckedIso[str, str] = invert_checked_iso(TORCH_TO_JAX_DTYPE_ISO)

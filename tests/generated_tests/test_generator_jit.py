@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.generated_tests.generator import TestCaseGenerator
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -20,6 +21,7 @@ class MockTraitSemantics(SemanticsManager):
     self.custom_templates = templates or {}
     self.test_templates = self.custom_templates
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -35,6 +37,7 @@ class MockTraitSemantics(SemanticsManager):
       return {"traits": {"jit_static_args": ["axis"]}}
     return {}
 
+  @override
   def get_test_template(self, fw: str) -> dict[str, str] | None:
     """Execute `get_test_template` on `MockTraitSemantics` for generator JIT tests.
 

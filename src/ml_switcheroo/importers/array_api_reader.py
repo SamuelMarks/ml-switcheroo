@@ -200,6 +200,32 @@ class ArrayApiSpecImporter:
     """
     return self.parse_snapshot(snapshot_path)
 
+  def parse_snapshot_monadic(
+    self,
+    snapshot_path: Path | None = None,
+  ) -> "CompileM[None, dict[str, ArrayApiOpDef], SwitcherooDomainError]":
+    """Parse Array API specifications inside ``CompileM[None, dict[str, ArrayApiOpDef], SwitcherooDomainError]``.
+
+    Args:
+        snapshot_path: Optional path to the snapshot JSON file.
+
+    Returns:
+        ``CompileM`` yielding parsed Array API definitions or failing with ``SemanticLookupFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import SemanticLookupFault
+
+    try:
+      return CompileM.pure(self.parse_snapshot(snapshot_path))
+    except (FileNotFoundError, SnapshotLoadError, ValueError) as exc:
+      return CompileM.fail(
+        SemanticLookupFault(
+          op_or_api=str(snapshot_path or "array_api"),
+          framework="array_api",
+          detail=str(exc),
+        )
+      )
+
   def parse_folder(self, root_dir: Path) -> dict[str, ArrayApiOpDef]:
     """Parse Array API Python Stubs (``*.py``) in the target directory.
 
@@ -451,6 +477,11 @@ class ArrayApiSpecImporter:
 
     lines.append("")
     return "\n".join(lines)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
 
 
 ArrayApiReader = ArrayApiSpecImporter

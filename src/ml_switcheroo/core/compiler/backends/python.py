@@ -3,6 +3,7 @@
 import typing
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.backends.python_strategies.forward import build_forward
@@ -37,6 +38,7 @@ class ClassBodyReplacer(cst.CSTTransformer):
     self.new_forward = new_forward
     self.found = False
 
+  @override
   def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
     """Process and modify a class definition.
 
@@ -151,6 +153,7 @@ class PythonBackend(CompilerBackend):
 
     return generate_layer_init(node, self.framework, self.semantics)
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to a Python module string.
 

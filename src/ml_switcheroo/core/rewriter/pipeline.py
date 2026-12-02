@@ -24,7 +24,8 @@ from ml_switcheroo.core.monad import (
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
 from ml_switcheroo.core.tracer import TraceLogger, bind_tracer, get_tracer
-from ml_switcheroo.exceptions import SwitcherooError
+from ml_switcheroo.errors import SwitcherooDomainError
+from ml_switcheroo.exceptions import raise_switcheroo_boundary
 from ml_switcheroo.types import PartialProtocol
 
 
@@ -72,8 +73,8 @@ class _DiagnosticLogContextProtocol(typing.Protocol):
 
 def lift_rewriter_pass(
   pass_instance: RewriterPass,
-) -> Callable[[cst.Module], CompileM[RewriterContext, cst.Module, SwitcherooError]]:
-  """Lift a `RewriterPass` into a Kleisli arrow `cst.Module -> CompileM[RewriterContext, cst.Module, SwitcherooError]`.
+) -> Callable[[cst.Module], CompileM[RewriterContext, cst.Module, SwitcherooDomainError]]:
+  """Lift a `RewriterPass` into a Kleisli arrow `cst.Module -> CompileM[RewriterContext, cst.Module, SwitcherooDomainError]`.
 
   Args:
       pass_instance: Concrete `RewriterPass` stage to lift.
@@ -82,7 +83,7 @@ def lift_rewriter_pass(
       Kleisli arrow threading `cst.Module` and newly emitted `DiagnosticLog` entries inside `CompileM`.
   """
 
-  def _kleisli_step(module: cst.Module) -> CompileM[RewriterContext, cst.Module, SwitcherooError]:
+  def _kleisli_step(module: cst.Module) -> CompileM[RewriterContext, cst.Module, SwitcherooDomainError]:
     """Execute `pass_instance` on `module` inside `CompileM`.
 
     Args:
@@ -92,7 +93,7 @@ def lift_rewriter_pass(
         `CompileM` yielding transformed `cst.Module` and pass `DiagnosticLog` delta.
     """
 
-    def _run_step(ctx: RewriterContext) -> CompileStepResult[cst.Module, SwitcherooError]:
+    def _run_step(ctx: RewriterContext) -> CompileStepResult[cst.Module, SwitcherooDomainError]:
       """Run `pass_instance.transform` and extract newly appended `DiagnosticLog` entries.
 
       Args:
@@ -144,11 +145,11 @@ class RewriterPipeline:
     """
     self.passes: list[RewriterPass] = passes
 
-  def to_kleisli(self) -> Callable[[cst.Module], CompileM[RewriterContext, cst.Module, SwitcherooError]]:
+  def to_kleisli(self) -> Callable[[cst.Module], CompileM[RewriterContext, cst.Module, SwitcherooDomainError]]:
     """Compose `self.passes` into a single Kleisli arrow via `kleisli_pipeline`.
 
     Returns:
-        Composed Kleisli arrow `cst.Module -> CompileM[RewriterContext, cst.Module, SwitcherooError]`.
+        Composed Kleisli arrow `cst.Module -> CompileM[RewriterContext, cst.Module, SwitcherooDomainError]`.
     """
     return kleisli_pipeline([lift_rewriter_pass(p) for p in self.passes])
 
@@ -156,7 +157,7 @@ class RewriterPipeline:
     self,
     module: cst.Module,
     context: RewriterContext,
-  ) -> CompileStepResult[cst.Module, SwitcherooError]:
+  ) -> CompileStepResult[cst.Module, SwitcherooDomainError]:
     """Execute the composed Kleisli pipeline and return the `CompileStepResult` (`Ok` + `DiagnosticLog`).
 
     Args:
@@ -164,7 +165,7 @@ class RewriterPipeline:
         context: Shared `RewriterContext` environment.
 
     Returns:
-        `CompileStepResult[cst.Module, SwitcherooError]` containing transformed AST and accumulated `DiagnosticLog`.
+        `CompileStepResult[cst.Module, SwitcherooDomainError]` containing transformed AST and accumulated `DiagnosticLog`.
     """
     ctx_candidate: RewriterContext | PartialProtocol = context
     active_reg = (
@@ -187,12 +188,10 @@ class RewriterPipeline:
         Transformed `cst.Module`.
 
     Raises:
-        SwitcherooError: If any Kleisli pass step returns an `Err(SwitcherooError)` outcome.
+        MLSwitcherooError: If any Kleisli pass step returns an `Err(SwitcherooDomainError)` outcome.
     """
     step = self.run_monadic(module, context)
-    if isinstance(step.outcome, Ok):
-      return step.outcome.value
-    raise step.outcome.error
+    return raise_switcheroo_boundary(step.outcome)
 
 
 __all__ = ["RewriterPipeline", "lift_rewriter_pass"]

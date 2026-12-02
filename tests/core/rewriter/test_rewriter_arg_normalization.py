@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -80,6 +81,7 @@ class MockArgSemantics(SemanticsManager):
         if isinstance(api_val, str):
           self._reverse_index[api_val] = (op_name, op_def)
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get definition.
 
@@ -91,6 +93,7 @@ class MockArgSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, aid: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 
@@ -110,6 +113,7 @@ class MockArgSemantics(SemanticsManager):
     target = variants.get(fw)
     return target if isinstance(target, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock is_verified.
 

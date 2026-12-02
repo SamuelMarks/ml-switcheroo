@@ -7,18 +7,24 @@ roundtrips with zero stale duplicate catalogs.
 """
 
 import argparse
-import json
 import logging
 import sys
 import typing
 from pathlib import Path
 
 import yaml
+from ml_switcheroo_ir import Err
 from pydantic import JsonValue, ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from ml_switcheroo.semantics.overlay_monoid import (
+  JSON_OBJECT_CODEC,
+  ODL_CATALOG_JSON_CODEC,
+  decode_json_path,
+  encode_json_path,
+)
 from ml_switcheroo.semantics.schema import SemanticsFile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -76,9 +82,9 @@ def compile_catalog(
     except (ValidationError, ValueError, TypeError) as exc:
       raise ValueError(f"Compiled catalog failed SemanticsFile validation: {exc}") from exc
 
-  output_json.parent.mkdir(parents=True, exist_ok=True)
-  with open(output_json, "w", encoding="utf-8") as f:
-    print(json.dumps(catalog, indent=2, sort_keys=True), file=f)
+  write_res = encode_json_path(ODL_CATALOG_JSON_CODEC, output_json, catalog, indent=2, sort_keys=True)
+  if isinstance(write_res, Err):
+    raise ValueError(f"Failed writing compiled catalog {output_json}: {write_res.error.codec_error}")
 
   return len(catalog)
 
@@ -126,7 +132,7 @@ def verify_docs_catalog(odl_dir: Path, docs_yaml: Path) -> bool:
 
 
 def verify_roundtrip(odl_dir: Path, json_path: Path) -> bool:
-  """Verify serialization roundtrip between discrete YAMLs and compiled JSON.
+  """Verify serialization roundtrip between discrete YAMLs and compiled JSON via ``ODL_CATALOG_JSON_CODEC``.
 
   Args:
       odl_dir: Path to directory containing ODL YAML files.
@@ -135,14 +141,10 @@ def verify_roundtrip(odl_dir: Path, json_path: Path) -> bool:
   Returns:
       True if roundtrip equivalence is verified, False otherwise.
   """
-  if not json_path.is_file():
+  decoded = decode_json_path(ODL_CATALOG_JSON_CODEC, json_path)
+  if isinstance(decoded, Err):
     return False
-
-  with open(json_path, "r", encoding="utf-8") as f:
-    compiled_data = json.load(f)
-
-  if not isinstance(compiled_data, dict):
-    return False
+  compiled_data = decoded.value
 
   yaml_ops = _load_odl_directory(odl_dir)
   if set(yaml_ops.keys()) != set(compiled_data.keys()):
@@ -152,7 +154,7 @@ def verify_roundtrip(odl_dir: Path, json_path: Path) -> bool:
 
 
 def decompile_catalog(json_path: Path, output_dir: Path) -> int:
-  """Decompile a compiled JSON catalog back into discrete YAML files.
+  """Decompile a compiled JSON catalog back into discrete YAML files via ``JSON_OBJECT_CODEC``.
 
   Args:
       json_path: Path to the compiled JSON catalog file.
@@ -161,11 +163,10 @@ def decompile_catalog(json_path: Path, output_dir: Path) -> int:
   Returns:
       Number of discrete YAML files created.
   """
-  with open(json_path, "r", encoding="utf-8") as f:
-    catalog = json.load(f)
-
-  if not isinstance(catalog, dict):
+  decoded = decode_json_path(JSON_OBJECT_CODEC, json_path)
+  if isinstance(decoded, Err):
     return 0
+  catalog = decoded.value
 
   output_dir.mkdir(parents=True, exist_ok=True)
   count = 0

@@ -7,6 +7,7 @@ Each node inherits from the core `CSTNode` to guarantee exact round-trip formatt
 import typing
 
 import pydantic
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.isa.cst import (
   CstFieldValue,
@@ -100,6 +101,7 @@ class NvidiaSassRegister(IsaRegister, NvidiaSassOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the register to its literal text.
 
@@ -155,6 +157,7 @@ class NvidiaSassPredicate(NvidiaSassOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the predicate to its literal text.
 
@@ -241,6 +244,7 @@ class NvidiaSassMemory(IsaMemory, NvidiaSassOperand):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def to_text(self) -> str:
     """Render the memory operand to its literal text.
 
@@ -306,6 +310,7 @@ class NvidiaSassInstruction(IsaInstruction, NvidiaSassNode):
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
 
+  @override
   def _post_init(self) -> None:
     """Validate instruction post-initialization.
 
@@ -316,6 +321,7 @@ class NvidiaSassInstruction(IsaInstruction, NvidiaSassNode):
     if " " in self.opcode:
       raise ValueError("Invalid NVIDIA_SASS opcode")
 
+  @override
   def to_text(self) -> str:
     """Render the instruction to its literal text.
 

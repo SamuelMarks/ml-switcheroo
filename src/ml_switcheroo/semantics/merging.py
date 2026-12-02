@@ -19,7 +19,7 @@ import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from ml_switcheroo_ir.schema.ghost import SemanticTier
+from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
 from pydantic import BaseModel, JsonValue, ValidationError
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
@@ -33,6 +33,21 @@ from ml_switcheroo.semantics.overlay_monoid import (
 from ml_switcheroo.semantics.schema import FrameworkTraits
 
 JsonValueLike: typing.TypeAlias = OdlSpecValue
+
+
+@dataclass(frozen=True, slots=True)
+class MergeEntryDescriptor:
+  """Immutable descriptor tracking provenance of an operation merge step.
+
+  Attributes:
+      op_name: Canonical abstract operation identifier.
+      tier: Semantic tier being merged.
+      is_internal: Whether the entry originates from built-in defaults.
+  """
+
+  op_name: str
+  tier: SemanticTier
+  is_internal: bool = False
 
 
 @dataclass

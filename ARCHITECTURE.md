@@ -52,7 +52,7 @@ graph TD
     subgraph P2 [2. Semantics Manager]
         direction TB
         HUB[("<b>The Hub (Compiled Catalog)</b><br/>semantics/odl.json<br/><i>3,290+ Abstract Operations</i>")]:::hub
-        SPOKE[("<b>The Spokes (Variants)</b><br/>snapshots/*.json & adapters<br/><i>Framework Implementations</i>")]:::spoke
+        SPOKE[("<b>The Spokes (Variants)</b><br/>ml-ecosystem-snapshots & adapters<br/><i>Framework Implementations</i>")]:::spoke
 
         %% Internal Context Link
         SPOKE -.->|"Hydrates"| HUB
@@ -79,15 +79,15 @@ Defines **WHAT** an operation is. The Hub is built from discrete, atomic YAML op
 
 Operations are organized by `SemanticTier`:
 * **`ARRAY_API`:** Pure mathematical array operations adhering to the Python Array API standard.
-* **`NEURAL`:** Stateful layers and modules (`Linear`, `Conv2d`, `BatchNorm`, `Embedding`).
-* **`NEURAL_OPS` / `ACTIVATION`:** Functional activations and neural primitives (`relu`, `gelu`, `scaled_dot_product_attention`).
-* **`LOSS`:** Loss functions (`cross_entropy`, `mse_loss`).
-* **`OPTIMIZER`:** Optimization algorithms and parameter update steps (`AdamW`, `SGD`).
-* **`EXTRAS`:** Framework IO, checkpointing, and runtime utilities.
+* **`NEURAL` / `LAYER` / `MODEL`:** Stateful layers, modules, and composite model blocks (`Linear`, `Conv2d`, `BatchNorm`, `Embedding`).
+* **`NEURAL_OPS` / `ACTIVATION` / `INITIALIZER`:** Functional activations, parameter initializers, and neural primitives (`relu`, `gelu`, `scaled_dot_product_attention`).
+* **`LOSS` / `METRIC`:** Loss functions and evaluation metrics (`cross_entropy`, `mse_loss`).
+* **`OPTIMIZER` / `SCHEDULER`:** Optimization algorithms, update steps, and learning-rate schedules (`AdamW`, `SGD`).
+* **`DATALOADER` / `UTIL` / `EXTRAS`:** Data pipelines, framework IO, checkpointing, and runtime utilities.
 
 Hardware ISAs are modeled symmetrically via declarative instruction specifications:
 * `src/ml_switcheroo/semantics/nvidia_sass_isa.yaml`: NVIDIA Ampere/Hopper instruction set architecture.
-* `src/ml_switcheroo/semantics/rdna_isa.yaml`: AMD RDNA3 (GFX10/GFX11) instruction set architecture.
+* `src/ml_switcheroo/semantics/rdna_isa.yaml`: AMD RDNA (GFX10/GFX11/GFX12/GFX12.5) instruction set architecture.
 
 ### The Spokes: Framework Overlays & Ghost Protocol
 
@@ -171,7 +171,7 @@ graph TD
 
 ### Path A: The High-Level Rewriter Pipeline
 
-Used for source-to-source translation between high-level Python frameworks. When `--on-device` execution is enabled, `run_on_device_trace` and `SourceLazyConcretizer` first execute the model in a portable `zero-*` sandbox to concretize lazy constructors and loop trip counts. The pipeline then shares a mutable `RewriterContext` across five sequential passes:
+Used for source-to-source translation between high-level Python frameworks. When `--on-device` execution is enabled, `run_on_device_trace` and `SourceLazyConcretizer` first execute the model in a portable `zero-*` sandbox to concretize lazy constructors and loop trip counts. The pipeline then shares a mutable `RewriterContext` across five sequential CST passes followed by a post-processing refinement phase:
 
 1. **`StructuralPass`:** Transforms class declarations and module architecture:
    * Replaces base classes (e.g., `nn.Module` $\to$ `nnx.Module` or `keras.Layer`).
@@ -209,7 +209,7 @@ Used for hardware assembly lowering/lifting, intermediate representations, visua
    * **CFG & Dominator Analysis:** Builds control-flow graphs and computes dominator trees to identify basic blocks, natural loops, and loop headers.
 2. **Graph Optimization & Hydration Passes:**
    * **`hydrate_graph_with_runtime_trace`:** Enriches `LogicalGraph` nodes and edges with concrete forward shapes, memory byte strides, and loop bounds captured during on-device execution.
-   * **`run_multi_pass_optimizer` (`compiler_passes.py`, `compiler_typeclasses.py`):** Runs `ml-switcheroo-compiler` v0.0.3 middle-end passes (Constant Folding, Common Subexpression Elimination, Dead Code Elimination, Algebraic Simplification, Operator Fusion, and Memory Planning) lifted into pure `Endo[LogicalGraph]`, phase-indexed `ConformedTypedPass` Kleisli arrows, and `CompileM` computations across `--opt-level` (`O0`–`O3`), normalizing control-flow subgraphs and tensor attributes across `COMPILER_GRAPH_BOUNDARY_CODEC`.
+   * **`run_multi_pass_optimizer` (`compiler_passes.py`, `compiler_typeclasses.py`):** Runs `ml-switcheroo-compiler` v0.0.4 and `ml-switcheroo-ir` v0.0.9 middle-end passes (`ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE`, Constant Folding, Common Subexpression Elimination, Dead Code Elimination, Algebraic Simplification, Operator Fusion, and Memory Planning) lifted into pure `Endo[LogicalGraph]`, phase-indexed `ConformedTypedPass` Kleisli arrows over `SwitcherooDomainError`, and `CompileM` computations across `--opt-level` (`O0`–`O3`), normalizing control-flow subgraphs and tensor attributes across `COMPILER_GRAPH_BOUNDARY_CODEC`.
    * **`ShardingInferencePass`:** Analyzes unannotated computational graphs and injects `LogicalMesh` and `PartitionSpec` annotations using column-parallel (`q_proj`, `k_proj`, `v_proj`, `gate_proj`, `up_proj`), row-parallel (`o_proj`, `down_proj`), and data-parallel heuristics.
    * **`QKVFusionPass` / `QKVDefusionPass`:** Detects and fuses separate Q, K, V projection layers into a unified multi-head projection (or unpacks them).
    * **`SwiGLUFusionPass` / `SwiGLUDefusionPass`:** Detects separate `gate_proj` and `up_proj` pairs in LLM feed-forward layers and fuses them into a single `SwiGLU` operator.
@@ -217,7 +217,7 @@ Used for hardware assembly lowering/lifting, intermediate representations, visua
    * **`GraphDiffer`:** Performs topological diffing between source and target graphs, producing structured `PatchAction` lists (`DeleteAction`, `ReplaceAction`).
 3. **Compiler Backends:**
    * **Hardware Emitters:** `NvidiaSassBackend` and `RdnaBackend` synthesize macro streams into valid machine instruction code (interweaving concrete loop bounds and byte strides when hydrated).
-   * **Bridged Compiler Backends (`CompilerGraphBackendAdapter`, `ConformedBackendWitness`):** Conforms `ml-switcheroo-compiler` v0.0.3 `CodeEmitterTypeclass`, `AOTCompilerTypeclass`, `CoreEagerTypeclass`, `ScalarTangentElem` (`SCALAR_TANGENT_MONOID`), and wire `Codec`s over `ProvenGraph[AcyclicSortedPhase]` (`WebGPU` WGSL shaders, `WASM SIMD` WAT kernels, `WebGL`, `CUDA`, `ROCm`, `Metal`, `LLVM C++`, `ONNX`, `CuPy`, `Dask`, `Numba`, `DPNP`, `Sparse`, `Awkward`, `PyArrow Compute`, and `Pure Python`).
+   * **Bridged Compiler Backends (`CompilerGraphBackendAdapter`, `ConformedBackendWitness`, `BackendAlgebraBundle`):** Conforms `ml-switcheroo-compiler` v0.0.4 `BackendAlgebraBundle`, `CodeEmitterTypeclass`, `AOTCompilerTypeclass`, `CoreEagerTypeclass`, `CanonicalOp` ADT evaluation, `PyTreeNodeTypeclass`, `ScalarTangentElem` (`SCALAR_TANGENT_MONOID`), and wire `Codec`s over cumulative `ProvenGraph[FullyVerifiedPhase]` / `ProvenGraph[AcyclicAndSchemaPhase]` (`WebGPU` WGSL shaders, `WASM SIMD` WAT kernels, `WebGL`, `CUDA`, `ROCm`, `Metal`, `LLVM C++`, `ONNX`, `CuPy`, `Dask`, `Numba`, `DPNP`, `Sparse`, `Awkward`, `PyArrow Compute`, and `Pure Python`).
    * **Visual Backends:** Generates publication-ready `TikZ` diagrams, responsive `HTML` Grid CSS layouts, or `LaTeX` equations.
    * **Intermediate Representation Backends:** Serializes canonical JSON or Python CST graphs conforming to the `ml_switcheroo_ir` schema, or emits `MLIR` and `StableHLO` dialects.
 
@@ -244,7 +244,7 @@ The hardware subsystem provides a verified, bidirectional compilation and decomp
                ▼               │
        ┌──────────────┐ ┌──────┴───────┐
        │ NVIDIA SASS  │◄┤   AMD RDNA   │
-       │ (Ampere/Hop) │ │  (GFX10/11)  │
+       │ (Ampere/Hop) │ │ (GFX10-12.5) │
        └──────────────┘ └──────────────┘
 ```
 
@@ -302,11 +302,10 @@ Common transformations are handled natively by the engine based on YAML directiv
 
 ### Modular AST Plugins (`src/ml_switcheroo/plugins/`)
 
-Complex multi-node mutations are handled by registered plugin hooks:
+Complex multi-node mutations are handled by 36 registered plugin hooks:
 
 * **Distributed & Parallelism:**
-  * `auto_fsdp_wrapper`: Injects Fully Sharded Data Parallel wrappers.
-  * `sharding`: Emits mesh and partition specs.
+  * `auto_fsdp_wrapper`: Injects Fully Sharded Data Parallel wrappers (graph-level mesh and partition sharding passes reside in `src/ml_switcheroo/core/compiler/sharding.py`).
 * **State & Lifecycle:**
   * `rng_threading`: Manages JAX PRNG key splitting and propagation.
   * `state_container`: Converts buffers to framework containers (`nnx.BatchStat`, `nnx.Param`).
@@ -315,30 +314,32 @@ Complex multi-node mutations are handled by registered plugin hooks:
 * **Tensor Layout & Packing:**
   * `attention_packing`: Restructures multi-head attention Q/K/V tensors.
   * `shape_packing`: Normalizes dynamic shapes and tuple-dimension wrapping.
-  * `einsum`, `gather`, `scatter`, `padding`, `reshape`, `flatten`: Normalizes complex tensor indexing and dimension operations.
-* **Training & Optimization:**
+  * `einsum`, `gather`, `scatter`, `padding`, `reshape`, `flatten`, `topk`, `in_top_k_plugin`, `batch_norm`, `casting`: Normalizes complex tensor indexing, top-k selection, normalization, dtype casting, and dimension operations.
+* **Training, IO & Optimization:**
   * `optimizer_step`: Adapts optimizer update idioms across frameworks.
-  * `schedulers`: Normalizes learning rate decay and warmup schedules.
+  * `schedulers` & `clipping`: Normalizes learning rate decay/warmup schedules and gradient clipping.
   * `loss_wrapper`: Rewrites loss function signatures and reductions.
-  * `checkpoint_keys`: Maps parameter names and state dict keys during weight conversion.
+  * `checkpoint_keys` & `io_handler`: Maps parameter state dict keys and save/load serialization calls.
 * **Control Flow & Execution:**
   * `context_to_function_wrap`: Converts context managers (e.g., `torch.no_grad()`) to target equivalents.
-  * `inplace_unroll`, `loop_unroll`, `static_unroll`: Converts imperative loops to static execution graphs.
+  * `inplace_unroll`, `loop_unroll`, `static_unroll`: Converts imperative mutations and loops to static execution graphs.
+  * `method_property`: Rewrites method-to-property idioms (e.g., `x.size()` $\to$ `x.shape`).
 * **Framework-Specific Specializations:**
   * `mlx_optimizers`, `mlx_extras`: Apple MLX runtime optimizations.
   * `nnx_to_torch_params`: Bridges Flax NNX state dictionaries with PyTorch parameters.
   * `jax_decompose`: Decomposes complex composite ops into primitive JAX operations.
   * `keras_sequential`: Restructures Keras Sequential models into functional calls.
+  * `tf_data_loader` & `data_loader`: Translates dataset and DataLoader iteration pipelines.
 
 ---
 
-## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.8)
+## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.9)
 
-`ml-switcheroo` integrates with `ml_ecosystem_snapshots` v0.0.8 and `ml_switcheroo_ir` v0.0.8 (`ProvenGraph`, `ProvenSnapshot`, and `Result`/`Validation` ADTs) to prevent hallucinated operations, validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
+`ml-switcheroo` integrates directly with `ml_ecosystem_snapshots` v0.0.9, `ml_switcheroo_ir` v0.0.9, and `ml_switcheroo_compiler` v0.0.4 (cumulative `ProvenGraph` and `ProvenSnapshot` witnesses, `NonEmpty` applicative `Validation`, `SNAPSHOT_ENVELOPE_JSON_CODEC`, `GHOST_REF_JSON_CODEC`, and pure `Result[SwitcherooDomainError, ...]`) to prevent hallucinated operations, certify Ghost Protocol v2 snapshots (`EnvelopeValidPhase` → `EnvelopeAndHydratedPhase` → `DeterministicSnapshotPhase` → `FullyCertifiedSnapshotPhase`), validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
 
 ### Snapshot Discovery & Resolution Hierarchy
 
-1. **Environment Variables:** Custom directories configured via `$ML_SNAPSHOTS_PATH` or `$ML_ECOSYSTEM_SNAPSHOTS_DIR`.
+1. **Environment Variables:** Custom directories configured via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`.
 2. **Sibling Local Workspaces:** `../ml-ecosystem-snapshots/src/ml_ecosystem_snapshots/snapshots/` to enforce strict offline pre-commit validation.
 3. **Bundled Package Resources:** Embedded snapshot resources loaded via Python's `importlib.resources`.
 4. **User Cache:** Locally cached SQLite FTS5 index and discovered dumps in `~/.cache/ml_ecosystem_snapshots/`.
@@ -360,52 +361,52 @@ sequenceDiagram
 
 ---
 
-## 🧬 7. Typeclass Matrix, `ProvenGraph` State Machine & `CompileM` Dataflow
+## 🧬 7. Typeclass Matrix, Cumulative `ProvenGraph` Proofs, Contracts & `CompileM`
 
-`ml-switcheroo` decomposes dialect capabilities, IR invariants, and compiler effects into orthogonal algebraic structures backed by `ml_switcheroo_ir` v0.0.8:
+`ml-switcheroo` decomposes dialect capabilities, bidirectional `CheckedIso` bridges, IR invariants, dataflow lattices/semirings, and compiler effects into orthogonal algebraic structures backed by `ml_switcheroo_ir` v0.0.9, `ml_ecosystem_snapshots` v0.0.9, and `ml_switcheroo_compiler` v0.0.4:
 
-### Orthogonal Dialect Typeclass Matrix (`frameworks/typeclasses.py`)
+### Orthogonal Dialect Typeclass Matrix & `FrontendDialectContract` (`frameworks/typeclasses.py`, `frameworks/dialect_contracts.py`)
 
-Rather than forcing non-executable dialects (TikZ, HTML, LaTeX, MLIR, StableHLO, RDNA, SASS) to implement dummy runtime stubs, each adapter exposes an immutable `DialectCapabilities` witness dictionary over independent static `Protocol`s:
+Rather than forcing non-executable dialects (TikZ, HTML, LaTeX, MLIR, StableHLO, RDNA, SASS) to implement dummy runtime stubs, each adapter exposes an immutable `DialectCapabilities` witness dictionary over independent static `Protocol`s, while executable tensor dialects (`torch`, `jax`, `flax_nnx`, `mlx`, `keras`, `tensorflow`, `numpy`, `paxml`) additionally provide lawful `FrontendDialectContract` records (`SpatialLayout`, `StateParadigm`, `tensor_iso: CheckedIso`, `dtype_codec`, `device_codec`, `functionalize_module`, `rng_discipline`) verified via `verify_frontend_dialect_laws` and `verify_dialect_conversion_commutativity`:
 
 | Typeclass / Protocol | Core Members | Runtime Frameworks (`torch`, `jax`, `mlx`, `keras`, `tf`, `numpy`) | IR / ISA / Visual Dialects (`ir`, `mlir`, `stablehlo`, `rdna`, `sass`, `tikz`, `html`, `latex_dsl`) |
 |:---|:---|:---:|:---:|
 | **`DialectIdentity`** | `display_name`, `ui_priority`, `supported_tiers`, `inherits_from` | Required | Required |
 | **`SemanticSpecProvider`** | `definitions`, `specifications`, `structural_traits`, `plugin_traits` | Required | Required |
+| **`FrontendDialectContract`** | `spatial_layout`, `state_paradigm`, `tensor_iso`, `functionalize_module`, `rng_discipline` | Lawful Contract | `None` |
 | **`PythonImportable`** | `import_alias`, `import_namespaces`, `declared_magic_args` | Optional Witness | `None` |
 | **`ExplicitRng`** | `rng_seed_methods`, `get_rng_split_syntax` | Optional Witness (`jax`, `flax_nnx`) | `None` |
 | **`DevicePlaceable`** | `get_device_syntax`, `get_device_check_syntax` | Optional Witness | `None` |
 | **`Checkpointable`** | `get_weight_load_code`, `get_weight_save_code`, serialization helpers | Optional Witness | `None` |
 | **`HarnessExecutable`** | `test_config`, `harness_imports`, `convert`, `get_to_numpy_code` | Optional Witness | `None` |
-| **`Pretty[A]` / `Eq[A]` / `Ord[A]`** | `PRETTY_CST_NODE`, `PRETTY_MLIR_TYPE`, `ORD_SEMANTIC_TIER` | Lawful Witnesses | Lawful Witnesses |
+| **`Pretty[A]` / `Eq[A]` / `Ord[A]` / `RecursiveFold` / `EndoRewrite`** | `PRETTY_CST_NODE`, `PRETTY_MLIR_TYPE`, `ORD_SEMANTIC_TIER`, `MLIR_TYPE_RENDER_FOLD` | Lawful Witnesses | Lawful Witnesses |
 
-### `ProvenGraph[Phase]` Phantom State Machine (`core/compiler/proven_pipeline.py`)
+### Cumulative `ProvenGraph[Phase]` & `CheckedIso` Bridges (`core/compiler/proven_pipeline.py`)
 
-Every compiler frontend lifts raw source into `Result[FrontendError, ProvenGraph[SchemaValidPhase]]`, and every compiler backend statically requires `ProvenGraph[AcyclicSortedPhase]`—making code emission from unvalidated or cyclic graphs unrepresentable under `mypy --strict`:
+Graphs freeze into `FrozenLogicalGraph` snapshots and upgrade monotonically through cumulative covariant phantom phases over `IrDomainError` and `NonEmpty` applicative `Validation`, paired with lawful `CheckedIso[A, B]` roundtrip bijections (`CST <-> IR`, `Python/JSON IR <-> IR`, `MLIR <-> IR`, `ISA <-> IR`, `NCHW <-> NHWC`):
 
 ```text
 LogicalGraph
-  └─► lift_schema_valid(...)      ──► Result[SchemaValidationError, ProvenGraph[SchemaValidPhase]]
-        └─► lift_acyclic_sorted(...) ──► Result[TopologicalSortError, ProvenGraph[AcyclicSortedPhase]]
-              ├─► lift_sharding_valid(...)   ──► Result[ShardingError, ProvenGraph[ShardingValidPhase]]
-              └─► lift_snapshot_grounded(...) ──► Result[SnapshotGroundingError, ProvenGraph[GroundedPhase]]
+  └─► prove_graph_acyclic(...)       ──► Result[GraphCycleDiagnosticError, ProvenGraph[AcyclicSortedPhase]]
+        └─► validate_graph_schema(...)   ──► Validation[NonEmpty[ValidationError], ProvenGraph[AcyclicAndSchemaPhase]]
+              └─► validate_graph_sharding(...) ──► Validation[NonEmpty[ValidationError], ProvenGraph[AcyclicSchemaShardingPhase]]
+                    └─► validate_graph_grounding(...) ──► Validation[NonEmpty[GroundingDiagnostic | ValidationError], ProvenGraph[FullyVerifiedPhase]]
 ```
 
-### Pure Compiler Monad (`CompileM[CompileEnv, T, CompileError]`)
+### Sealed `SwitcherooDomainError`, `BoundedLattice`/`Semiring`/`Ring`, & `CompileM` (`errors.py`, `core/monad.py`)
 
-Pipeline strategies (`core/strategies.py`), CST Kleisli pipelines (`RewriterPipeline.to_kleisli`), and multi-hop IR/StableHLO routes execute inside `CompileM` (`ReaderT CompileEnv (WriterT DiagnosticLog (Result CompileError))`):
-* **`Reader` (`CompileEnv` / `LexicalRewriteEnv`):** Threads `ASTEngine`, `TraceLogger`, `HookRegistry`, and lexical class scopes (`Reader.local`) without scope-clobbering mutation on nested classes.
-* **`Writer` (`DIAGNOSTIC_LOG_MONOID`):** Monoidally concatenates `Diagnostic`s, `TraceEvent`s, and `ImportReq`s across multi-hop conversions (`Source -> IR/StableHLO -> Target`) on both `Ok` and `Err` outcomes.
-* **`Result` & Applicative `Validation`:** Short-circuits fatal pipeline errors cleanly via `Result` while accumulating complete schema, snapshot, and call-argument violation sets via `Validation`.
+* **Sealed `SwitcherooDomainError` Sum Type (`errors.py`):** Pure value ADT embedding all 8 `IrDomainError` variants (`IrDomainFault`), 11 `SnapshotDomainError` variants (`SnapshotDomainFault`), and 11 `CompilerDomainError` variants (`CompilerDomainFault`) alongside native syntax, semantic, capability, plugin, weight, ONNX, verification, CLI, and `BatchDomainFault(NonEmpty[...])` variants, projected to `MLSwitcherooError` subclasses strictly at outer CLI/Python boundaries (`to_switcheroo_exception`, `raise_switcheroo_boundary`).
+* **Dataflow Lattices & Symbolic Rings (`analysis/`, `core/strategies.py`):** Static type inference (`SYMBOL_TYPE_BOUNDED_LATTICE`), CFG fixed-point/dominator dataflow (`BoundedLattice[StateT]`), and purity/effect taint analyses execute over algebraic lattices and monoids, while symbolic shapes unify via closed `SymExpr`, `Polynomial` (`POLYNOMIAL_SEMIRING`, `POLYNOMIAL_RING`), and `SymbolicSolver`.
+* **Pure Compiler Monad (`CompileM[Env, T, SwitcherooDomainError]`):** Pipeline strategies, CST rewriters, importers, discovery, and CLI handlers compose via `kleisli_pipeline` inside `ReaderT Env (WriterT DiagnosticLog (Result SwitcherooDomainError))`, lifting upstream errors and `Validation[NonEmpty[E], A]` batches losslessly via `lift_ir_result`, `lift_snapshot_result`, `lift_compiler_result`, and `lift_validation_nonempty`.
 
 ---
 
 ## 🛡️ Pre-commit Hooks & Quality Invariants
 
-The repository strictly enforces codebase-wide quality checks through `pre-commit`:
+The repository strictly enforces codebase-wide quality checks through `pre-commit`, `Makefile`, `tox`, and CI:
 
-1. **100% Documentation Coverage**: `interrogate` and `scripts/check_docstrings.py` enforce that all modules, classes, and methods have valid Google-style docstrings.
-2. **100% Test Coverage**: `pytest-cov` enforces exhaustive 100% branch and line coverage.
-3. **Zero-Loophole Strong Typing & Anti-Reflection (`mypy --strict` & `scripts/lint_typing.py`)**: Enforces zero `Any`, zero `typing.cast`, zero reflection builtins (`getattr`, `setattr`, `hasattr`, `delattr`, `vars`, `globals`, `locals`), zero reflection attributes (`.__dict__`, `.__mro__`), and zero direct dunder method calls across `src/`, `scripts/`, and `tests/`, alongside strict `pydantic.BaseModel` (`extra="forbid"`) schemas.
-4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py`, `scripts/validate_odl_json.py`, and `scripts/audit_against_snapshots.py --strict` explicitly verify that all operations in the Semantic Manager are valid and grounded in `ml-ecosystem-snapshots`.
-5. **Architectural Guardrails**: `scripts/prevent_hardcoded_frameworks.sh` bans hardcoded framework strings in core passes, and `scripts/check_python_loc.sh` enforces a 1,500-LOC limit per Python file.
+1. **100% Documentation Coverage**: `interrogate --fail-under=100`, `ruff` pydocstyle (`D`), and `scripts/check_docstrings.py` enforce that every `.py` and `.pyi` module, class (`Attributes:`), function, method, generator (`Yields:`), raising body (`Raises:`), and parameter (`Args:`) across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/` is documented.
+2. **100% Test Coverage**: `pytest-cov` (`--cov-branch --cov-fail-under=100`) and `scripts/check_function_coverage.py` enforce 100% line, branch, function, and module-scope coverage across `src/`, `scripts/`, and `docs/` with disk inventory cross-checking and zero `# pragma: no cover` exclusions.
+3. **Zero-Loophole Strong Typing & Anti-Reflection (`mypy --strict` & `scripts/lint_typing.py`)**: Enforces zero `Any`, zero `object`, zero `Hashable`, zero `typing.cast`, zero `# type: ignore`, zero reflection builtins (`getattr`, `setattr`, `hasattr`, `delattr`, `vars`, `globals`, `locals`), zero reflection attributes (`.__dict__`, `.__mro__`), and zero direct dunder method calls across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/`.
+4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py --strict`, `scripts/validate_odl_json.py`, and `scripts/audit_against_snapshots.py --strict` verify that all operations in the Semantic Manager are grounded in certified `ml-ecosystem-snapshots` v0.0.9 envelopes.
+5. **Architectural Guardrails**: `scripts/lint_architecture.py` bans hardcoded framework strings in core passes, cross-layer imports, `ImportError`/`find_spec` shims around core algebraic wheels, and `MLSwitcherooError` raises inside pure compiler/analysis modules; `scripts/check_python_loc.sh` enforces a 1,500-LOC limit per Python file.

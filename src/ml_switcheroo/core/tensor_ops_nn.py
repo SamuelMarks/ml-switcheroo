@@ -10,6 +10,8 @@ import math
 import types
 import typing
 
+from ml_switcheroo_compiler.backends.op_adt import BinaryMathKind, BinaryMathOp
+
 from ml_switcheroo.config import LossReduction
 from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor, _TapeEntry
 from ml_switcheroo.core.tensor_ops_math import _prod
@@ -179,7 +181,7 @@ def _matmul_2d(
     data=out_data,
     dtype=x.dtype,
     requires_grad=True,
-    tape_entry=_TapeEntry(parents=parents),
+    tape_entry=_TapeEntry(parents=parents, canonical_op=BinaryMathOp(kind=BinaryMathKind.MATMUL)),
     is_dynamic=x.is_dynamic,
     dynamic_reason=x.dynamic_reason,
   )
@@ -368,7 +370,7 @@ def _conv_nd(
     data=out_data,
     dtype=x.dtype,
     requires_grad=True,
-    tape_entry=_TapeEntry(parents=parents),
+    tape_entry=_TapeEntry(parents=parents, canonical_op=BinaryMathOp(kind=BinaryMathKind.MATMUL)),
   )
 
 

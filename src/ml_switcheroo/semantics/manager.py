@@ -20,27 +20,43 @@ from functools import lru_cache
 from pathlib import Path
 
 import yaml
-from ml_switcheroo_ir import Err, Ok, Result
+from ml_ecosystem_snapshots import (
+  DIFF_CHANGELOG_PRETTY,
+  GroundingBatchFault,
+  IntrospectionFault,
+  SnapshotDomainError,
+  SnapshotEnvelopeFault,
+  SnapshotNotFoundFault,
+)
+from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult
+from ml_ecosystem_snapshots.grounding.models import GroundingReport
+from ml_switcheroo_ir import Err, NonEmpty, Ok, Result
 from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
 from ml_switcheroo.enums import OdlSpecValue
-from ml_switcheroo.exceptions import SnapshotGroundingError, SnapshotLoadError
 
 # Use base directly to avoid cycle
 from ml_switcheroo.frameworks.base import FrameworkAdapter, get_adapter
 
 # New modular loaders
 from ml_switcheroo.semantics.file_loader import KnowledgeBaseLoader
+from ml_switcheroo.semantics.overlay_monoid import JSON_OBJECT_CODEC, decode_json_path
 from ml_switcheroo.semantics.paths import resolve_semantics_dir
 from ml_switcheroo.semantics.registry_loader import RegistryLoader
 from ml_switcheroo.semantics.schema import FrameworkTraits
-from ml_switcheroo.types import AbstractOpId, FrameworkKey, PartialProtocol, make_abstract_op_id, make_framework_key
-
-if typing.TYPE_CHECKING:
-  from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult
-  from ml_ecosystem_snapshots.grounding.models import GroundingReport
+from ml_switcheroo.types import (
+  AbstractOpId,
+  ApiPath,
+  FrameworkId,
+  PartialProtocol,
+  SymbolPath,
+  parse_abstract_op_id,
+  parse_api_path,
+  parse_framework_id,
+  parse_symbol_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -310,19 +326,25 @@ class SemanticsManager:
     Returns:
         Read-only mapping from ``AbstractOpId`` to validated ``OperationDef``.
     """
-    typed_ops: dict[AbstractOpId, OperationDef] = {make_abstract_op_id(k): v for k, v in self.operations.items()}
+    typed_ops: dict[AbstractOpId, OperationDef] = {}
+    for k, v in self.operations.items():
+      parsed = parse_abstract_op_id(k)
+      if isinstance(parsed, Ok):
+        typed_ops[parsed.value] = v
     return types.MappingProxyType(typed_ops)
 
   @property
-  def traits_catalog(self) -> typing.Mapping[FrameworkKey, FrameworkTraits]:
-    """Return a read-only ``Mapping[FrameworkKey, FrameworkTraits]`` view of canonical framework traits.
+  def traits_catalog(self) -> typing.Mapping[FrameworkId, FrameworkTraits]:
+    """Return a read-only ``Mapping[FrameworkId, FrameworkTraits]`` view of canonical framework traits.
 
     Returns:
-        Read-only mapping from ``FrameworkKey`` to validated ``FrameworkTraits``.
+        Read-only mapping from ``FrameworkId`` to validated ``FrameworkTraits``.
     """
-    typed_traits: dict[FrameworkKey, FrameworkTraits] = {
-      make_framework_key(k): v for k, v in self.framework_traits.items()
-    }
+    typed_traits: dict[FrameworkId, FrameworkTraits] = {}
+    for k, v in self.framework_traits.items():
+      parsed = parse_framework_id(k)
+      if isinstance(parsed, Ok):
+        typed_traits[parsed.value] = v
     return types.MappingProxyType(typed_traits)
 
   @property
@@ -581,7 +603,7 @@ class SemanticsManager:
     return self.patterns
 
   def load_validation_report(self, report_path: Path) -> None:
-    """Load a CI verification report to gate unavailable operations.
+    """Load a CI verification report via ``JSON_OBJECT_CODEC`` to gate unavailable operations.
 
     Args:
         report_path: The filesystem path to the validation report JSON file.
@@ -589,14 +611,13 @@ class SemanticsManager:
     if not report_path.exists():
       print(f"⚠️ Validation report not found at {report_path}. Skipping gating.")
       return
-    try:
-      with open(report_path, "r", encoding="utf-8") as f:
-        report = json.load(f)
-        if isinstance(report, dict):
-          self._validation_status.update(report)
-          print(f"🔒 Loaded {len(report)} verification statuses.")
-    except (OSError, json.JSONDecodeError, yaml.YAMLError, KeyError, ValueError, TypeError) as e:
-      print(f"❌ Error loading validation report: {e}")
+    decoded = decode_json_path(JSON_OBJECT_CODEC, report_path)
+    if isinstance(decoded, Err):
+      print(f"❌ Error loading validation report: {decoded.error.codec_error}")
+      return
+    status_updates = {k: bool(v) for k, v in decoded.value.items() if isinstance(v, bool)}
+    self._validation_status.update(status_updates)
+    print(f"🔒 Loaded {len(status_updates)} verification statuses.")
 
   def update_definition(self, abstract_id: str, new_data: typing.Mapping[str, OdlSpecValue]) -> None:
     """Update an operation definition in memory and persists to disk.
@@ -631,327 +652,176 @@ class SemanticsManager:
     except (OSError, yaml.YAMLError, KeyError, ValueError, TypeError) as e:
       print(f"❌ Failed to write update for {abstract_id} to {filename}: {e}")
 
-  def try_lookup_snapshot_symbol(
+  def lookup_snapshot_symbol(
     self,
-    framework: str,
-    symbol: str,
-  ) -> Result[SnapshotLoadError, dict[str, JsonValue]]:
-    """Look up a grounded symbol from indexed snapshots, returning `Result` instead of `None`.
+    framework: FrameworkId | str,
+    symbol: SymbolPath | str,
+  ) -> Result[SnapshotDomainError, dict[str, JsonValue]]:
+    """Look up a grounded symbol from indexed framework snapshots returning `Result[SnapshotDomainError, dict]`.
 
     Args:
-        framework: Target framework identifier (e.g. `'torch'`, `'jax'`).
-        symbol: Fully qualified or base symbol name.
+        framework: Validated `FrameworkId` or raw framework identifier string.
+        symbol: Validated `SymbolPath` or raw symbol path string.
 
     Returns:
-        `Ok(symbol_dict)` if found, or `Err(SnapshotLoadError)` when missing or unindexed.
+        `Ok(symbol_dict)` if found, or `Err(SnapshotDomainError)`.
     """
+    fw_res = parse_framework_id(str(framework))
+    if isinstance(fw_res, Err):
+      return fw_res
+    sym_res = parse_symbol_path(str(symbol))
+    if isinstance(sym_res, Err):
+      return sym_res
+    from ml_ecosystem_snapshots.index import lookup_symbol
+
     try:
-      from ml_ecosystem_snapshots.index import lookup_symbol
-
-      res = lookup_symbol(framework, symbol)
-      if res is not None:
-        return Ok(dict(res.data))
-      return Err(SnapshotLoadError(f"Symbol '{symbol}' not found in '{framework}' snapshot index."))
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
-      logger.debug("Snapshot symbol lookup failed for %s.%s: %s", framework, symbol, exc)
-      return Err(SnapshotLoadError(f"Snapshot symbol lookup failed for {framework}.{symbol}: {exc}"))
-
-  def lookup_snapshot_symbol(self, framework: str, symbol: str) -> dict[str, JsonValue] | None:
-    """Look up a grounded symbol from indexed framework snapshots.
-
-    Args:
-        framework: The framework target identifier (e.g. 'torch', 'jax').
-        symbol: The fully qualified or base symbol name.
-
-    Returns:
-        The snapshot dictionary for the symbol if found, or None.
-    """
-    res = self.try_lookup_snapshot_symbol(framework, symbol)
-    return res.value if isinstance(res, Ok) else None
-
-  def try_search_snapshot_symbols(
-    self,
-    query: str,
-    framework: str | None = None,
-    limit: int = 10,
-  ) -> Result[SnapshotLoadError, tuple[dict[str, JsonValue], ...]]:
-    """Search indexed snapshots, returning `Result` instead of erasing errors to `[]`.
-
-    Args:
-        query: Search query or symbol prefix.
-        framework: Optional framework target to restrict the search.
-        limit: Maximum number of search results to return.
-
-    Returns:
-        `Ok(tuple_of_symbol_dicts)` on success, or `Err(SnapshotLoadError)`.
-    """
-    try:
-      from ml_ecosystem_snapshots.index import search_index
-
-      res = search_index(query, framework=framework, limit=limit)
-      if isinstance(res, (list, tuple)):
-        return Ok(tuple(dict(item.data) for item in res))
-      return Ok(())
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
-      logger.debug("Snapshot symbol search failed for query '%s': %s", query, exc)
-      return Err(SnapshotLoadError(f"Snapshot symbol search failed for query '{query}': {exc}"))
+      res = lookup_symbol(str(fw_res.value), str(sym_res.value))
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, RuntimeError, TypeError) as exc:
+      logger.debug("Snapshot symbol lookup failed for %s.%s: %s", fw_res.value, sym_res.value, exc)
+      return Err(SnapshotEnvelopeFault(reason=f"Snapshot symbol lookup failed for {fw_res.value}.{sym_res.value}: {exc}"))
+    if res is not None:
+      return Ok(dict(res.data))
+    return Err(SnapshotNotFoundFault(target=f"{fw_res.value}:{sym_res.value}", searched_paths=()))
 
   def search_snapshot_symbols(
     self,
     query: str,
-    framework: str | None = None,
+    framework: FrameworkId | str | None = None,
     limit: int = 10,
-  ) -> list[dict[str, JsonValue]]:
-    """Search for symbols in indexed snapshots using full-text search.
+  ) -> Result[SnapshotDomainError, tuple[dict[str, JsonValue], ...]]:
+    """Search indexed framework snapshots returning `Result[SnapshotDomainError, tuple[dict, ...]]`.
 
     Args:
         query: Search query or symbol prefix.
-        framework: Optional framework target to restrict the search.
+        framework: Optional `FrameworkId` or raw framework identifier to restrict the search.
         limit: Maximum number of search results to return.
 
     Returns:
-        A list of matching symbol dictionaries from the snapshot index.
+        `Ok(tuple_of_symbol_dicts)` or `Err(SnapshotDomainError)`.
     """
-    res = self.try_search_snapshot_symbols(query, framework=framework, limit=limit)
-    return list(res.value) if isinstance(res, Ok) else []
+    fw_arg: str | None = None
+    if framework is not None:
+      fw_res = parse_framework_id(str(framework))
+      if isinstance(fw_res, Err):
+        return fw_res
+      fw_arg = str(fw_res.value)
+    from ml_ecosystem_snapshots.index import search_index
 
-  def try_validate_python_call(
+    try:
+      res = search_index(query, framework=fw_arg, limit=limit)
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, RuntimeError, TypeError) as exc:
+      logger.debug("Snapshot symbol search failed for query '%s': %s", query, exc)
+      return Err(SnapshotEnvelopeFault(reason=f"Snapshot symbol search failed for query '{query}': {exc}"))
+    return Ok(tuple(dict(item.data) for item in res))
+
+  def validate_python_call(
     self,
-    framework: str,
-    api_path: str,
+    framework: FrameworkId | str,
+    api_path: ApiPath | str,
     args: typing.Sequence[JsonValue] | None = None,
     kwargs: typing.Mapping[str, JsonValue] | None = None,
-  ) -> Result[SnapshotGroundingError, "GroundingReport"]:
-    """Validate a Python call against grounded snapshots, returning `Result`.
+  ) -> Result[SnapshotDomainError, GroundingReport]:
+    """Validate a Python call against grounded snapshots returning `Result[SnapshotDomainError, GroundingReport]`.
 
     Args:
-        framework: Target framework identifier (e.g. `'torch'`, `'jax'`).
-        api_path: Full or base API path (e.g. `'torch.add'`).
+        framework: Validated `FrameworkId` or raw framework identifier.
+        api_path: Validated `ApiPath` or raw API path string.
         args: Optional sequence of positional argument representations.
         kwargs: Optional mapping of keyword argument representations.
 
     Returns:
-        `Ok(GroundingReport)` on successful check, or `Err(SnapshotGroundingError)`.
+        `Ok(GroundingReport)` or `Err(SnapshotDomainError)`.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.python_fw import validate_python_call
+    fw_res = parse_framework_id(str(framework))
+    if isinstance(fw_res, Err):
+      return fw_res
+    api_res = parse_api_path(str(api_path))
+    if isinstance(api_res, Err):
+      return api_res
+    from ml_ecosystem_snapshots.grounding.python_fw import validate_python_call
 
-      report: "GroundingReport" = validate_python_call(
-        framework=framework,
-        api_path=api_path,
+    try:
+      report: GroundingReport = validate_python_call(
+        framework=str(fw_res.value),
+        api_path=str(api_res.value),
         args=list(args) if args else [],
         kwargs=dict(kwargs) if kwargs else {},
       )
       return Ok(report)
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
-      logger.debug("Snapshot Python call validation failed for %s.%s: %s", framework, api_path, exc)
-      return Err(SnapshotGroundingError(f"Snapshot Python call validation failed for {framework}.{api_path}: {exc}"))
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, RuntimeError, TypeError) as exc:
+      logger.debug("Snapshot Python call validation failed for %s.%s: %s", fw_res.value, api_res.value, exc)
+      return Err(GroundingBatchFault(ungrounded_ops=NonEmpty(head=f"{fw_res.value}.{api_res.value}: {exc}")))
 
-  def validate_python_call(
+  def diff_snapshot_versions(
     self,
-    framework: str,
-    api_path: str,
-    args: typing.Sequence[JsonValue] | None = None,
-    kwargs: typing.Mapping[str, JsonValue] | None = None,
-  ) -> "GroundingReport | None":
-    """Validate a Python call against grounded framework snapshot specifications.
-
-    Args:
-        framework: Target framework identifier (e.g. 'torch', 'jax').
-        api_path: Full or base API path (e.g. 'torch.add').
-        args: Optional sequence of positional argument representations.
-        kwargs: Optional mapping of keyword argument representations.
-
-    Returns:
-        A GroundingReport if ml_ecosystem_snapshots is available, or None.
-    """
-    res = self.try_validate_python_call(framework, api_path, args=args, kwargs=kwargs)
-    return res.value if isinstance(res, Ok) else None
-
-  def try_diff_snapshot_versions(
-    self,
-    snap1: "DiffableSnapshotInput",
-    snap2: "DiffableSnapshotInput",
-  ) -> Result[SnapshotLoadError, "DiffResult"]:
-    """Diff two snapshots, returning `Result[SnapshotLoadError, DiffResult]`.
+    snap1: DiffableSnapshotInput,
+    snap2: DiffableSnapshotInput,
+  ) -> Result[SnapshotDomainError, DiffResult]:
+    """Diff two snapshots returning `Result[SnapshotDomainError, DiffResult]`.
 
     Args:
         snap1: Older snapshot data structure, envelope, or `ProvenSnapshot`.
         snap2: Newer snapshot data structure, envelope, or `ProvenSnapshot`.
 
     Returns:
-        `Ok(DiffResult)` on success, or `Err(SnapshotLoadError)`.
+        `Ok(DiffResult)` or `Err(SnapshotDomainError)`.
     """
+    from ml_ecosystem_snapshots.diff import diff_snapshots
+
     try:
-      from ml_ecosystem_snapshots.diff import diff_snapshots
-
-      diff_res: "DiffResult" = diff_snapshots(snap1, snap2)
+      diff_res: DiffResult = diff_snapshots(snap1, snap2)
       return Ok(diff_res)
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, RuntimeError, TypeError) as exc:
       logger.debug("Snapshot diff failed: %s", exc)
-      return Err(SnapshotLoadError(f"Snapshot diff failed: {exc}"))
+      return Err(SnapshotEnvelopeFault(reason=f"Snapshot diff failed: {exc}"))
 
-  def diff_snapshot_versions(
-    self,
-    snap1: "DiffableSnapshotInput",
-    snap2: "DiffableSnapshotInput",
-  ) -> "DiffResult | None":
-    """Diff two snapshots to track API modifications, deprecations, and additions.
-
-    Args:
-        snap1: The older snapshot data structure, envelope, or ProvenSnapshot.
-        snap2: The newer snapshot data structure, envelope, or ProvenSnapshot.
-
-    Returns:
-        A DiffResult object from ml_ecosystem_snapshots if available, or None.
-    """
-    res = self.try_diff_snapshot_versions(snap1, snap2)
-    return res.value if isinstance(res, Ok) else None
-
-  def try_generate_snapshot_changelog(self, diff: "DiffResult") -> Result[SnapshotLoadError, str]:
-    """Generate a Markdown changelog from `diff`, returning `Result[SnapshotLoadError, str]`.
+  def generate_snapshot_changelog(self, diff: DiffResult) -> Result[SnapshotDomainError, str]:
+    """Render a Markdown changelog from `diff` via `DIFF_CHANGELOG_PRETTY`.
 
     Args:
         diff: A `DiffResult` object describing snapshot differences.
 
     Returns:
-        `Ok(markdown_str)` on success, or `Err(SnapshotLoadError)`.
+        `Ok(markdown_str)` or `Err(SnapshotDomainError)`.
     """
     try:
-      from ml_ecosystem_snapshots.diff import generate_changelog
-
-      return Ok(str(generate_changelog(diff)))
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
+      return Ok(str(DIFF_CHANGELOG_PRETTY.render(diff)))
+    except (OSError, KeyError, ValueError, RuntimeError, TypeError, AttributeError) as exc:
       logger.debug("Snapshot changelog generation failed: %s", exc)
-      return Err(SnapshotLoadError(f"Snapshot changelog generation failed: {exc}"))
-
-  def generate_snapshot_changelog(self, diff: "DiffResult") -> str:
-    """Generate a Markdown changelog describing differences between snapshot versions.
-
-    Args:
-        diff: A DiffResult object describing snapshot differences.
-
-    Returns:
-        A formatted markdown string detailing API changes, or empty string on failure.
-    """
-    res = self.try_generate_snapshot_changelog(diff)
-    return res.value if isinstance(res, Ok) else ""
-
-  def try_extract_framework_isolated(
-    self,
-    framework: str,
-    include_nonpublic: bool = False,
-    timeout: int = 300,
-  ) -> Result[SnapshotLoadError, dict[str, JsonValue]]:
-    """Extract a framework snapshot in an isolated subprocess, returning `Result`.
-
-    Args:
-        framework: Name of the framework target (e.g. `'torch'`, `'jax'`, `'mlx'`).
-        include_nonpublic: Whether to include non-public APIs in extraction.
-        timeout: Maximum duration in seconds to wait for child process.
-
-    Returns:
-        `Ok(snapshot_dict)` on success, or `Err(SnapshotLoadError)`.
-    """
-    from ml_switcheroo.ingestion.snapshot_parser import WireSerializableSnapshotProtocol
-
-    try:
-      from ml_ecosystem_snapshots.api import extract_snapshot_isolated
-
-      res: Result[JsonValue, WireSerializableSnapshotProtocol] | WireSerializableSnapshotProtocol | JsonValue = (
-        extract_snapshot_isolated(
-          framework=framework,
-          include_nonpublic=include_nonpublic,
-          timeout=timeout,
-        )
-      )
-    except (
-      ImportError,
-      OSError,
-      json.JSONDecodeError,
-      KeyError,
-      ValueError,
-      RuntimeError,
-      TypeError,
-    ) as exc:
-      logger.debug("Isolated snapshot extraction failed for %s: %s", framework, exc)
-      return Err(SnapshotLoadError(f"Isolated snapshot extraction failed for {framework}: {exc}"))
-
-    if isinstance(res, Ok):
-      inner = res.value
-      if isinstance(inner, WireSerializableSnapshotProtocol):
-        return Ok(inner.to_wire_dict())
-    if isinstance(res, Err):
-      logger.debug("Isolated snapshot extraction returned Err for %s: %s", framework, res.error)
-      return Err(SnapshotLoadError(f"Isolated snapshot extraction returned Err for {framework}: {res.error}"))
-    if isinstance(res, WireSerializableSnapshotProtocol):
-      return Ok(res.to_wire_dict())
-    if isinstance(res, dict):
-      return Ok(res)
-    return Err(SnapshotLoadError(f"Unsupported snapshot payload returned for {framework}."))
+      return Err(SnapshotEnvelopeFault(reason=f"Snapshot changelog generation failed: {exc}"))
 
   def extract_framework_isolated(
     self,
-    framework: str,
+    framework: FrameworkId | str,
     include_nonpublic: bool = False,
     timeout: int = 300,
-  ) -> dict[str, JsonValue]:
-    """Extract a framework snapshot dynamically within an isolated child subprocess.
-
-    Prevents CUDA/Metal memory pre-allocation locks and C-extension segfaults
-    from terminating the parent process or test suite.
+  ) -> Result[SnapshotDomainError, dict[str, JsonValue]]:
+    """Extract a framework snapshot in an isolated subprocess returning `Result[SnapshotDomainError, dict]`.
 
     Args:
-        framework: Name of the framework target (e.g. 'torch', 'jax', 'mlx').
+        framework: Validated `FrameworkId` or raw framework target name.
         include_nonpublic: Whether to include non-public APIs in extraction.
         timeout: Maximum duration in seconds to wait for child process.
 
     Returns:
-        Dictionary containing extracted snapshot metadata and items, or empty dict on failure.
+        `Ok(wire_dict)` or `Err(SnapshotDomainError)`.
     """
-    res = self.try_extract_framework_isolated(
-      framework=framework,
-      include_nonpublic=include_nonpublic,
-      timeout=timeout,
-    )
-    return res.value if isinstance(res, Ok) else {}
+    fw_res = parse_framework_id(str(framework))
+    if isinstance(fw_res, Err):
+      return fw_res
+    from ml_ecosystem_snapshots import EnvelopeValidPhase, ProvenSnapshot
+    from ml_ecosystem_snapshots.api import extract_snapshot_isolated
+
+    try:
+      res: Result[SnapshotDomainError, ProvenSnapshot[EnvelopeValidPhase]] = extract_snapshot_isolated(
+        framework=str(fw_res.value),
+        include_nonpublic=include_nonpublic,
+        timeout=timeout,
+      )
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, RuntimeError, TypeError) as exc:
+      logger.debug("Isolated snapshot extraction failed for %s: %s", fw_res.value, exc)
+      return Err(IntrospectionFault(module_path=str(fw_res.value), symbol_name=None, reason=str(exc)))
+    if isinstance(res, Err):
+      return res
+    wire_out: dict[str, JsonValue] = res.value.to_wire_dict()
+    return Ok(wire_out)

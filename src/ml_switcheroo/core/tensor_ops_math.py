@@ -11,6 +11,8 @@ import random
 import typing
 
 if typing.TYPE_CHECKING:
+  from ml_switcheroo_compiler.backends.op_adt import CanonicalOp
+
   from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor
 
 
@@ -120,8 +122,9 @@ def _binary_tensor_op(
   op: typing.Callable[[float, float], float],
   grad_self: typing.Callable[[float, float, float], float],
   grad_other: typing.Callable[[float, float, float], float],
+  canonical_op: CanonicalOp | None = None,
 ) -> OnDeviceTraceTensor:
-  """Execute a broadcasted elementwise binary operation with VJP tape links.
+  """Execute a broadcasted elementwise binary operation with closed ``CanonicalOp`` VJP tape links.
 
   Args:
       parent_a: Left-hand ``OnDeviceTraceTensor``.
@@ -129,6 +132,7 @@ def _binary_tensor_op(
       op: Forward scalar operator ``(a, b) -> out``.
       grad_self: Left VJP scalar function ``(g, a, b) -> da``.
       grad_other: Right VJP scalar function ``(g, a, b) -> db``.
+      canonical_op: Closed ``CanonicalOp`` variant recorded on ``_TapeEntry``.
 
   Returns:
       Result ``OnDeviceTraceTensor`` linked to reverse-mode tape.
@@ -173,7 +177,7 @@ def _binary_tensor_op(
       data=out_vals,
       dtype=parent_a.dtype,
       requires_grad=parent_a.requires_grad or parent_b.requires_grad,
-      tape_entry=_TapeEntry(parents=[(parent_a, vjp_a), (parent_b, vjp_b)]),
+      tape_entry=_TapeEntry(parents=[(parent_a, vjp_a), (parent_b, vjp_b)], canonical_op=canonical_op),
       is_dynamic=parent_a.is_dynamic or parent_b.is_dynamic,
       dynamic_reason=parent_a.dynamic_reason or parent_b.dynamic_reason,
     )
@@ -186,7 +190,8 @@ def _binary_tensor_op(
     dtype=parent_a.dtype,
     requires_grad=parent_a.requires_grad,
     tape_entry=_TapeEntry(
-      parents=[(parent_a, lambda g: [grad_self(gv, a, scalar) for gv, a in zip(g, parent_a.data, strict=False)])]
+      parents=[(parent_a, lambda g: [grad_self(gv, a, scalar) for gv, a in zip(g, parent_a.data, strict=False)])],
+      canonical_op=canonical_op,
     ),
     is_dynamic=parent_a.is_dynamic,
     dynamic_reason=parent_a.dynamic_reason,

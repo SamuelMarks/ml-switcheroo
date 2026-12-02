@@ -1,16 +1,29 @@
 """AST and Snippet static analysis tools for snapshot grounding."""
 
 import ast
+import functools
 import logging
 import typing
 from pathlib import Path
 
+from ml_ecosystem_snapshots import (
+  COMPLIANCE_REPORT_MONOID,
+  FILE_COMPLIANCE_MONOID,
+  ComplianceReport,
+  EnvelopeAndHydratedPhase,
+  ProvenSnapshot,
+  SnapshotDomainError,
+  audit_module_sources,
+)
+from ml_ecosystem_snapshots.typeclasses import FileComplianceResult
+from ml_switcheroo_ir import Invalid, NonEmpty, Valid, Validation
+from ml_switcheroo_ir.typeclasses import traverse_validation_ne
 from pydantic import JsonValue
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
-from scripts.snapshots.loader import GroundingEngine, GroundingEngineProtocol
+from scripts.snapshots.loader import GroundingEngine
 
 RDNA_KNOWN_INSTRUCTIONS: set[str] = {
   "v_abs_f32",
@@ -302,19 +315,49 @@ _IR_CORE_OPS: frozenset[str] = frozenset(
 )
 
 
-def _init_grounding_engine(grounding_engine: GroundingEngineProtocol | None) -> GroundingEngineProtocol | None:
-  """Instantiate a default ``GroundingEngine`` if none was supplied and one is available.
+class GroundingEngineProtocol(typing.Protocol):
+  """Structural protocol for snapshot symbol grounding engines."""
+
+  def has_symbol(self, target: str, symbol: str) -> bool:
+    """Return whether ``symbol`` exists in grounded snapshot for ``target``.
+
+    Args:
+        target: Target framework or dialect identifier.
+        symbol: Candidate API or instruction symbol.
+
+    Returns:
+        ``True`` if ``symbol`` is grounded for ``target``.
+    """
+    ...
+
+  def suggest_closest_symbol(self, target: str, symbol: str) -> str | None:
+    """Return closest grounded symbol suggestion for ``symbol`` under ``target``.
+
+    Args:
+        target: Target framework or dialect identifier.
+        symbol: Unverified symbol string.
+
+    Returns:
+        Suggested closest symbol string, or ``None``.
+    """
+    ...
+
+
+def _init_grounding_engine(
+  grounding_engine: GroundingEngine | GroundingEngineProtocol | None,
+) -> GroundingEngine | GroundingEngineProtocol | None:
+  """Instantiate a default ``GroundingEngine`` if none was supplied.
 
   Args:
-      grounding_engine: Optional caller-provided ``GroundingEngineProtocol`` instance.
+      grounding_engine: Optional caller-provided grounding engine instance.
 
   Returns:
-      Resolved ``GroundingEngineProtocol`` instance or ``None``.
+      Resolved grounding engine instance or ``None``.
   """
-  if grounding_engine is None and GroundingEngine is not None:
+  if grounding_engine is None:
     try:
       return GroundingEngine()
-    except (ImportError, OSError, ValueError, TypeError, RuntimeError) as exc:
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
       logging.getLogger(__name__).debug("GroundingEngine unavailable: %s", exc)
       return None
   return grounding_engine
@@ -330,13 +373,12 @@ def _check_ir_api_valid(api: str, snapshot: typing.Mapping[str, RuntimeTensorOrV
   Returns:
       True if ``api`` is recognized in IR schemas or snapshots.
   """
+  from ml_ecosystem_snapshots.frameworks.onnx_spec import _load_onnx_ops
   from ml_switcheroo_ir.schema.onnx_registry import ONNX_REGISTRY
 
   try:
-    from ml_ecosystem_snapshots.frameworks.onnx_spec import _load_onnx_ops
-
-    canonical_onnx = {str(op["name"]) for op in _load_onnx_ops() if isinstance(op, dict) and "name" in op}
-  except (ImportError, OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+    canonical_onnx = {op.name for op in _load_onnx_ops()}
+  except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
     logging.getLogger(__name__).debug("ONNX canonical spec lookup skipped: %s", exc)
     canonical_onnx = set()
 
@@ -429,24 +471,27 @@ def _has_discover_target_files(obj: PartialProtocol) -> typing.TypeGuard[_Discov
   return isinstance(obj, _DiscoverTargetFilesProtocol) or is_mock_with_attr(obj, "_discover_target_files")
 
 
-def _grounding_has_target_files(grounding_engine: GroundingEngineProtocol, ge_target: str) -> bool:
+def _grounding_has_target_files(
+  grounding_engine: GroundingEngine | GroundingEngineProtocol,
+  ge_target: str,
+) -> bool:
   """Check whether ``grounding_engine`` discovers target files for ``ge_target``.
 
   Args:
-      grounding_engine: Active ``GroundingEngineProtocol`` instance.
+      grounding_engine: Active grounding engine instance.
       ge_target: Normalized target name for grounding lookup.
 
   Returns:
       True if target snapshot files exist or ``_discover_target_files`` is unimplemented.
   """
-  cand: GroundingEngineProtocol | PartialProtocol = grounding_engine
+  cand: GroundingEngine | GroundingEngineProtocol | PartialProtocol = grounding_engine
   if _has_discover_target_files(cand):
     return bool(cand._discover_target_files(ge_target))
   return True
 
 
 def _check_grounding_symbol(
-  grounding_engine: GroundingEngineProtocol | None,
+  grounding_engine: GroundingEngine | GroundingEngineProtocol | None,
   fw_name: str,
   api: str,
 ) -> bool:
@@ -474,7 +519,7 @@ def _format_hallucinated_api_error(
   fw_name: str,
   op_name: str,
   api: str,
-  grounding_engine: GroundingEngineProtocol | None,
+  grounding_engine: GroundingEngine | GroundingEngineProtocol | None,
 ) -> str | None:
   """Format a hallucinated API diagnostic string (with optional closest-symbol suggestion).
 
@@ -645,7 +690,7 @@ def audit_frameworks(
     typing.Mapping[str, RuntimeTensorOrValue] | RuntimeTensorOrValue,
   ],
   framework: str | None = None,
-  grounding_engine: GroundingEngineProtocol | None = None,
+  grounding_engine: GroundingEngine | GroundingEngineProtocol | None = None,
 ) -> list[str]:
   """Audits the known manager data against the snapshots.
 
@@ -689,3 +734,46 @@ def audit_frameworks(
       errors.extend(_audit_signature_parity(fw_name, op_name, raw_api, fw_mapping, std_arg_names, api_data))
 
   return errors
+
+
+def audit_sources_monoidally(
+  batches: typing.Sequence[tuple[typing.Mapping[str, str], ProvenSnapshot[EnvelopeAndHydratedPhase]]],
+) -> Validation[NonEmpty[SnapshotDomainError], ComplianceReport]:
+  """Audit multi-framework module source batches via `audit_module_sources` and `COMPLIANCE_REPORT_MONOID`.
+
+  Args:
+      batches: Sequence of `(module_name_to_source, proven_snapshot)` pairs.
+
+  Returns:
+      `Valid(combined_ComplianceReport)` folded with `COMPLIANCE_REPORT_MONOID`, or `Invalid(NonEmpty[SnapshotDomainError])`.
+  """
+  if not batches:
+    return Valid(COMPLIANCE_REPORT_MONOID.empty())
+  traversed: Validation[NonEmpty[SnapshotDomainError], tuple[ComplianceReport, ...]] = traverse_validation_ne(
+    batches,
+    lambda pair: audit_module_sources(pair[0], pair[1]),
+  )
+  if isinstance(traversed, Invalid):
+    return traversed
+  combined = functools.reduce(
+    COMPLIANCE_REPORT_MONOID.combine,
+    traversed.value,
+    COMPLIANCE_REPORT_MONOID.empty(),
+  )
+  return Valid(combined)
+
+
+def fold_file_compliance_results(results: typing.Iterable[FileComplianceResult]) -> FileComplianceResult:
+  """Aggregate per-file compliance results via `FILE_COMPLIANCE_MONOID`.
+
+  Args:
+      results: Iterable of `FileComplianceResult` records.
+
+  Returns:
+      Monoidally combined `FileComplianceResult`.
+  """
+  return functools.reduce(
+    FILE_COMPLIANCE_MONOID.combine,
+    results,
+    FILE_COMPLIANCE_MONOID.empty(),
+  )

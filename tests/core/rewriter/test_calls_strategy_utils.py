@@ -93,6 +93,9 @@ class MockRewriter:
 
     Returns:
         Resulting `list[cst.Arg]` from normalize arguments.
+
+    Raises:
+        ValueError: Raised intentionally during `_normalize_arguments` test execution.
     """
     if self.fail_norm:
       raise ValueError("norm fail")
@@ -167,26 +170,30 @@ def test_execute_strategy_inline_lambda() -> None:
   assert len(rewriter.failures) == 1
 
 
-@patch("ml_switcheroo.core.rewriter.calls.strategy.get_hook")
-def test_execute_strategy_plugin(mock_get_hook: MagicMock) -> None:
-  """Executes strategy plugin.
+def test_execute_strategy_plugin() -> None:
+  """Executes strategy plugin."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  rewriter = MockRewriter()
-  orig = cst.Call(func=cst.Name("foo"), args=[])
-  upd = cst.Call(func=cst.Name("foo"), args=[])
-  mock_hook = MagicMock()
-  mock_hook.return_value = cst.Name("plugin_res")
-  mock_get_hook.return_value = mock_hook
-  mapping = {"requires_plugin": "my_plugin"}
-  res = execute_strategy(rewriter, orig, upd, mapping, {}, "op_id")
-  assert isinstance(res, cst.Name)
-  mock_get_hook.return_value = None
-  res_fail = execute_strategy(rewriter, orig, upd, mapping, {}, "op_id")
-  assert res_fail is upd
-  assert len(rewriter.failures) == 1
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Executes strategy plugin.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    rewriter = MockRewriter()
+    orig = cst.Call(func=cst.Name("foo"), args=[])
+    upd = cst.Call(func=cst.Name("foo"), args=[])
+    mock_hook = MagicMock()
+    mock_hook.return_value = cst.Name("plugin_res")
+    mock_get_hook.return_value = mock_hook
+    mapping = {"requires_plugin": "my_plugin"}
+    res = execute_strategy(rewriter, orig, upd, mapping, {}, "op_id")
+    assert isinstance(res, cst.Name)
+    mock_get_hook.return_value = None
+    res_fail = execute_strategy(rewriter, orig, upd, mapping, {}, "op_id")
+    assert res_fail is upd
+    assert len(rewriter.failures) == 1
+
+  (patch("ml_switcheroo.core.rewriter.calls.strategy.get_hook"))(_impl)()
 
 
 def test_execute_strategy_macro() -> None:

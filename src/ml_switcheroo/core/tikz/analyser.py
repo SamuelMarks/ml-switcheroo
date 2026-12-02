@@ -5,6 +5,7 @@ preserving the single-input `"input"` node convention expected by TikZ visualize
 """
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode
 from ml_switcheroo.core.graph import GraphExtractor as _BaseGraphExtractor
@@ -16,6 +17,7 @@ __all__ = ["GraphExtractor", "LogicalEdge", "LogicalGraph", "LogicalNode"]
 class GraphExtractor(_BaseGraphExtractor):
   """LibCST Visitor that extracts a LogicalGraph from Python source code for TikZ visualization."""
 
+  @override
   def _extract_input_args(self, node: cst.FunctionDef) -> None:
     """Register function arguments as input sources mapped to the primary `'input'` node.
 

@@ -1,35 +1,25 @@
-"""Static Purity Analysis for JAX Compliance.
+"""Static Purity & Effect-Taint Analysis via `BoundedLattice` and `Monoid` Witnesses.
 
-This module provides the `PurityScanner`, a LibCST transformer that detects
-operations unsafe for functional frameworks (like JAX). JAX transformation
-(JIT, VMap, Grad) requires pure functions with no side effects.
-
-Operations flagged:
-1.  **I/O**: `print`, `input`, `open`, `write` (Standard Python).
-2.  **Global State**: `global` keyword usage.
-3.  **Closure State**: `nonlocal` keyword usage (Feature 05).
-4.  **Structure Mutation**: List methods `append`, `extend`, etc.
-5.  **Global RNG**: Seeding operations (dynamically loaded from semantic config).
-6.  **Framework Impurities**: Methods like `add_`, `copy_` loaded from source framework config.
-
-Violations are marked via the `EscapeHatch` mechanism.
+Detects side-effecting operations unsafe for pure functional compilation (e.g. JAX):
+I/O calls, `global`/`nonlocal` mutations, in-place container mutations, global RNG
+seeding, and framework-declared impurity methods, accumulating per-statement taint
+frozensets via `PURITY_TAINT_MONOID` (`frozenset_union_monoid()`) and emitted
+`Diagnostic` records via `PURITY_DIAGNOSTIC_MONOID` (`tuple_monoid()`).
 """
+
+from __future__ import annotations
 
 import dataclasses
 import typing
 
 import libcst as cst
+from ml_switcheroo_ir import BoundedLattice, Monoid
+from ml_switcheroo_ir.typeclasses import frozenset_union_monoid, tuple_monoid
 from pydantic import JsonValue
-from typing_extensions import assert_never
+from typing_extensions import override
 
-from ml_switcheroo.analysis.symbol_types import (
-  FunctionSymbolType,
-  ModuleSymbolType,
-  SymbolType,
-  TensorSymbolType,
-  UnionSymbolType,
-  UnknownSymbolType,
-)
+from ml_switcheroo.analysis.cfg import make_frozenset_bounded_lattice
+from ml_switcheroo.analysis.symbol_types import SymbolType, contains_tensor_symbol
 from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
 from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.semantics.schema import StructuralTraits
@@ -38,6 +28,21 @@ from ml_switcheroo.types import PartialProtocol
 if typing.TYPE_CHECKING:
   from ml_switcheroo.analysis.symbol_table import SymbolTable
   from ml_switcheroo.semantics.manager import SemanticsManager
+
+PURITY_TAINT_MONOID: Monoid[frozenset[str]] = frozenset_union_monoid()
+PURITY_DIAGNOSTIC_MONOID: Monoid[tuple[Diagnostic, ...]] = tuple_monoid()
+
+
+def make_purity_taint_lattice(universe: frozenset[str]) -> BoundedLattice[frozenset[str]]:
+  """Construct a taint `BoundedLattice[frozenset[str]]` over candidate impurity tags.
+
+  Args:
+      universe: Greatest element (`top`) frozenset of impurity labels.
+
+  Returns:
+      `BoundedLattice[frozenset[str]]` witness.
+  """
+  return make_frozenset_bounded_lattice(universe)
 
 
 @typing.runtime_checkable
@@ -70,7 +75,7 @@ class _FrameworkConfigSemanticsProtocol(typing.Protocol):
 
 
 def _is_tensor_symbol(sym: SymbolType | None) -> bool:
-  """Return whether ``sym`` is a ``TensorSymbolType`` or a union containing one.
+  """Return whether ``sym`` is a tensor, top, or union containing a tensor.
 
   Args:
       sym: Optional inferred symbol type from the ``SymbolTable``.
@@ -80,77 +85,55 @@ def _is_tensor_symbol(sym: SymbolType | None) -> bool:
   """
   if sym is None:
     return False
-  match sym:
-    case TensorSymbolType():
-      return True
-    case UnionSymbolType(members=members):
-      return any(_is_tensor_symbol(member) for member in members)
-    case UnknownSymbolType() | ModuleSymbolType() | FunctionSymbolType():
-      return False
-    case _ as unreachable:  # pragma: no cover
-      assert_never(unreachable)
+  return contains_tensor_symbol(sym)
 
 
 class PurityScanner(cst.CSTTransformer):
-  """Scan CST for impurities and wraps violations in EscapeHatch markers.
+  """Scan CST for impurities and wrap tainted statements in `EscapeHatch` markers.
 
   Attributes:
-      _current_violations (List[str]): Accumulator of errors for the current statement.
-      _IO_FUNCTIONS (Set[str]): Standard Python I/O function names.
-      _MUTATION_METHODS (Set[str]): Standard Python container mutation methods.
-      _dynamic_impurity_methods (Set[str]): Methods loaded from framework configs (e.g. `add_`).
-      _global_rng_methods (Set[str]): Methods loaded from framework configs (e.g. `manual_seed`).
-
+      source_framework: Optional source framework identifier.
   """
 
-  # Standard Python Language Impurities (Constant across frameworks)
-  _IO_FUNCTIONS: typing.ClassVar[set[str]] = {"print", "input", "open", "write"}
+  _IO_FUNCTIONS: typing.ClassVar[frozenset[str]] = frozenset({"print", "input", "open", "write"})
+  _MUTATION_METHODS: typing.ClassVar[frozenset[str]] = frozenset(
+    {"append", "extend", "insert", "remove", "pop", "clear", "sort", "reverse"}
+  )
+  _DEFAULT_RNG_METHODS: typing.ClassVar[frozenset[str]] = frozenset({"seed"})
 
-  _MUTATION_METHODS: typing.ClassVar[set[str]] = {
-    "append",
-    "extend",
-    "insert",
-    "remove",
-    "pop",
-    "clear",
-    "sort",
-    "reverse",
-  }
-
-  # Fallback only if semantics not provided
-  _DEFAULT_RNG_METHODS: typing.ClassVar[set[str]] = {"seed"}
+  source_framework: str | None
 
   def __init__(
     self,
-    semantics: "SemanticsManager | PuritySemanticsProtocol | _FrameworkConfigSemanticsProtocol | PartialProtocol | None" = None,
+    semantics: SemanticsManager
+    | PuritySemanticsProtocol
+    | _FrameworkConfigSemanticsProtocol
+    | PartialProtocol
+    | None = None,
     source_framework: str | None = None,
-    symbol_table: "SymbolTable | None" = None,
+    symbol_table: SymbolTable | None = None,
   ) -> None:
     """Initialize the PurityScanner.
 
     Args:
-        semantics: SemanticsManager instance to load dynamic configs.
-        source_framework: The framework being analyzed (to load specific impure methods).
-                   If None, framework-specific impurity checks are skipped.
-        symbol_table: Optional SymbolTable for resolving receiver types.
-
+        semantics: Optional `SemanticsManager` instance to load dynamic RNG and impurity configs.
+        source_framework: Optional source framework identifier.
+        symbol_table: Optional `SymbolTable` for resolving receiver types.
     """
-    self._current_violations: list[str] = []
-    self.emitted_diagnostics: list[Diagnostic] = []
+    self._current_taint: frozenset[str] = PURITY_TAINT_MONOID.empty()
+    self._diagnostics_tuple: tuple[Diagnostic, ...] = PURITY_DIAGNOSTIC_MONOID.empty()
     self.source_framework = source_framework
     self._symbol_table = symbol_table
 
-    # Initialize sets
-    self._global_rng_methods = set(self._DEFAULT_RNG_METHODS)
-    self._dynamic_impurity_methods: set[str] = set()
+    rng_methods = self._DEFAULT_RNG_METHODS
+    impurity_methods = PURITY_TAINT_MONOID.empty()
 
-    # Dynamic Loading
     if semantics is not None:
-      # A. Global RNG Methods
       if isinstance(semantics, PuritySemanticsProtocol):
-        self._global_rng_methods.update(semantics.get_all_rng_methods())
-
-      # B. Source Framework Specific Impurities (e.g. add_, copy_)
+        rng_methods = PURITY_TAINT_MONOID.combine(
+          rng_methods,
+          frozenset(semantics.get_all_rng_methods()),
+        )
       if source_framework:
         conf = (
           semantics.get_framework_config(source_framework)
@@ -159,120 +142,126 @@ class PurityScanner(cst.CSTTransformer):
         )
         if conf and "traits" in conf:
           traits = StructuralTraits.model_validate(conf["traits"])
-          self._dynamic_impurity_methods.update(traits.impurity_methods)
+          impurity_methods = PURITY_TAINT_MONOID.combine(
+            impurity_methods,
+            frozenset(traits.impurity_methods),
+          )
 
-  def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
-    """Enter a statement line. Resets violation tracking.
+    self._global_rng_methods: frozenset[str] = rng_methods
+    self._dynamic_impurity_methods: frozenset[str] = impurity_methods
 
-    Args:
-        node: The statement line node.
+  @property
+  def emitted_diagnostics(self) -> list[Diagnostic]:
+    """Return accumulated purity `Diagnostic` records as a list.
 
     Returns:
-        Always True to visit children.
-
+        List of emitted `Diagnostic` items.
     """
-    self._current_violations = []
+    return list(self._diagnostics_tuple)
+
+  def _record_taint(self, reason: str) -> None:
+    """Join `reason` into the active statement's purity taint frozenset.
+
+    Args:
+        reason: Formatted purity violation reason label.
+    """
+    self._current_taint = PURITY_TAINT_MONOID.combine(self._current_taint, frozenset({reason}))
+
+  @override
+  def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
+    """Reset statement-local taint to `PURITY_TAINT_MONOID.empty()` on entry.
+
+    Args:
+        node: Statement line CST node.
+
+    Returns:
+        `True` to visit child expressions.
+    """
+    self._current_taint = PURITY_TAINT_MONOID.empty()
     return True
 
+  @override
   def leave_SimpleStatementLine(
     self,
     original_node: cst.SimpleStatementLine,
     updated_node: cst.SimpleStatementLine,
   ) -> cst.SimpleStatementLine | cst.FlattenSentinel[cst.BaseStatement]:
-    """Exit a statement line.
-
-    If violations were found within this statement, wraps it in the EscapeHatch.
+    """Wrap `updated_node` in an `EscapeHatch` when statement taint is non-bottom.
 
     Args:
-        original_node: The original CST node structure.
-        updated_node: The potentially transformed inner node logic.
+        original_node: Original CST statement line.
+        updated_node: Transformed CST statement line.
 
     Returns:
-        The wrapped node if unsafe, otherwise the updated node.
-
+        Escape-hatch-wrapped statement if tainted, otherwise `updated_node`.
     """
-    if self._current_violations:
-      # Deduplicate reasons
-      unique_reasons = sorted(list(set(self._current_violations)))
+    if self._current_taint:
+      unique_reasons = sorted(self._current_taint)
       reason_msg = f"Side-effect unsafe for JAX: {', '.join(unique_reasons)}"
-      self.emitted_diagnostics.append(
-        Diagnostic(
-          code="PURITY_VIOLATION",
-          severity=DiagnosticSeverity.ESCAPE_HATCH,
-          message=reason_msg,
-        )
+      diag = Diagnostic(
+        code="PURITY_VIOLATION",
+        severity=DiagnosticSeverity.ESCAPE_HATCH,
+        message=reason_msg,
       )
-
-      # We wrap the *updated_node*.
+      self._diagnostics_tuple = PURITY_DIAGNOSTIC_MONOID.combine(self._diagnostics_tuple, (diag,))
       return EscapeHatch.mark_failure(updated_node, reason_msg)
-
     return updated_node
 
+  @override
   def visit_Global(self, node: cst.Global) -> bool | None:
-    """Detect usage of the 'global' keyword.
+    """Flag `global` declarations as impure global state mutation.
 
     Args:
-        node: The global statement node.
+        node: Global statement CST node.
 
     Returns:
-        False to stop recursion (impure).
-
+        `False` to stop child traversal.
     """
     names = [n.name.value for n in node.names]
-    self._current_violations.append(f"Global mutation ({', '.join(names)})")
+    self._record_taint(f"Global mutation ({', '.join(names)})")
     return False
 
+  @override
   def visit_Nonlocal(self, node: cst.Nonlocal) -> bool | None:
-    """Detect usage of the 'nonlocal' keyword.
+    """Flag `nonlocal` declarations as impure closure mutation.
 
     Args:
-        node: The nonlocal statement node.
+        node: Nonlocal statement CST node.
 
     Returns:
-        False to stop recursion (impure).
-
+        `False` to stop child traversal.
     """
     names = [n.name.value for n in node.names]
-    self._current_violations.append(f"Nonlocal mutation ({', '.join(names)})")
+    self._record_taint(f"Nonlocal mutation ({', '.join(names)})")
     return False
 
+  @override
   def visit_Call(self, node: cst.Call) -> bool | None:
-    """Inspect calls for I/O functions, list mutations, or global RNG seeding.
+    """Inspect calls for I/O functions, container mutations, RNG seeding, and framework impurities.
 
     Args:
-        node: The call expression node.
+        node: Call expression CST node.
 
     Returns:
-        True to continue traversal.
-
+        `True` to continue traversal.
     """
-    # 1. Check Function Name (e.g., print())
     if isinstance(node.func, cst.Name):
       func_name = node.func.value
       if func_name in self._IO_FUNCTIONS:
-        self._current_violations.append(f"I/O Call ({func_name})")
-
-    # 2. Check Method Call (e.g., x.append(), random.seed(), x.add_())
+        self._record_taint(f"I/O Call ({func_name})")
     elif isinstance(node.func, cst.Attribute):
       attr_name = node.func.attr.value
       receiver_sym = self._symbol_table.get_type(node.func.value) if self._symbol_table else None
       is_tensor_receiver = _is_tensor_symbol(receiver_sym)
 
-      # 2a. List Mutation (skip if receiver is known to be a Tensor, e.g. tensor.sort())
       if attr_name in self._MUTATION_METHODS and not is_tensor_receiver:
-        self._current_violations.append(f"In-place Mutation (. {attr_name})")
-
-      # 2b. Global Random Seeding (Dynamic)
+        self._record_taint(f"In-place Mutation (. {attr_name})")
       elif attr_name in self._global_rng_methods:
-        self._current_violations.append(f"Global RNG State (. {attr_name})")
-
-      # 2c. Framework Specific Impurity (New)
+        self._record_taint(f"Global RNG State (. {attr_name})")
       elif attr_name in self._dynamic_impurity_methods:
-        self._current_violations.append(f"State Mutation (. {attr_name})")
-
-      # 2d. Specific I/O (File objects)
+        self._record_taint(f"State Mutation (. {attr_name})")
       elif attr_name == "write":
-        self._current_violations.append("I/O Call (.write)")
+        self._record_taint("I/O Call (.write)")
 
     return True
 
@@ -287,11 +276,11 @@ class PurityEnv:
       symbol_table: Optional `SymbolTable` for receiver tensor type resolution.
   """
 
-  semantics: "SemanticsManager | PuritySemanticsProtocol | _FrameworkConfigSemanticsProtocol | PartialProtocol | None" = (
+  semantics: SemanticsManager | PuritySemanticsProtocol | _FrameworkConfigSemanticsProtocol | PartialProtocol | None = (
     None
   )
   source_framework: str | None = None
-  symbol_table: "SymbolTable | None" = None
+  symbol_table: SymbolTable | None = None
 
 
 def analyze_purity(
@@ -314,4 +303,15 @@ def analyze_purity(
     symbol_table=resolved_env.symbol_table,
   )
   transformed = module.visit(scanner)
-  return transformed, tuple(scanner.emitted_diagnostics)
+  return transformed, scanner._diagnostics_tuple
+
+
+__all__ = [
+  "PURITY_DIAGNOSTIC_MONOID",
+  "PURITY_TAINT_MONOID",
+  "PurityEnv",
+  "PurityScanner",
+  "PuritySemanticsProtocol",
+  "analyze_purity",
+  "make_purity_taint_lattice",
+]

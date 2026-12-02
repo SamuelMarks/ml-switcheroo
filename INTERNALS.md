@@ -110,7 +110,7 @@ The knowledge base is an aggregate view composed of:
 
 1. **Operation Definition Language (ODL)**: 3,290 discrete, atomic YAML files located in `src/ml_switcheroo/semantics/odl/`, compiled deterministically into `src/ml_switcheroo/semantics/odl.json`.
 2. **Hardware ISA Specifications**: Declarative instruction schemas for NVIDIA SASS (`nvidia_sass_isa.yaml`) and AMD RDNA (`rdna_isa.yaml`).
-3. **Framework Snapshots (`snapshots/`)**: JSON overlays defining live and offline framework signatures (sourced from `ml-ecosystem-snapshots`).
+3. **Certified Ghost Snapshots (`ml-ecosystem-snapshots` v0.0.9)**: Ghost Protocol v2 `ProvenSnapshot[FullyCertifiedSnapshotPhase]` envelopes defining Python, C-extension, hardware ISA, and MLIR signatures.
 4. **Framework Adapters (`src/ml_switcheroo/frameworks/`)**: Python classes that expose structural and plugin traits.
 
 The `KnowledgeBaseLoader` loads operations using a prioritized hierarchy:
@@ -188,7 +188,7 @@ The `LogicalGraph` (`ml_switcheroo_ir`) serves as the universal compiler interme
 ### 5.3. Backends (Synthesizers)
 
 * **Hardware Emitters**: `NvidiaSassBackend` and `RdnaBackend` synthesize macro streams into valid machine instruction code.
-* **Bridged Compiler Backends (`CompilerGraphBackendAdapter`)**: Bridges `ml-switcheroo` to `ml-switcheroo-compiler` (`src/ml_switcheroo/core/compiler/backends/compiler_bridge.py`), emitting WebGPU WGSL shaders, WASM SIMD WAT modules, WebGL, CUDA, ROCm, Metal, LLVM C++, ONNX, CuPy, Dask, Numba, DPNP, Sparse, Awkward, PyArrow Compute, and Pure Python kernels directly from `LogicalGraph`.
+* **Bridged Compiler Backends (`CompilerGraphBackendAdapter` & `BackendAlgebraBundle`)**: Bridges `ml-switcheroo` to `ml-switcheroo-compiler` v0.0.4 (`src/ml_switcheroo/core/compiler/backends/compiler_bridge.py`), validating targets via `verify_backend_algebra_bundle` and emitting WebGPU WGSL shaders, WASM SIMD WAT modules, WebGL, CUDA, ROCm, Metal, LLVM C++, ONNX, CuPy, Dask, Numba, DPNP, Sparse, Awkward, PyArrow Compute, and Pure Python kernels from cumulative `ProvenGraph[FullyVerifiedPhase]` witnesses.
 * **IR & Dialect Backends**: `IrBackend`, `MlirBackend`, and `StableHloBackend` serialize `LogicalGraph` structures into JSON/Python IR, MLIR, and StableHLO dialects.
 * **Visual Backends (`tikz`, `html`, `latex_dsl`)**: Calculates topological rank-based layouts for publication-ready LaTeX TikZ diagrams, mathematical LaTeX equations, and responsive HTML Grid CSS architectures.
 * **Python Code Backends**: Reconstructs complete framework classes (`nn.Module`, `nnx.Module`) and forward functions.
@@ -247,9 +247,12 @@ The translation engine implements dynamic, cross-format weight loading to map tr
 The compiler enforces algebraic invariants verified via property-based `Hypothesis` suites (`tests/laws/`):
 
 * **Closed `VariantRewrite` Sum ADTs (`core/dsl_variants.py`):** Every `FrameworkVariant` normalizes at parse time into one of seven frozen, slotted sum variants—`DirectCallRewrite`, `InfixOpRewrite`, `InlineLambdaRewrite`, `MacroTemplateRewrite`, `PluginHookRewrite`, `SubgraphMacroRewrite`, or `UnsupportedRewrite`—dispatched exhaustively via `match variant.rewrite:` and `typing.assert_never`. Contradictory mixed-mode YAML configurations are rejected at schema load time.
-* **Sealed Recursive ADTs & Catamorphisms:**
-  * `SymbolType` (`analysis/symbol_types.py`): Closed union (`UnknownSymbolType`, `TensorSymbolType`, `ModuleSymbolType`, `FunctionSymbolType`, `UnionSymbolType`) forming a bounded join-semilattice under `union_symbol_types` with catamorphism `fold_symbol_type`.
-  * `ParsedTypeExpr` (`testing/fuzzer/type_parser.py`) & `MLIRType` (`core/mlir/types.py`): Frozen recursive ADTs folded via `fold_parsed_type` and `fold_mlir_type`, satisfying `parse(pretty(x)) == Ok(x)` roundtrip laws.
+* **Sealed Recursive ADTs, Lattices, Semirings & Catamorphisms:**
+  * `SwitcherooDomainError` (`errors.py`): Closed pure algebraic error sum type embedding `IrDomainError` (v0.0.9), `SnapshotDomainError` (v0.0.9), and `CompilerDomainError` (v0.0.4) alongside native fault variants and `BatchDomainFault(NonEmpty[...])`, folded via `fold_switcheroo_error` and threaded through `CompileM[Env, T, SwitcherooDomainError]`.
+  * `SymbolType` (`analysis/symbol_types.py`): Closed union (`UnknownSymbolType`, `TensorSymbolType`, `ModuleSymbolType`, `FunctionSymbolType`, `UnionSymbolType`, `TopSymbolType`) forming a `BoundedLattice[SymbolType]` (`SYMBOL_TYPE_BOUNDED_LATTICE`) with validated `FrameworkId` / `ApiPath` / `SymbolPath` identifiers and catamorphism `fold_symbol_type`.
+  * `SymExpr` & `Polynomial` (`ml_switcheroo_ir` v0.0.9): Closed symbolic dimension algebra forming lawful `Semiring` (`POLYNOMIAL_SEMIRING`) and `Ring` (`POLYNOMIAL_RING`) instances unified via `SymbolicSolver`.
+  * `ParsedTypeExpr` (`testing/fuzzer/type_parser.py`), `MLIRType` (`core/mlir/types.py`), and CST trees: Frozen recursive ADTs folded via `RecursiveFold`, rewritten via `EndoRewrite`, and paired with lawful `CheckedIso` bijections (`CST <-> IR`, `MLIR <-> IR`, `ISA <-> IR`, `NCHW <-> NHWC`).
+  * `FrontendDialectContract`, `BackendAlgebraBundle`, & `CanonicalOp` (`ml_switcheroo_compiler` v0.0.4): Executable tensor dialects expose verified `FrontendDialectContract` records driving `convert_between_dialects` (`NCHW <-> NHWC` weight transposition and canonical RNG seed conversion), while runtime tracing dispatches closed `CanonicalOp` ADTs purely via `BackendAlgebraBundle.evaluate_op`.
   * `ConversionOutcome` (`core/conversion_result.py`): Eliminates boolean blindness by partitioning outcomes into `CleanSuccess`, `DegradedWithEscapeHatches`, and `FailedConversion`.
 * **Lawful `KnowledgeOverlay` `Monoid` (`semantics/overlay_monoid.py`):** Hub specifications and spoke snapshots form an associative, unital `Monoid[KnowledgeOverlay]` (`KNOWLEDGE_OVERLAY_MONOID`). Operation envelopes resolve deterministically by `(ORD_SEMANTIC_TIER, explicit_overlay_flag, arity)` while framework `variants` unite left-to-right and `FrameworkTraits` combine granularly via `TRAIT_OVERLAY_SEMIGROUP`.
 * **Provenance-Emitting Graph Fusion & `Endo` Passes (`core/graph_optimizer.py`, `core/compiler/differ.py`, `core/compiler/compiler_passes.py`):**

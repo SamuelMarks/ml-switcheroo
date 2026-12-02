@@ -85,6 +85,7 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
 
   Attributes:
       TARGET_NAME: The target name (`str`).
+      ORPHAN_PREFIX: Dialect prefix used by `IsaLifter` for raw orphan instructions (`str`).
       COMMENT_CLS: The comment cls (`type[IsaComment]`).
       INSTRUCTION_CLS: The instruction cls (`type[IsaInstruction]`).
       LABEL_CLS: The label cls (`type[IsaLabel]`).
@@ -95,6 +96,7 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
   """
 
   TARGET_NAME: str = ""
+  ORPHAN_PREFIX: str = ""
   COMMENT_CLS: type[IsaComment] = IsaComment
   INSTRUCTION_CLS: type[IsaInstruction] = IsaInstruction
   LABEL_CLS: type[IsaLabel] = IsaLabel
@@ -368,11 +370,16 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
           continue
 
         variant = self.semantics.resolve_variant(abstract_id, self.TARGET_NAME)
-        if not variant or not variant.get("api"):
+        raw_orphan_opcode = (
+          op_type[len(self.ORPHAN_PREFIX) + 1 :]
+          if self.ORPHAN_PREFIX and op_type.startswith(f"{self.ORPHAN_PREFIX}.")
+          else None
+        )
+        if (not variant or not variant.get("api")) and not raw_orphan_opcode:
           self._append_node(output_nodes, self.COMMENT_CLS(text=f"Unmapped Op: {op_type} ({node.id})"))
           continue
 
-        opcode = str(variant["api"])
+        opcode = str(variant["api"]) if (variant and variant.get("api")) else str(raw_orphan_opcode)
         custom_nodes = self._handle_custom_opcode(opcode, node.id, node_attrs)
         if custom_nodes is not None:
           output_nodes.extend(custom_nodes)

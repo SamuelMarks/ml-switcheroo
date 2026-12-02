@@ -5,9 +5,14 @@ from flax import nnx
 
 
 class MaxPoolModel(nnx.Module):
-  """Minimal `nnx.Module` test double used in flax NNX tests."""
+  """Minimal `nnx.Module` test double used in flax NNX tests.
 
-  def __init__(self, kernel_size: jnp.ndarray = 2, stride: jnp.ndarray = 2, rngs: nnx.Rngs | None = None):
+  Attributes:
+      kernel_size: Convolution or pooling spatial kernel size.
+      stride: Convolution or pooling stride.
+  """
+
+  def __init__(self, kernel_size: int = 2, stride: int = 2, rngs: nnx.Rngs | None = None) -> None:
     """Initializes the MaxPoolModel instance.
 
     Args:

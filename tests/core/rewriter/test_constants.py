@@ -5,6 +5,7 @@ from __future__ import annotations
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -21,6 +22,7 @@ class MockSemantics(SemanticsManager):
     self._inject_func("abs", {"torch": "torch.abs", "jax": "jax.numpy.abs"})
     self._inject_const("cpu", {"torch": "torch.cpu", "jax": "jax.devices('cpu')[0]"})
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Return stored configuration dictionary for ``framework``.
 

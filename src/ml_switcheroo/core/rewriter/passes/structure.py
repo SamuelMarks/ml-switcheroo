@@ -14,6 +14,7 @@ import typing
 import libcst as cst
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -54,6 +55,7 @@ class StructuralPass(RewriterPass):
   to match the idioms of the target framework.
   """
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Execute the structural transformation.
 
@@ -183,6 +185,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         return f"{base}.{node.attr.value}"
     return None
 
+  @override
   def _create_dotted_name(self, name_str: str) -> cst.BaseExpression:
     """Construct a CST node sequence from a dotted string.
 
@@ -343,6 +346,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     except (cst.ParserSyntaxError, ValueError, TypeError):
       return ()
 
+  @override
   def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
     """Inject accumulated module-level preamble statements into the transformed module.
 
@@ -377,6 +381,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
   # --- Visitor Logic: Types ---
 
+  @override
   def visit_Annotation(self, node: cst.Annotation) -> bool | None:
     """Enter a lexical type annotation context via `push_lexical_env`.
 
@@ -390,6 +395,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, in_annotation=True))
     return True
 
+  @override
   def leave_Annotation(self, original_node: cst.Annotation, updated_node: cst.Annotation) -> cst.Annotation:
     """Pop lexical type annotation context symmetrically.
 
@@ -404,6 +410,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     self.context.pop_lexical_env()
     return updated_node
 
+  @override
   def visit_Attribute(self, node: cst.Attribute) -> bool | None:
     """Track entry into an Attribute chain.
 
@@ -416,6 +423,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     self._attribute_depth += 1
     return True
 
+  @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.BaseExpression:
     """Rewrite type names if inside a type annotation.
 
@@ -438,6 +446,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
           return self._create_dotted_name(mapping["api"])
     return updated_node
 
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Rewrite dotted type attributes (e.g. torch.Tensor) if inside an annotation.
 
@@ -468,6 +477,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
   # --- Visitor Logic: Imports ---
 
+  @override
   def visit_Import(self, node: cst.Import) -> bool | None:
     """Capture module imports and aliases into context alias map.
 
@@ -487,6 +497,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         self.context.alias_map[root] = root
     return False
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> bool | None:
     """Capture from-import aliases into context alias map.
 
@@ -508,6 +519,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
   # --- Visitor Logic: Classes ---
 
+  @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
     """Detect `Module` inheritance and push a symmetric `LexicalRewriteEnv` frame.
 
@@ -552,6 +564,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     )
     return True
 
+  @override
   def leave_ClassDef(
     self, original_node: cst.ClassDef, updated_node: cst.ClassDef
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
@@ -598,6 +611,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
   # --- Visitor Logic: Functions ---
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Push local function context onto signature and scope stacks.
 
@@ -697,6 +711,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
 
     return self._ensure_super_init(updated_node) if traits.requires_super_init else self._strip_super_init(updated_node)
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
     """Apply signature transformations, renaming, and body injections when leaving functions.
 

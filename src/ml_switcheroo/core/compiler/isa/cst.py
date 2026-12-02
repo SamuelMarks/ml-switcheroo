@@ -3,12 +3,16 @@
 import typing
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
 
 from ml_switcheroo.core.cst.base import (
   CstFieldValue as CstFieldValue,
 )
 from ml_switcheroo.core.cst.base import (
   CSTNode,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
 )
 from ml_switcheroo.core.cst.base import (
   Trivia as Trivia,
@@ -111,6 +115,7 @@ class IsaImmediate(IsaOperand):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the immediate value as literal text.
 
@@ -162,6 +167,7 @@ class IsaMemory(IsaOperand):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the memory reference operand to assembly syntax.
 
@@ -212,6 +218,7 @@ class IsaLabel(IsaNode):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the assembly label declaration to text.
 
@@ -260,6 +267,7 @@ class IsaComment(IsaNode):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the assembly comment line to text.
 
@@ -308,6 +316,7 @@ class IsaInstruction(IsaNode):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the assembly instruction and its comma-separated operands to text.
 
@@ -359,6 +368,7 @@ class IsaDirective(IsaNode):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the directive to its literal assembly text.
 
@@ -407,6 +417,7 @@ class IsaModule(IsaNode, typing.Generic[IsaStmtT]):
       **kwargs,
     )
 
+  @override
   def to_text(self) -> str:
     """Render the module statements and surrounding trivia to literal assembly text.
 
@@ -418,3 +429,27 @@ class IsaModule(IsaNode, typing.Generic[IsaStmtT]):
       res += stmt.to_text()
     res += self.trailing_trivia_text()
     return res
+
+
+ISA_NODE_ENDO_REWRITE: EndoRewrite[IsaNode] = make_cst_endo_rewrite(IsaNode)
+ISA_NODE_TEXT_FOLD: RecursiveFold[IsaNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_text())
+
+_IsaT = typing.TypeVar("_IsaT", bound=IsaNode)
+
+
+def canonicalize_isa_node(node: _IsaT, *, upper_case_opcode: bool = False) -> _IsaT:
+  """Canonicalize an ``IsaNode`` subtree (stripping trivia and normalizing instruction opcodes).
+
+  Args:
+      node: Root ``IsaNode`` subtree.
+      upper_case_opcode: Whether to normalize ``IsaInstruction.opcode`` to uppercase (else lowercase).
+
+  Returns:
+      Canonicalized ``_IsaT``.
+  """
+  stripped = canonicalize_cst_trivia(node)
+  if isinstance(stripped, IsaInstruction):
+    norm_opcode = stripped.opcode.upper() if upper_case_opcode else stripped.opcode.lower()
+    if norm_opcode != stripped.opcode:
+      return stripped.model_copy(update={"opcode": norm_opcode})
+  return stripped

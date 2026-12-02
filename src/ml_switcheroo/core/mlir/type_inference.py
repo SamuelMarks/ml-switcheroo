@@ -1,6 +1,7 @@
 """Static Type Inference Engine for MLIR Emitters."""
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.mlir.types import FloatType, IntegerType, MLIRType, TensorType
 
@@ -50,6 +51,7 @@ class TypeInferencePass(cst.CSTVisitor):
     self.env: dict[str, MLIRType] = initial_env or {}
     self.return_types: list[MLIRType] = []
 
+  @override
   def visit_Assign(self, node: cst.Assign) -> None:
     """Infer types for variable assignments.
 
@@ -64,6 +66,7 @@ class TypeInferencePass(cst.CSTVisitor):
       if isinstance(t, cst.Name):
         self.env[t.value] = inferred_type
 
+  @override
   def visit_Return(self, node: cst.Return) -> None:
     """Capture the return type.
 

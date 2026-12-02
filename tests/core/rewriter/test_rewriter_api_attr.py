@@ -20,7 +20,11 @@ def test_api_attr_mixin_branches() -> None:
   config = RuntimeConfig(source_framework="torch", target_framework="jax")
 
   class DummySemantics:
-    """Test double `DummySemantics` used in rewriter API attr tests."""
+    """Test double `DummySemantics` used in rewriter API attr tests.
+
+    Attributes:
+        framework_configs: Configured `typing.ClassVar[dict[str, RuntimeTensorOrValue]]` attribute on `DummySemantics`.
+    """
 
     framework_configs: typing.ClassVar[dict[str, RuntimeTensorOrValue]] = {}
     _key_origins: typing.ClassVar[dict[str, str]] = {"dummy_call": SemanticTier.NEURAL.value}

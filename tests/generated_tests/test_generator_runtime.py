@@ -4,6 +4,7 @@ import pathlib
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.generated_tests.generator import TestCaseGenerator
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -18,6 +19,7 @@ class MockRuntimeSemantics(SemanticsManager):
     self.framework_configs = {}
     self.data = {}
 
+  @override
   def get_test_template(self, fw: str) -> dict[str, str] | None:
     """Execute `get` to support get test template in generator runtime tests.
 
@@ -29,6 +31,7 @@ class MockRuntimeSemantics(SemanticsManager):
     """
     return self.test_templates.get(fw)
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

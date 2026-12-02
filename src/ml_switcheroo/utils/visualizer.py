@@ -14,6 +14,7 @@ import typing
 import uuid
 
 import libcst as cst
+from typing_extensions import override
 
 
 class MermaidGenerator(cst.CSTVisitor):
@@ -141,6 +142,7 @@ class MermaidGenerator(cst.CSTVisitor):
     except (cst.CSTValidationError, ValueError, TypeError, AttributeError, RuntimeError):
       return f"<{type(node).__name__}>"
 
+  @override
   def visit_Module(self, node: cst.Module) -> bool | None:
     """Visit Module root.
 
@@ -154,6 +156,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self.stack.append(uid)
     return True
 
+  @override
   def leave_Module(self, node: cst.Module) -> None:
     """Leave Module root.
 
@@ -163,6 +166,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
     """Visit Class Definitions.
 
@@ -176,6 +180,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self.stack.append(uid)
     return True
 
+  @override
   def leave_ClassDef(self, node: cst.ClassDef) -> None:
     """Leave Class Definitions.
 
@@ -185,6 +190,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Visit Function Definitions.
 
@@ -198,6 +204,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self.stack.append(uid)
     return True
 
+  @override
   def leave_FunctionDef(self, node: cst.FunctionDef) -> None:
     """Leave Function Definitions.
 
@@ -207,6 +214,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_Call(self, node: cst.Call) -> bool | None:
     """Visit Function Calls.
 
@@ -227,6 +235,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self.stack.append(uid)
     return True  # Visit args
 
+  @override
   def leave_Call(self, node: cst.Call) -> None:
     """Leave Function Calls.
 
@@ -236,6 +245,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_Arg(self, node: cst.Arg) -> bool | None:
     """Visit Arguments inside a Call.
 
@@ -268,6 +278,7 @@ class MermaidGenerator(cst.CSTVisitor):
 
     return not is_simple
 
+  @override
   def leave_Arg(self, node: cst.Arg) -> None:
     """Leave Arguments.
 
@@ -277,6 +288,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_Import(self, node: cst.Import) -> bool | None:
     """Visit Import statements (collapsing them into single nodes).
 
@@ -292,6 +304,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self._add_node(f"Import {', '.join(names)}", "impNode")
     return False
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> bool | None:
     """Visit From-Import statements (collapsed).
 
@@ -315,6 +328,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self._add_node(f"From {mod} Import {display_names}", "impNode")
     return False
 
+  @override
   def visit_Assign(self, node: cst.Assign) -> bool | None:
     """Visit Assignment statements.
 
@@ -328,6 +342,7 @@ class MermaidGenerator(cst.CSTVisitor):
     self.stack.append(uid)
     return True
 
+  @override
   def leave_Assign(self, node: cst.Assign) -> None:
     """Leave Assignment statements.
 
@@ -337,6 +352,7 @@ class MermaidGenerator(cst.CSTVisitor):
     if self.stack:
       self.stack.pop()
 
+  @override
   def visit_SimpleString(self, node: cst.SimpleString) -> bool | None:
     """Visit Strings to allow visualizing constant values directly in the graph.
 

@@ -5,6 +5,7 @@ import typing
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -41,6 +42,7 @@ class MockShapeSemantics(SemanticsManager):
     self.data["torch_nn_functional"] = {"variants": {"jax": {"api": "jax.nn"}}}
     self._reverse_index["torch.nn.functional"] = ("torch_nn_functional", self.data["torch_nn_functional"])
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -54,6 +56,7 @@ class MockShapeSemantics(SemanticsManager):
       return self._reverse_index[name]
     return None
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

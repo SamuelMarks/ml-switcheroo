@@ -31,6 +31,8 @@ def build_graph() -> sw_ir.LogicalGraph:
         name='SampleModel',
         nodes=nodes,
         edges=edges,
+        inputs=['x'],
+        outputs=[],
         mesh=mesh,
     )
 
@@ -41,6 +43,9 @@ def build_graph() -> sw_ir.LogicalGraph:
       "source": "x",
       "target": "relu1"
     }
+  ],
+  "inputs": [
+    "x"
   ],
   "name": "SampleModel",
   "nodes": [
@@ -66,5 +71,6 @@ def build_graph() -> sw_ir.LogicalGraph:
       "op_type": "Relu",
       "version": 1
     }
-  ]
+  ],
+  "outputs": []
 }

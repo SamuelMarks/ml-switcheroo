@@ -8,14 +8,33 @@ models and converting model weights between Keras and intermediate representatio
 
 import textwrap
 
+from ml_switcheroo.frameworks.dialect_contracts import (
+  KERAS_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+  SpatialLayout,
+)
+
 
 class KerasIOMixin:
-  """Mixin class providing Keras-specific IO, weight loading, and serialization capabilities.
+  """Mixin class providing Keras-specific IO and `FrontendDialectContract` (`NHWC`, `STATEFUL_OOP`)."""
 
-  This class implements helper methods for generating import statements,
-  handling model saving and loading syntax, and loading/saving checkpoint weights
-  specifically tailored for Keras (v3+) compatible models and HDF5 weight files.
-  """
+  @property
+  def default_spatial_layout(self) -> SpatialLayout:
+    """Return Keras's default convolution spatial layout (`SpatialLayout.NHWC`).
+
+    Returns:
+        `SpatialLayout.NHWC`.
+    """
+    return SpatialLayout.NHWC
+
+  @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.STATEFUL_OOP`) for Keras.
+
+    Returns:
+        `KERAS_DIALECT_CONTRACT`.
+    """
+    return KERAS_DIALECT_CONTRACT
 
   def get_serialization_imports(self) -> list[str]:
     """Return Python import statements required for Keras serialization operations.

@@ -47,88 +47,133 @@ def fuzzer() -> InputFuzzer:
   return InputFuzzer()
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
-def test_fuzzer_respects_dtype_int64(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fuzzer_respects_dtype_int64(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles fuzzer respects dtype int64 as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  constraints = {"x": {"dtype": "int64"}}
-  strats = fuzzer.build_strategies(["x"], constraints=constraints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  arr = inputs["x"]
-  assert isinstance(arr, np.ndarray)
-  assert arr.dtype == np.int64
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles fuzzer respects dtype int64 as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    constraints = {"x": {"dtype": "int64"}}
+    strats = fuzzer.build_strategies(["x"], constraints=constraints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    arr = inputs["x"]
+    assert isinstance(arr, np.ndarray)
+    assert arr.dtype == np.int64
+
+  (given(data=st.data()))(
+    (settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow]))(_impl)
+  )(fuzzer)
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
-def test_fuzzer_respects_dtype_float16(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fuzzer_respects_dtype_float16(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles fuzzer respects dtype float16 as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  constraints = {"x": {"dtype": "float16"}}
-  strats = fuzzer.build_strategies(["x"], constraints=constraints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  arr = inputs["x"]
-  assert isinstance(arr, np.ndarray)
-  assert arr.dtype == np.float16
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles fuzzer respects dtype float16 as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    constraints = {"x": {"dtype": "float16"}}
+    strats = fuzzer.build_strategies(["x"], constraints=constraints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    arr = inputs["x"]
+    assert isinstance(arr, np.ndarray)
+    assert arr.dtype == np.float16
+
+  (given(data=st.data()))(
+    (settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow]))(_impl)
+  )(fuzzer)
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
-def test_fuzzer_respects_dtype_bool(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fuzzer_respects_dtype_bool(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles fuzzer respects dtype bool as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  constraints = {"mask": {"dtype": "bool"}}
-  strats = fuzzer.build_strategies(["mask"], constraints=constraints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  arr = inputs["mask"]
-  assert isinstance(arr, np.ndarray)
-  assert arr.dtype == np.bool_
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles fuzzer respects dtype bool as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    constraints = {"mask": {"dtype": "bool"}}
+    strats = fuzzer.build_strategies(["mask"], constraints=constraints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    arr = inputs["mask"]
+    assert isinstance(arr, np.ndarray)
+    assert arr.dtype == np.bool_
+
+  (given(data=st.data()))(
+    (settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow]))(_impl)
+  )(fuzzer)
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
-def test_fuzzer_dtype_priority_over_heuristic(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fuzzer_dtype_priority_over_heuristic(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles fuzzer dtype priority over heuristic as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  constraints = {"mask": {"dtype": "float32"}}
-  strats = fuzzer.build_strategies(["mask"], constraints=constraints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  arr = inputs["mask"]
-  assert isinstance(arr, np.ndarray)
-  assert arr.dtype == np.float32
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles fuzzer dtype priority over heuristic as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    constraints = {"mask": {"dtype": "float32"}}
+    strats = fuzzer.build_strategies(["mask"], constraints=constraints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    arr = inputs["mask"]
+    assert isinstance(arr, np.ndarray)
+    assert arr.dtype == np.float32
+
+  (given(data=st.data()))(
+    (settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow]))(_impl)
+  )(fuzzer)
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow])
-def test_fuzzer_dtype_with_symbolic_shape(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fuzzer_dtype_with_symbolic_shape(fuzzer: InputFuzzer) -> None:
   """Verify `given` returns `1` for fuzzer dtype with symbolic shape.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints: dict[str, str] = {"x": "Array['N']"}
-  constraints = {"x": {"dtype": "int32"}}
-  strats = fuzzer.build_strategies(["x"], hints=hints, constraints=constraints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  arr = inputs["x"]
-  assert isinstance(arr, np.ndarray)
-  assert arr.dtype == np.int32
-  assert len(arr.shape) == 1
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` returns `1` for fuzzer dtype with symbolic shape.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints: dict[str, str] = {"x": "Array['N']"}
+    constraints = {"x": {"dtype": "int32"}}
+    strats = fuzzer.build_strategies(["x"], hints=hints, constraints=constraints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    arr = inputs["x"]
+    assert isinstance(arr, np.ndarray)
+    assert arr.dtype == np.int32
+    assert len(arr.shape) == 1
+
+  (given(data=st.data()))(
+    (settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture, HealthCheck.too_slow]))(_impl)
+  )(fuzzer)

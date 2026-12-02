@@ -9,9 +9,10 @@ import re
 import typing
 from dataclasses import dataclass
 
-from lark import Lark, Transformer, Tree, v_args
+from lark import Lark, Transformer, Tree
 from lark.exceptions import LarkError
 from lark.lexer import Lexer, Token
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.isa.cst import (
   IsaComment,
@@ -68,6 +69,7 @@ class LexerTextProtocol(typing.Protocol):
 class IsaTextInputProtocol(typing.Protocol):
   """Protocol for Lark lexer/parser inputs and parse-tree nodes convertible to ``str``."""
 
+  @override
   def __str__(self) -> str:
     """Return string representation.
 
@@ -143,6 +145,7 @@ class IsaLexer(Lexer, typing.Generic[TokenT]):
     """
     raise NotImplementedError
 
+  @override
   def lex(
     self,
     lexer_state: IsaTextInputProtocol,
@@ -364,7 +367,6 @@ class IsaTransformerBase(
     """
     raise NotImplementedError
 
-  @v_args(inline=False)
   def module(self, children: typing.Sequence[IsaChild]) -> ModT:
     """Transform the top-level ``module`` grammar production.
 
@@ -395,7 +397,6 @@ class IsaTransformerBase(
           leading.extend(eof_trivia)
     return self._create_module(stmts, leading)
 
-  @v_args(inline=False)
   def comment_stmt(self, children: typing.Sequence[IsaChild]) -> CommentT:
     """Transform a ``COMMENT`` token into a dialect comment CST node.
 
@@ -409,7 +410,6 @@ class IsaTransformerBase(
     text = raw_text.strip() if self.STRIP_COMMENT_TEXT else raw_text
     return self._create_comment(text, get_trivia(children[0]))
 
-  @v_args(inline=False)
   def directive(self, children: typing.Sequence[IsaChild]) -> DirectiveT:
     """Transform an assembler directive and its parameter list into a directive CST node.
 
@@ -440,7 +440,6 @@ class IsaTransformerBase(
         params.append(str(param_list))
     return self._create_directive(name, params, get_trivia(children[0]))
 
-  @v_args(inline=False)
   def param_list(self, children: list[IsaChild]) -> list[IsaChild]:
     """Pass through parsed directive parameter elements.
 
@@ -452,7 +451,6 @@ class IsaTransformerBase(
     """
     return children
 
-  @v_args(inline=False)
   def label(self, children: typing.Sequence[IsaChild]) -> LabelT:
     """Transform a label declaration into a dialect label CST node.
 
@@ -464,7 +462,6 @@ class IsaTransformerBase(
     """
     return self._create_label(tok_val(children[0]), get_trivia(children[0]))
 
-  @v_args(inline=False)
   def operands(self, children: typing.Sequence[IsaChild]) -> list[OpT]:
     """Collect operand CST nodes while attaching ``COMMA`` separator trivia to following operands.
 

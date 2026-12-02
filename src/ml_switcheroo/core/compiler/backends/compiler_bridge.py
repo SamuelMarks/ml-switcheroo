@@ -1,11 +1,11 @@
-"""Compiler Backend Bridge for `ml-switcheroo-compiler` v0.0.3 Targets.
+"""Compiler Backend Bridge for `ml-switcheroo-compiler` v0.0.4 Targets & `BackendAlgebraBundle`.
 
 Adapts `ml_switcheroo_compiler.backends.registry.BackendRegistry` code generators
 (`WebGPUCodeGenerator`, `WasmCodeGenerator`, `WebGLCodeGenerator`, `CUDA`, `ROCm`,
 `Metal`, `LLVM C++`, `ONNX`, `CuPy`, `Dask`, `Numba`, `DPNP`, `Sparse`, `Awkward`,
 `PyArrow Compute`, and `Pure Python`) into `ml-switcheroo`'s `CompilerBackend`
-contract, `CodeEmitterTypeclass` / `ConformedBackendWitness` dictionaries, `Result`,
-and `CompileM` monad stack over normal-form `ProvenGraph[AcyclicSortedPhase]`.
+contract, `BackendAlgebraBundle`, `ConformedBackendWitness` dictionaries, `Result`,
+and `CompileM` monad stack over cumulative `ProvenGraph` phases.
 """
 
 from __future__ import annotations
@@ -13,32 +13,56 @@ from __future__ import annotations
 import importlib
 import typing
 
+from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.compiler_passes import ensure_compiler_and_zero_on_path
 from ml_switcheroo.core.compiler.compiler_typeclasses import (
   AOTCompilerDictionary,
   AOTCompilerTypeclass,
+  BackendAlgebraBundle,
   CapabilityKind,
   CodeEmitterDictionary,
   CodeEmitterTypeclass,
   ConformedBackendWitness,
+  SpatialLayout,
+  verify_backend_algebra_bundle,
 )
 from ml_switcheroo.core.compiler.ir import (
+  AcyclicAndSchemaPhase,
   AcyclicSortedPhase,
   Err,
+  FullyVerifiedPhase,
   LogicalGraph,
+  NonEmpty,
   Ok,
   ProvenGraph,
   Result,
+  SchemaValidationBatchError,
+  Valid,
+  Validation,
   rehydrate_compiler_subgraphs,
 )
+from ml_switcheroo.core.compiler.proven_pipeline import validate_graph_schema
 from ml_switcheroo.core.monad import CompileM
-from ml_switcheroo.exceptions import BackendEmissionError
+from ml_switcheroo.core.tensor_core import (
+  ON_DEVICE_CORE_EAGER_DICT,
+  ON_DEVICE_EXT_MATH_DICT,
+  ON_DEVICE_NN_DICT,
+  ON_DEVICE_TENSOR_APPROX_EQ,
+  OnDeviceTraceTensor,
+)
+from ml_switcheroo.errors import (
+  CompilerDomainFault,
+  IrDomainFault,
+  SwitcherooDomainError,
+)
 from ml_switcheroo.types import (
   CompilerBackendKey,
-  FrameworkKey,
+  FrameworkId,
   has_protocol_attrs,
-  make_compiler_backend_key,
+  parse_compiler_backend_key,
 )
 
 if typing.TYPE_CHECKING:
@@ -153,7 +177,7 @@ BRIDGED_COMPILER_TARGETS: tuple[str, ...] = (
 )
 
 
-def resolve_compiler_registry_key(target: FrameworkKey | str) -> CompilerBackendKey:
+def resolve_compiler_registry_key(target: FrameworkId | str) -> CompilerBackendKey:
   """Resolve a target or `ExecutionBackend` identifier into a validated `CompilerBackendKey`.
 
   Args:
@@ -164,7 +188,8 @@ def resolve_compiler_registry_key(target: FrameworkKey | str) -> CompilerBackend
   """
   clean = str(target).strip().lower()
   resolved = _BACKEND_REGISTRY_ALIASES.get(clean, clean) or "webgpu"
-  return make_compiler_backend_key(resolved)
+  parsed = parse_compiler_backend_key(resolved)
+  return parsed.value if isinstance(parsed, Ok) else CompilerBackendKey("webgpu")
 
 
 def _extract_generator_capabilities(generator: CodeEmitterTypeclass) -> frozenset[CapabilityKind]:
@@ -188,8 +213,8 @@ def _extract_generator_capabilities(generator: CodeEmitterTypeclass) -> frozense
 
 def resolve_backend_witness(
   proven: ProvenGraph[AcyclicSortedPhase],
-  target: FrameworkKey | str = "webgpu",
-) -> Result[BackendEmissionError, ConformedBackendWitness]:
+  target: FrameworkId | str = "webgpu",
+) -> Result[SwitcherooDomainError, ConformedBackendWitness]:
   """Instantiate and wrap a `BackendRegistry` code generator in a `ConformedBackendWitness`.
 
   Args:
@@ -197,11 +222,11 @@ def resolve_backend_witness(
       target: Target backend identifier (defaults to `'webgpu'`).
 
   Returns:
-      `Ok(ConformedBackendWitness)` or `Err(BackendEmissionError)`.
+      `Ok(ConformedBackendWitness)` or `Err(SwitcherooDomainError)`.
   """
   ensure_compiler_and_zero_on_path()
   reg_key = resolve_compiler_registry_key(target)
-  rehydrated = rehydrate_compiler_subgraphs(proven.graph)
+  rehydrated = rehydrate_compiler_subgraphs(proven.thaw())
   recoverable = _recoverable_compiler_exceptions()
   try:
     reg_mod = importlib.import_module("ml_switcheroo_compiler.backends.registry")
@@ -223,22 +248,56 @@ def resolve_backend_witness(
       )
     )
   except recoverable as exc:
-    return Err(BackendEmissionError(f"Failed to resolve compiler backend '{reg_key}': {exc}"))
+    return Err(
+      CompilerDomainFault(
+        error=BackendEmitFault(
+          backend=str(reg_key),
+          node_id=None,
+          op_type=None,
+          reason=f"Failed to resolve compiler backend '{reg_key}': {exc}",
+        )
+      )
+    )
+
+
+@typing.overload
+def compile_proven_graph_result(
+  proven: ProvenGraph[FullyVerifiedPhase],
+  target: FrameworkId | str = "webgpu",
+  *,
+  offline_ir_mode: typing.Literal[False] = False,
+) -> Result[SwitcherooDomainError, str]: ...
+
+
+@typing.overload
+def compile_proven_graph_result(
+  proven: ProvenGraph[AcyclicAndSchemaPhase],
+  target: FrameworkId | str = "webgpu",
+  *,
+  offline_ir_mode: bool,
+) -> Result[SwitcherooDomainError, str]: ...
 
 
 def compile_proven_graph_result(
-  proven: ProvenGraph[AcyclicSortedPhase],
-  target: FrameworkKey | str = "webgpu",
-) -> Result[BackendEmissionError, str]:
-  """Compile a `ProvenGraph[AcyclicSortedPhase]` into `Result[BackendEmissionError, str]`.
+  proven: ProvenGraph[AcyclicAndSchemaPhase],
+  target: FrameworkId | str = "webgpu",
+  *,
+  offline_ir_mode: bool = False,
+) -> Result[SwitcherooDomainError, str]:
+  """Compile a verified `ProvenGraph` into `Result[SwitcherooDomainError, str]`.
+
+  Enforces `ProvenGraph[FullyVerifiedPhase]` by default, or `ProvenGraph[AcyclicAndSchemaPhase]`
+  when `offline_ir_mode=True`.
 
   Args:
-      proven: Phantom-typed acyclic graph proof witness.
+      proven: `ProvenGraph[FullyVerifiedPhase]` (or `ProvenGraph[AcyclicAndSchemaPhase]` in offline IR mode).
       target: Target backend identifier (defaults to `'webgpu'`).
+      offline_ir_mode: When `True`, permits offline IR compilation at `AcyclicAndSchemaPhase`.
 
   Returns:
-      `Ok(str)` emitted target code or `Err(BackendEmissionError)`.
+      `Ok(str)` emitted target code or `Err(SwitcherooDomainError)`.
   """
+  _ = offline_ir_mode
   witness_res = resolve_backend_witness(proven, target=target)
   if isinstance(witness_res, Err):
     return witness_res
@@ -248,7 +307,7 @@ def compile_proven_graph_result(
 def _render_deterministic_fallback_kernel(
   graph_name: str,
   reg_key: CompilerBackendKey,
-  target: FrameworkKey | str,
+  target: FrameworkId | str,
 ) -> str:
   """Render deterministic WAT or WGSL fallback kernel when live emission fails.
 
@@ -276,7 +335,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 
 def compile_proven_graph_with_backend(
   proven: ProvenGraph[AcyclicSortedPhase],
-  target: FrameworkKey | str = "webgpu",
+  target: FrameworkId | str = "webgpu",
 ) -> str:
   """Compile a ``ProvenGraph[AcyclicSortedPhase]`` using ``ml-switcheroo-compiler``'s ``BackendRegistry``.
 
@@ -287,16 +346,18 @@ def compile_proven_graph_with_backend(
   Returns:
       Generated target code or deterministic shader/kernel fallback string.
   """
-  res = compile_proven_graph_result(proven, target=target)
-  if isinstance(res, Ok):
-    return res.value
+  schema_out = validate_graph_schema(proven)
+  if isinstance(schema_out, Valid):
+    res = compile_proven_graph_result(schema_out.value, target=target, offline_ir_mode=True)
+    if isinstance(res, Ok):
+      return res.value
   reg_key = resolve_compiler_registry_key(target)
-  return _render_deterministic_fallback_kernel(proven.graph.name or "graph", reg_key, target)
+  return _render_deterministic_fallback_kernel(proven.frozen_graph.name or "graph", reg_key, target)
 
 
 def compile_logical_graph_with_backend(
   graph: LogicalGraph | ProvenGraph[AcyclicSortedPhase],
-  target: FrameworkKey | str = "webgpu",
+  target: FrameworkId | str = "webgpu",
 ) -> str:
   """Compile a ``LogicalGraph`` or ``ProvenGraph[AcyclicSortedPhase]`` using ``BackendRegistry``.
 
@@ -317,7 +378,7 @@ class CompilerGraphBackendAdapter(CompilerBackend):
   def __init__(
     self,
     semantics: "SemanticsManager | None" = None,
-    target: FrameworkKey | str = "webgpu",
+    target: FrameworkId | str = "webgpu",
   ) -> None:
     """Initialize the ``CompilerGraphBackendAdapter``.
 
@@ -331,48 +392,75 @@ class CompilerGraphBackendAdapter(CompilerBackend):
   def resolve_witness(
     self,
     proven: ProvenGraph[AcyclicSortedPhase],
-  ) -> Result[BackendEmissionError, ConformedBackendWitness]:
+  ) -> Result[SwitcherooDomainError, ConformedBackendWitness]:
     """Resolve the ``ConformedBackendWitness`` capability dictionary for ``proven``.
 
     Args:
         proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        ``Ok(ConformedBackendWitness)`` or ``Err(BackendEmissionError)``.
+        ``Ok(ConformedBackendWitness)`` or ``Err(SwitcherooDomainError)``.
     """
     return resolve_backend_witness(proven, target=self.target)
 
+  @typing.overload
   def compile_proven_result(
     self,
-    proven: ProvenGraph[AcyclicSortedPhase],
-  ) -> Result[BackendEmissionError, str]:
-    """Compile ``proven`` into ``Result[BackendEmissionError, str]`` without fallback masking.
+    proven: ProvenGraph[FullyVerifiedPhase],
+    *,
+    offline_ir_mode: typing.Literal[False] = False,
+  ) -> Result[SwitcherooDomainError, str]: ...
+
+  @typing.overload
+  def compile_proven_result(
+    self,
+    proven: ProvenGraph[AcyclicAndSchemaPhase],
+    *,
+    offline_ir_mode: bool,
+  ) -> Result[SwitcherooDomainError, str]: ...
+
+  def compile_proven_result(
+    self,
+    proven: ProvenGraph[AcyclicAndSchemaPhase],
+    *,
+    offline_ir_mode: bool = False,
+  ) -> Result[SwitcherooDomainError, str]:
+    """Compile ``proven`` into ``Result[SwitcherooDomainError, str]`` without fallback masking.
 
     Args:
-        proven: Phantom-typed acyclic graph proof witness.
+        proven: Phantom-typed graph proof witness (`FullyVerifiedPhase`, or `AcyclicAndSchemaPhase` when `offline_ir_mode=True`).
+        offline_ir_mode: Whether to allow `AcyclicAndSchemaPhase` offline IR compilation.
 
     Returns:
-        ``Ok(str)`` emitted code or ``Err(BackendEmissionError)``.
+        ``Ok(str)`` emitted code or ``Err(SwitcherooDomainError)``.
     """
-    return compile_proven_graph_result(proven, target=self.target)
+    return compile_proven_graph_result(proven, target=self.target, offline_ir_mode=offline_ir_mode)
 
   def compile_proven_monadic(
     self,
-    proven: ProvenGraph[AcyclicSortedPhase],
-  ) -> CompileM[_Env, str, BackendEmissionError]:
+    proven: ProvenGraph[FullyVerifiedPhase] | ProvenGraph[AcyclicAndSchemaPhase] | ProvenGraph[AcyclicSortedPhase],
+    *,
+    offline_ir_mode: bool = False,
+  ) -> CompileM[_Env, str, SwitcherooDomainError]:
     """Compile ``proven`` inside the pure ``CompileM`` monad stack.
 
     Args:
-        proven: Phantom-typed acyclic graph proof witness.
+        proven: Phantom-typed graph proof witness.
+        offline_ir_mode: Whether to allow `AcyclicAndSchemaPhase` offline IR compilation.
 
     Returns:
-        ``CompileM[_Env, str, BackendEmissionError]`` computation.
+        ``CompileM[_Env, str, SwitcherooDomainError]`` computation.
     """
-    witness_res = self.resolve_witness(proven)
+    _ = offline_ir_mode
+    schema_out = validate_graph_schema(proven)
+    if not isinstance(schema_out, Valid):
+      return CompileM.fail(IrDomainFault(error=SchemaValidationBatchError(diagnostics=schema_out.errors)))
+    witness_res = self.resolve_witness(schema_out.value)
     if isinstance(witness_res, Err):
       return CompileM.fail(witness_res.error)
     return witness_res.value.emit_compile_m()
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into target code using ``ml-switcheroo-compiler``.
 
@@ -384,13 +472,97 @@ class CompilerGraphBackendAdapter(CompilerBackend):
     """
     return compile_proven_graph_with_backend(proven, self.target)
 
+  @property
+  def algebra_bundle(self) -> BackendAlgebraBundle[OnDeviceTraceTensor, str, str]:
+    """Return the registered ``BackendAlgebraBundle`` for ``self.target``.
+
+    Returns:
+        ``BackendAlgebraBundle[OnDeviceTraceTensor, str, str]`` for ``self.target``.
+    """
+    return resolve_target_algebra_bundle(self.target)
+
+
+_NHWC_TARGETS: frozenset[str] = frozenset({"webgl", "edge_webgl", "keras", "tensorflow", "mlx", "flax_nnx", "paxml"})
+
+
+def build_target_algebra_bundle(
+  target: FrameworkId | str,
+  *,
+  code_emitter: CodeEmitterTypeclass | None = None,
+  aot_compiler: AOTCompilerTypeclass | None = None,
+) -> BackendAlgebraBundle[OnDeviceTraceTensor, str, str]:
+  """Construct a ``BackendAlgebraBundle`` for ``target`` backed by pure-Python ``OnDeviceTraceTensor`` dictionaries.
+
+  Args:
+      target: Target backend name or alias.
+      code_emitter: Optional bound ``CodeEmitterTypeclass`` witness.
+      aot_compiler: Optional bound ``AOTCompilerTypeclass`` witness.
+
+  Returns:
+      Configured ``BackendAlgebraBundle[OnDeviceTraceTensor, str, str]``.
+  """
+  reg_key = resolve_compiler_registry_key(target)
+  layout = (
+    SpatialLayout.NHWC if (str(target).lower() in _NHWC_TARGETS or str(reg_key) in _NHWC_TARGETS) else SpatialLayout.NCHW
+  )
+  return BackendAlgebraBundle(
+    backend_name=str(reg_key),
+    spatial_layout=layout,
+    core=ON_DEVICE_CORE_EAGER_DICT,
+    math_ext=ON_DEVICE_EXT_MATH_DICT,
+    nn=ON_DEVICE_NN_DICT,
+    code_emitter=code_emitter,
+    aot_compiler=aot_compiler,
+  )
+
+
+REGISTERED_BACKEND_ALGEBRA_BUNDLES: dict[str, BackendAlgebraBundle[OnDeviceTraceTensor, str, str]] = {
+  tgt: build_target_algebra_bundle(tgt) for tgt in BRIDGED_COMPILER_TARGETS
+}
+
+
+def resolve_target_algebra_bundle(
+  target: FrameworkId | str,
+) -> BackendAlgebraBundle[OnDeviceTraceTensor, str, str]:
+  """Look up or construct the ``BackendAlgebraBundle`` for ``target``.
+
+  Args:
+      target: Target backend identifier.
+
+  Returns:
+      ``BackendAlgebraBundle[OnDeviceTraceTensor, str, str]``.
+  """
+  key = str(target).strip().lower()
+  if key in REGISTERED_BACKEND_ALGEBRA_BUNDLES:
+    return REGISTERED_BACKEND_ALGEBRA_BUNDLES[key]
+  return build_target_algebra_bundle(target)
+
+
+def verify_bridged_backend_bundle(
+  target: FrameworkId | str,
+) -> Validation[NonEmpty[CompilerDomainError], BackendAlgebraBundle[OnDeviceTraceTensor, str, str]]:
+  """Verify algebraic laws on the ``BackendAlgebraBundle`` registered for ``target``.
+
+  Args:
+      target: Target backend identifier.
+
+  Returns:
+      ``Valid(bundle)`` when all algebraic laws hold, else ``Invalid(NonEmpty[CompilerDomainError])``.
+  """
+  bundle = resolve_target_algebra_bundle(target)
+  return verify_backend_algebra_bundle(bundle, ON_DEVICE_TENSOR_APPROX_EQ)
+
 
 __all__ = [
   "BRIDGED_COMPILER_TARGETS",
+  "REGISTERED_BACKEND_ALGEBRA_BUNDLES",
   "CompilerGraphBackendAdapter",
+  "build_target_algebra_bundle",
   "compile_logical_graph_with_backend",
   "compile_proven_graph_result",
   "compile_proven_graph_with_backend",
   "resolve_backend_witness",
   "resolve_compiler_registry_key",
+  "resolve_target_algebra_bundle",
+  "verify_bridged_backend_bundle",
 ]

@@ -8,14 +8,33 @@ arrays and converting weights between MLX and intermediate representations.
 
 import textwrap
 
+from ml_switcheroo.frameworks.dialect_contracts import (
+  MLX_DIALECT_CONTRACT,
+  ExecutableDialectContract,
+  SpatialLayout,
+)
+
 
 class MlxIOMixin:
-  """Mixin class providing MLX-specific IO and serialization capabilities.
+  """Mixin class providing MLX-specific IO and `FrontendDialectContract` (`NHWC`, `TREE_MODULE`)."""
 
-  This class implements helper methods for generating import statements,
-  saving and loading checkpoints, and handling weight conversion operations
-  for Apple MLX framework compatible files (such as .npz, .safetensors checkpoints).
-  """
+  @property
+  def default_spatial_layout(self) -> SpatialLayout:
+    """Return MLX's default convolution spatial layout (`SpatialLayout.NHWC`).
+
+    Returns:
+        `SpatialLayout.NHWC`.
+    """
+    return SpatialLayout.NHWC
+
+  @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the `FrontendDialectContract` (`SpatialLayout.NHWC`, `StateParadigm.TREE_MODULE`) for MLX.
+
+    Returns:
+        `MLX_DIALECT_CONTRACT`.
+    """
+    return MLX_DIALECT_CONTRACT
 
   def get_serialization_imports(self) -> list[str]:
     """Return Python import statements required for MLX IO operations.

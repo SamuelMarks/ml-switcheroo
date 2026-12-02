@@ -1,10 +1,13 @@
-"""Haskell-Inspired Typeclass Conformance Layer for `ml-switcheroo-compiler` v0.0.3.
+"""Haskell-Inspired Typeclass Conformance Layer for `ml-switcheroo-compiler` v0.0.4.
 
-Conforms `ml_switcheroo_compiler` v0.0.3 algebraic witnesses, capability protocols,
-phase-indexed Kleisli passes, tangent monoids, Reader-style typeclass evaluators,
-and bidirectional wire `Codec`s into `ml-switcheroo`'s zero-cost `NewType`s
-(`CompilerBackendKey`, `PassName`, `NodeId`), `MLSwitcherooError` domain error
-hierarchy, normal-form `ProvenGraph[Phase]` proofs, and pure `CompileM` monad stack.
+Conforms `ml_switcheroo_compiler` v0.0.4 algebraic witnesses, capability protocols,
+phase-indexed Kleisli passes (`Result[CompilerDomainError, ProvenGraph[Phase]]`),
+cumulative phantom proofs (`AcyclicSortedPhase -> AcyclicAndSchemaPhase ->
+AcyclicSchemaShardingPhase -> FullyVerifiedPhase`), `PyTreeNodeTypeclass` container
+witnesses, tangent monoids, Reader-style typeclass evaluators, and bidirectional
+wire `Codec`s into `ml-switcheroo`'s validated `NewType`s (`CompilerBackendKey`,
+`PassName`, `NodeId`), `SwitcherooDomainError` algebraic error sum type, and pure
+`CompileM` monad stack.
 """
 
 from __future__ import annotations
@@ -15,6 +18,18 @@ import typing
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 
+from ml_switcheroo_compiler.backends.op_adt import (
+  CanonicalOp as CanonicalOp,
+)
+from ml_switcheroo_compiler.backends.op_adt import (
+  OpEvalDictionaries as OpEvalDictionaries,
+)
+from ml_switcheroo_compiler.backends.op_adt import (
+  evaluate_canonical_op as evaluate_canonical_op,
+)
+from ml_switcheroo_compiler.backends.op_adt import (
+  parse_node_to_canonical_op as parse_node_to_canonical_op,
+)
 from ml_switcheroo_compiler.backends.typeclasses import (
   AOTCompilerDictionary as AOTCompilerDictionary,
 )
@@ -43,6 +58,9 @@ from ml_switcheroo_compiler.backends.typeclasses import (
   MinimalCoreEagerPrimitives as MinimalCoreEagerPrimitives,
 )
 from ml_switcheroo_compiler.backends.typeclasses import (
+  VariadicCallableProtocol as VariadicCallableProtocol,
+)
+from ml_switcheroo_compiler.backends.typeclasses import (
   derive_core_eager_dictionary as derive_core_eager_dictionary,
 )
 from ml_switcheroo_compiler.backends.typeclasses import (
@@ -51,7 +69,21 @@ from ml_switcheroo_compiler.backends.typeclasses import (
 from ml_switcheroo_compiler.backends.typeclasses import (
   verify_core_eager_typeclass as verify_core_eager_typeclass,
 )
-from ml_switcheroo_compiler.core.errors import CompilerError
+from ml_switcheroo_compiler.contracts.backend_algebra import (
+  BackendAlgebraBundle as BackendAlgebraBundle,
+)
+from ml_switcheroo_compiler.contracts.backend_algebra import (
+  verify_backend_algebra_bundle as verify_backend_algebra_bundle,
+)
+from ml_switcheroo_compiler.contracts.frontend_dialect import SpatialLayout as SpatialLayout
+from ml_switcheroo_compiler.core.errors import (
+  ArchiveCodecFault,
+  BackendEmitFault,
+  CompilerDomainError,
+  CompilerError,
+  IrUpstreamFault,
+  PassExecutionFault,
+)
 from ml_switcheroo_compiler.core.tensor import Tensor
 from ml_switcheroo_compiler.grad.typeclasses import (
   SCALAR_TANGENT_EQ as SCALAR_TANGENT_EQ,
@@ -138,82 +170,96 @@ from ml_switcheroo_compiler.transforms.typeclasses import (
   fixpoint_endo_pass as _raw_fixpoint_endo_pass,
 )
 from ml_switcheroo_compiler.transforms.typeclasses import (
-  fold_graph_monoid as fold_graph_monoid,
+  fold_logical_graph as fold_logical_graph,
 )
 from ml_switcheroo_compiler.transforms.typeclasses import (
   prove_full_graph_pipeline as _raw_prove_full_graph_pipeline,
 )
 from ml_switcheroo_compiler.transforms.typeclasses import (
-  rewrite_graph_recursive as rewrite_graph_recursive,
+  rewrite_logical_graph_bottom_up as rewrite_logical_graph_bottom_up,
+)
+from ml_switcheroo_compiler.tree_util import (
+  AuxData,
+  PyTree,
+  PyTreeNodeTypeclass,
+  is_registered_pytree_node,
+  register_pytree_node,
+  tree_flatten,
+  tree_unflatten,
+  tree_unflatten_result,
 )
 from ml_switcheroo_ir.validation.grounding import SnapshotManifestType
 
 from ml_switcheroo.core.compiler.ir import (
+  AcyclicAndSchemaPhase,
+  AcyclicSchemaShardingPhase,
   AcyclicSortedPhase,
   Codec,
   CodecError,
   Endo,
   Eq,
   Err,
+  FullyVerifiedPhase,
   GraphTransformPass,
-  GroundedPhase,
   LogicalGraph,
   LogicalNode,
   Ok,
-  PassExecutionError,
   Pretty,
   ProvenGraph,
   Result,
-  SchemaValidPhase,
-  ShardingValidPhase,
   canonicalize_compiler_graph,
   rehydrate_compiler_subgraphs,
   run_proven_graph_pass,
 )
-from ml_switcheroo.core.compiler.proven_pipeline import SnapshotGroundingError
 from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
 from ml_switcheroo.core.monad import CompileM, CompileStepResult, DiagnosticLog
 from ml_switcheroo.core.tracer import TraceEvent, TraceEventType
-from ml_switcheroo.exceptions import (
-  BackendEmissionError,
-  CompilerCodecError,
-  CompilerPassError,
-  MLSwitcherooError,
+from ml_switcheroo.errors import (
+  CompilerDomainFault,
+  IrDomainFault,
+  SwitcherooDomainError,
+  format_switcheroo_error,
 )
+from ml_switcheroo.exceptions import MLSwitcherooError
 from ml_switcheroo.types import (
   CompilerBackendKey,
   NodeId,
   PassName,
-  make_node_id,
-  make_pass_name,
+  parse_node_id,
+  parse_pass_name,
 )
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor
 
 _P1 = typing.TypeVar("_P1")
 _P2 = typing.TypeVar("_P2")
 _P3 = typing.TypeVar("_P3")
-_E = typing.TypeVar("_E", bound=MLSwitcherooError)
+_E = typing.TypeVar("_E")
 _Env = typing.TypeVar("_Env")
 _TensorT = typing.TypeVar("_TensorT")
+_NodeT = typing.TypeVar("_NodeT")
 _WireT = typing.TypeVar("_WireT")
 _ValT = typing.TypeVar("_ValT")
 
-HostOperand: typing.TypeAlias = float | int | bool | str | Sequence["HostOperand"] | None
-GroundingManifestArg: typing.TypeAlias = SnapshotManifestType
+HostOperand: typing.TypeAlias = Tensor | float | int | bool | str | Sequence["HostOperand"] | None
+GroundingManifestArg: typing.TypeAlias = SnapshotManifestType | str | None
 
 
-class VariadicCallableProtocol(typing.Protocol):
-  """Structural protocol for ahead-of-time compiled backend callables."""
+def _coerce_pass_name(raw: PassName | str) -> PassName:
+  """Normalize `raw` into a validated `PassName` without raising.
 
-  def __call__(self, *args: HostOperand, **kwargs: HostOperand) -> HostOperand:
-    """Invoke compiled AOT kernel or graph callable.
+  Args:
+      raw: Candidate `PassName` or string identifier.
 
-    Args:
-        *args: Positional host operands.
-        **kwargs: Keyword host operands.
-
-    Returns:
-        Evaluated host operand result.
-    """
+  Returns:
+      Validated `PassName` token.
+  """
+  sanitized = "".join(ch if not ch.isspace() else "_" for ch in str(raw).strip())
+  parsed = parse_pass_name(sanitized)
+  if isinstance(parsed, Ok):
+    return parsed.value
+  return PassName("anonymous_pass")
 
 
 def _conformed_node_eq(lhs: LogicalNode, rhs: LogicalNode) -> bool:
@@ -270,19 +316,12 @@ def conformed_fixpoint_endo_pass(
 ) -> Endo[LogicalGraph]:
   """Lift a ``LogicalGraph`` endomorphism into a normal-form fixed-point ``Endo[LogicalGraph]``.
 
-  Rehydrates subgraphs before each ``step`` invocation and canonicalizes the result
-  so ``CONFORMED_LOGICAL_GRAPH_EQ`` converges cleanly even when ``step`` emits
-  tensor/ndarray attributes or control-flow subgraphs.
-
   Args:
       step: Single optimization endomorphism step.
       max_iterations: Maximum fixed-point iteration budget (must be ``>= 1``).
 
   Returns:
       Bounded fixed-point ``Endo[LogicalGraph]`` producing normal-form graphs.
-
-  Raises:
-      ValueError: If ``max_iterations < 1``.
   """
   wrapped_step: Endo[LogicalGraph] = Endo(
     app=lambda g: canonicalize_compiler_graph(step.app(rehydrate_compiler_subgraphs(g))),
@@ -302,19 +341,39 @@ def _normalize_proven_graph(proven: ProvenGraph[_P1]) -> ProvenGraph[_P1]:
       proven: Input ``ProvenGraph[_P1]`` witness.
 
   Returns:
-      ``ProvenGraph[_P1]`` carrying a normal-form ``LogicalGraph`` and aligned ``ordered_nodes``.
+      ``ProvenGraph[_P1]`` carrying a normal-form ``FrozenLogicalGraph`` and aligned ``ordered_node_ids``.
   """
-  canon = canonicalize_compiler_graph(proven.graph)
+  canon = canonicalize_compiler_graph(proven.thaw())
   ordered = tuple(canon.nodes.get(n.id, n) for n in proven.ordered_nodes)
-  return ProvenGraph(graph=canon, ordered_nodes=ordered)
+  return ProvenGraph.mint(canon, ordered_nodes=ordered)
+
+
+def _render_pass_error(err: _E) -> str:
+  """Render a pass error value into a human-readable diagnostic string.
+
+  Args:
+      err: Error payload (`SwitcherooDomainError` or boundary payload).
+
+  Returns:
+      Rendered diagnostic string.
+  """
+  if isinstance(
+    err,
+    (
+      CompilerDomainFault,
+      IrDomainFault,
+    ),
+  ):
+    return format_switcheroo_error(err)
+  return str(err)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
-  """Phase-indexed Kleisli compiler pass over ``ProvenGraph`` and ``MLSwitcherooError``.
+  """Phase-indexed Kleisli compiler pass over ``ProvenGraph`` and algebraic error ``_E``.
 
   Conforms ``ml_switcheroo_compiler.transforms.typeclasses.TypedCompilerPass`` into
-  nominal ``PassName`` identifiers, structured ``MLSwitcherooError`` subtypes, and
+  nominal ``PassName`` identifiers, structured ``SwitcherooDomainError`` values, and
   ``CompileM`` writer/result monadic lifting.
 
   Attributes:
@@ -364,15 +423,12 @@ class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
       return nxt(mid.value)
 
     return ConformedTypedPass(
-      name=make_pass_name(f"{self.name}>>>{nxt.name}"),
+      name=_coerce_pass_name(f"{self.name}>>>{nxt.name}"),
       run_pass=_composed,
     )
 
   def to_compile_m(self, proven: ProvenGraph[_P1]) -> CompileM[_Env, ProvenGraph[_P2], _E]:
     """Lift execution of this pass on ``proven`` into the pure ``CompileM`` monad stack.
-
-    Emits a structured ``TraceEvent`` on ``Ok`` and a structured ``ERROR``
-    ``Diagnostic`` alongside ``Err(_E)`` on failure.
 
     Args:
         proven: Input ``ProvenGraph[_P1]`` witness.
@@ -385,7 +441,7 @@ class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
       """Execute pass inside ``CompileM`` and record ``DiagnosticLog`` telemetry.
 
       Args:
-          _env: Reader environment (unused by pure graph passes).
+          _env: Reader environment.
 
       Returns:
           ``CompileStepResult`` carrying ``Result`` and ``DiagnosticLog``.
@@ -397,13 +453,13 @@ class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
           type=TraceEventType.AST_MUTATION,
           timestamp=time.time(),
           description=f"Executed phase-indexed compiler pass '{self.name}'",
-          metadata={"pass_name": str(self.name), "node_count": len(res.value.ordered_nodes)},
+          metadata={"pass_name": str(self.name), "node_count": len(res.value.ordered_node_ids)},
         )
         return CompileStepResult(outcome=res, log=DiagnosticLog(trace_events=(event,)))
       diag = Diagnostic(
         code="COMPILER_PASS_ERROR",
         severity=DiagnosticSeverity.ERROR,
-        message=f"Pass '{self.name}' failed: {res.error}",
+        message=f"Pass '{self.name}' failed: {_render_pass_error(res.error)}",
       )
       return CompileStepResult(outcome=res, log=DiagnosticLog(diagnostics=(diag,)))
 
@@ -412,35 +468,35 @@ class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
 
 def conform_typed_compiler_pass(
   compiler_pass: TypedCompilerPass[_P1, _P2],
-  error_ctor: Callable[[str], _E],
-) -> ConformedTypedPass[_P1, _P2, _E]:
-  """Conform a ``TypedCompilerPass[_P1, _P2]`` (`Err[str]`) into ``ConformedTypedPass[_P1, _P2, _E]``.
+) -> ConformedTypedPass[_P1, _P2, SwitcherooDomainError]:
+  """Lift a v0.0.4 ``TypedCompilerPass[_P1, _P2]`` directly into ``ConformedTypedPass[..., SwitcherooDomainError]``.
+
+  Wraps ``Err(CompilerDomainError)`` losslessly into ``CompilerDomainFault`` with zero stringification.
 
   Args:
-      compiler_pass: ``ml_switcheroo_compiler`` phase-indexed pass returning ``Result[str, ProvenGraph[_P2]]``.
-      error_ctor: Domain exception constructor mapping diagnostic strings into ``_E``.
+      compiler_pass: ``ml_switcheroo_compiler`` v0.0.4 pass returning ``Result[CompilerDomainError, ProvenGraph[_P2]]``.
 
   Returns:
-      ``ConformedTypedPass[_P1, _P2, _E]`` operating over normal-form ``ProvenGraph`` witnesses.
+      ``ConformedTypedPass[_P1, _P2, SwitcherooDomainError]`` operating over normal-form ``ProvenGraph`` witnesses.
   """
 
-  def _wrapped(proven: ProvenGraph[_P1]) -> Result[_E, ProvenGraph[_P2]]:
-    """Invoke ``compiler_pass`` on normal-form ``proven`` and lift ``Err(str)`` via ``error_ctor``.
+  def _wrapped(proven: ProvenGraph[_P1]) -> Result[SwitcherooDomainError, ProvenGraph[_P2]]:
+    """Invoke ``compiler_pass`` on normal-form ``proven`` and wrap ``CompilerDomainError`` in ``CompilerDomainFault``.
 
     Args:
         proven: Normal-form ``ProvenGraph[_P1]``.
 
     Returns:
-        ``Ok(ProvenGraph[_P2])`` or ``Err(_E)``.
+        ``Ok(ProvenGraph[_P2])`` or ``Err(CompilerDomainFault)``.
     """
     norm_in = _normalize_proven_graph(proven)
     raw_res = compiler_pass.run_pass(norm_in)
     if isinstance(raw_res, Err):
-      return Err(error_ctor(raw_res.error))
+      return Err(CompilerDomainFault(error=raw_res.error))
     return Ok(_normalize_proven_graph(raw_res.value))
 
   return ConformedTypedPass(
-    name=make_pass_name(compiler_pass.name),
+    name=_coerce_pass_name(compiler_pass.name),
     run_pass=_wrapped,
   )
 
@@ -449,33 +505,40 @@ def lift_endo_to_typed_compiler_pass(
   name: PassName | str,
   endo: Endo[LogicalGraph],
 ) -> TypedCompilerPass[_P1, _P1]:
-  """Lift a pure ``Endo[LogicalGraph]`` into an ``ml_switcheroo_compiler`` ``TypedCompilerPass[_P1, _P1]``.
+  """Lift a pure ``Endo[LogicalGraph]`` into an ``ml_switcheroo_compiler`` v0.0.4 ``TypedCompilerPass[_P1, _P1]``.
 
   Args:
       name: Pass identifier string or ``PassName``.
       endo: Pure ``Endo[LogicalGraph]`` transformation.
 
   Returns:
-      Phase-preserving ``TypedCompilerPass[_P1, _P1]``.
+      Phase-preserving ``TypedCompilerPass[_P1, _P1]`` returning ``Result[CompilerDomainError, ProvenGraph[_P1]]``.
   """
-  pass_name = make_pass_name(str(name))
+  pass_name = _coerce_pass_name(name)
   ir_pass = GraphTransformPass(
     name=str(pass_name),
     apply=lambda g: canonicalize_compiler_graph(endo.app(rehydrate_compiler_subgraphs(g))),
   )
 
-  def _run(proven: ProvenGraph[_P1]) -> Result[str, ProvenGraph[_P1]]:
-    """Execute ``ir_pass`` via ``run_proven_graph_pass`` and project ``Err`` to ``str``.
+  def _run(proven: ProvenGraph[_P1]) -> Result[CompilerDomainError, ProvenGraph[_P1]]:
+    """Execute ``ir_pass`` via ``run_proven_graph_pass`` and lift failure into ``PassExecutionFault``.
 
     Args:
         proven: Input ``ProvenGraph[_P1]``.
 
     Returns:
-        ``Ok(ProvenGraph[_P1])`` or ``Err(str)``.
+        ``Ok(ProvenGraph[_P1])`` or ``Err(PassExecutionFault)``.
     """
     res = run_proven_graph_pass(proven, ir_pass)
     if isinstance(res, Err):
-      return Err(str(res.error))
+      return Err(
+        PassExecutionFault(
+          pass_name=str(pass_name),
+          node_id=None,
+          op_type=None,
+          reason=str(res.error),
+        )
+      )
     return Ok(res.value)
 
   return TypedCompilerPass(name=str(pass_name), run_pass=_run)
@@ -484,78 +547,211 @@ def lift_endo_to_typed_compiler_pass(
 def lift_endo_to_conformed_pass(
   name: PassName | str,
   endo: Endo[LogicalGraph],
-) -> ConformedTypedPass[_P1, _P1, PassExecutionError]:
-  """Lift a pure ``Endo[LogicalGraph]`` into a ``ConformedTypedPass[_P1, _P1, PassExecutionError]``.
+) -> ConformedTypedPass[_P1, _P1, SwitcherooDomainError]:
+  """Lift a pure ``Endo[LogicalGraph]`` into a ``ConformedTypedPass[_P1, _P1, SwitcherooDomainError]``.
 
   Args:
       name: Pass identifier string or ``PassName``.
       endo: Pure ``Endo[LogicalGraph]`` transformation.
 
   Returns:
-      Phase-preserving ``ConformedTypedPass[_P1, _P1, PassExecutionError]``.
+      Phase-preserving ``ConformedTypedPass[_P1, _P1, SwitcherooDomainError]``.
   """
   typed_pass: TypedCompilerPass[_P1, _P1] = lift_endo_to_typed_compiler_pass(name, endo)
-  return conform_typed_compiler_pass(typed_pass, PassExecutionError)
+  return conform_typed_compiler_pass(typed_pass)
 
 
 CONFORMED_SCHEMA_PROOF_PASS: ConformedTypedPass[
   AcyclicSortedPhase,
-  SchemaValidPhase,
-  CompilerPassError,
-] = conform_typed_compiler_pass(SCHEMA_PROOF_PASS, CompilerPassError)
+  AcyclicAndSchemaPhase,
+  SwitcherooDomainError,
+] = conform_typed_compiler_pass(SCHEMA_PROOF_PASS)
 
 CONFORMED_SHARDING_PROOF_PASS: ConformedTypedPass[
-  SchemaValidPhase,
-  ShardingValidPhase,
-  CompilerPassError,
-] = conform_typed_compiler_pass(SHARDING_PROOF_PASS, CompilerPassError)
+  AcyclicAndSchemaPhase,
+  AcyclicSchemaShardingPhase,
+  SwitcherooDomainError,
+] = conform_typed_compiler_pass(SHARDING_PROOF_PASS)
+
+
+def _is_ir_snapshot_manifest_dict(snapshots_path: GroundingManifestArg) -> bool:
+  """Return ``True`` when ``snapshots_path`` is an IR ``SnapshotManifestType`` mapping (with dict values or ``'operations'``).
+
+  Args:
+      snapshots_path: Candidate ``GroundingManifestArg``.
+
+  Returns:
+      ``True`` if ``snapshots_path`` uses structured IR manifest entries rather than ``domain -> set[str]``.
+  """
+  if not isinstance(snapshots_path, Mapping):
+    return False
+  if "operations" in snapshots_path:
+    return True
+  return any(isinstance(v, Mapping) for v in snapshots_path.values())
 
 
 def build_conformed_grounding_pass(
   snapshots_path: GroundingManifestArg = None,
-) -> ConformedTypedPass[ShardingValidPhase, GroundedPhase, SnapshotGroundingError]:
-  """Build a conformed ``ShardingValidPhase -> GroundedPhase`` proof pass raising ``SnapshotGroundingError``.
+) -> ConformedTypedPass[AcyclicSchemaShardingPhase, FullyVerifiedPhase, SwitcherooDomainError]:
+  """Build a cumulative ``AcyclicSchemaShardingPhase -> FullyVerifiedPhase`` proof pass.
 
   Args:
-      snapshots_path: Optional snapshot manifest mapping or filesystem path.
+      snapshots_path: Optional snapshot manifest mapping, filesystem path, or ``None``.
 
   Returns:
-      ``ConformedTypedPass[ShardingValidPhase, GroundedPhase, SnapshotGroundingError]``.
+      ``ConformedTypedPass[AcyclicSchemaShardingPhase, FullyVerifiedPhase, SwitcherooDomainError]``.
   """
+  if _is_ir_snapshot_manifest_dict(snapshots_path):
+    from ml_switcheroo_ir import GroundingAuditBatchError, Valid
+
+    from ml_switcheroo.core.compiler.proven_pipeline import validate_graph_grounding
+
+    def _run_ir_grounding(
+      proven: ProvenGraph[AcyclicSchemaShardingPhase],
+    ) -> Result[SwitcherooDomainError, ProvenGraph[FullyVerifiedPhase]]:
+      """Validate grounding against structured ``SnapshotManifestType`` and lift into ``CompilerDomainFault``.
+
+      Args:
+          proven: Cumulative sharding-verified graph witness.
+
+      Returns:
+          ``Ok(ProvenGraph[FullyVerifiedPhase])`` or ``Err(CompilerDomainFault)``.
+      """
+      out = validate_graph_grounding(_normalize_proven_graph(proven), snapshots=snapshots_path)
+      if isinstance(out, Valid):
+        return Ok(_normalize_proven_graph(out.value))
+      return Err(
+        CompilerDomainFault(
+          error=IrUpstreamFault(ir_error=GroundingAuditBatchError(diagnostics=out.errors)),
+        )
+      )
+
+    return ConformedTypedPass(name=PassName("grounding_proof"), run_pass=_run_ir_grounding)
+
   raw_pass = build_grounding_proof_pass(snapshots_path=snapshots_path)
-  return conform_typed_compiler_pass(
-    raw_pass,
-    lambda msg: SnapshotGroundingError(message=msg),
-  )
+  return conform_typed_compiler_pass(raw_pass)
 
 
-def run_conformed_full_graph_pipeline(
+def prove_conformed_full_pipeline(
   graph: LogicalGraph,
   snapshots_path: GroundingManifestArg = None,
-) -> Result[CompilerPassError, ProvenGraph[GroundedPhase]]:
-  """Execute ``ml_switcheroo_compiler``'s full proof pipeline returning ``Result[CompilerPassError, ProvenGraph[GroundedPhase]]``.
+) -> Result[SwitcherooDomainError, ProvenGraph[FullyVerifiedPhase]]:
+  """Prove acyclicity, schema, sharding, and grounding cumulatively into ``ProvenGraph[FullyVerifiedPhase]``.
 
   Args:
-      graph: Raw or normal-form ``LogicalGraph`` to validate through acyclicity, schema, sharding, and grounding.
-      snapshots_path: Optional snapshot manifest mapping or filesystem path.
+      graph: Raw or normal-form ``LogicalGraph`` to validate.
+      snapshots_path: Optional snapshot manifest mapping, filesystem path, or ``None``.
 
   Returns:
-      ``Ok(ProvenGraph[GroundedPhase])`` in normal form, or ``Err(CompilerPassError)``.
+      ``Ok(ProvenGraph[FullyVerifiedPhase])`` in normal form, or ``Err(SwitcherooDomainError)``.
   """
   canon = canonicalize_compiler_graph(graph)
+  if _is_ir_snapshot_manifest_dict(snapshots_path):
+    from ml_switcheroo.core.compiler.proven_pipeline import prove_complete_pipeline
+
+    ir_res = prove_complete_pipeline(canon, snapshots=snapshots_path)
+    if isinstance(ir_res, Err):
+      return Err(CompilerDomainFault(error=IrUpstreamFault(ir_error=ir_res.error)))
+    return Ok(_normalize_proven_graph(ir_res.value))
+
   raw_res = _raw_prove_full_graph_pipeline(canon, snapshots_path=snapshots_path)
   if isinstance(raw_res, Err):
-    return Err(CompilerPassError(raw_res.error))
+    return Err(CompilerDomainFault(error=raw_res.error))
   return Ok(_normalize_proven_graph(raw_res.value))
+
+
+run_conformed_full_graph_pipeline = prove_conformed_full_pipeline
+
+
+def _flatten_frozen_tensor_archive(archive: FrozenTensorArchive) -> tuple[Sequence[PyTree], AuxData]:
+  """Flatten ``FrozenTensorArchive`` into ordered float-list leaves and parameter-key ``AuxData``.
+
+  Args:
+      archive: ``FrozenTensorArchive`` payload.
+
+  Returns:
+      Pair ``(child_leaf_lists, parameter_key_tuple)``.
+  """
+  keys: tuple[str, ...] = tuple(k for k, _ in archive.entries)
+  children: list[PyTree] = [list(vals) for _, vals in archive.entries]
+  return children, keys
+
+
+def _coerce_pytree_floats(node: PyTree) -> tuple[float, ...]:
+  """Extract a flat ``tuple[float, ...]`` from a reconstructed ``PyTree`` leaf sequence.
+
+  Args:
+      node: ``PyTree`` child corresponding to a single archive parameter entry.
+
+  Returns:
+      Flattened ``tuple[float, ...]`` values.
+  """
+  if isinstance(node, Sequence) and not isinstance(node, (str, bytes)):
+    return tuple(float(item) for item in node if isinstance(item, (int, float, bool)))
+  if isinstance(node, (int, float, bool)):
+    return (float(node),)
+  return ()
+
+
+def _unflatten_frozen_tensor_archive(aux_data: AuxData, children: Sequence[PyTree]) -> FrozenTensorArchive:
+  """Reconstruct ``FrozenTensorArchive`` from parameter-key ``aux_data`` and ``children``.
+
+  Args:
+      aux_data: Tuple of parameter names emitted by ``_flatten_frozen_tensor_archive``.
+      children: Reconstructed ``PyTree`` children corresponding to each parameter key.
+
+  Returns:
+      Reconstructed ``FrozenTensorArchive`` instance.
+  """
+  keys: tuple[str, ...] = (
+    tuple(str(k) for k in aux_data) if isinstance(aux_data, tuple) else tuple(f"param_{i}" for i in range(len(children)))
+  )
+  entries = tuple((k, _coerce_pytree_floats(child)) for k, child in zip(keys, children, strict=False))
+  return FrozenTensorArchive(entries=entries)
+
+
+FROZEN_TENSOR_ARCHIVE_PYTREE_TYPECLASS: PyTreeNodeTypeclass[FrozenTensorArchive] = (
+  register_pytree_node(
+    FrozenTensorArchive,
+    _flatten_frozen_tensor_archive,
+    _unflatten_frozen_tensor_archive,
+  )
+  if not is_registered_pytree_node(FrozenTensorArchive)
+  else PyTreeNodeTypeclass(
+    node_type=FrozenTensorArchive,
+    flatten_fn=_flatten_frozen_tensor_archive,
+    unflatten_fn=_unflatten_frozen_tensor_archive,
+  )
+)
+
+
+def register_traced_module_pytree(
+  module_cls: type[_NodeT],
+  flatten_fn: Callable[[_NodeT], tuple[Sequence[PyTree], AuxData]],
+  unflatten_fn: Callable[[AuxData, Sequence[PyTree]], _NodeT],
+) -> PyTreeNodeTypeclass[_NodeT]:
+  """Register a traced module container class ``module_cls`` with ``PyTreeNodeTypeclass``.
+
+  Args:
+      module_cls: Concrete module container class.
+      flatten_fn: Function decomposing ``_NodeT`` into ``(child_pytrees, aux_data)``.
+      unflatten_fn: Function reconstructing ``_NodeT`` from ``(aux_data, child_pytrees)``.
+
+  Returns:
+      Registered ``PyTreeNodeTypeclass[_NodeT]`` witness.
+  """
+  if is_registered_pytree_node(module_cls):
+    return PyTreeNodeTypeclass(
+      node_type=module_cls,
+      flatten_fn=flatten_fn,
+      unflatten_fn=unflatten_fn,
+    )
+  return register_pytree_node(module_cls, flatten_fn, unflatten_fn)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class ConformedBackendWitness:
   """Static capability witness dictionary for an ``ml-switcheroo-compiler`` backend instance.
-
-  Mirrors ``DialectCapabilities`` for hardware/edge compiler generators, bundling
-  nominal ``CompilerBackendKey``, ``CapabilityKind`` traits, ``CodeEmitterTypeclass``,
-  and optional ``AOTCompilerTypeclass`` with ``Result`` and ``CompileM`` emission.
 
   Attributes:
       backend_key: Validated ``CompilerBackendKey`` registry identifier.
@@ -582,11 +778,11 @@ class ConformedBackendWitness:
       core_eager=None,
     )
 
-  def emit_result(self) -> Result[BackendEmissionError, str]:
-    """Invoke ``self.code_emitter.generate()`` inside a total ``Result[BackendEmissionError, str]``.
+  def emit_result(self) -> Result[SwitcherooDomainError, str]:
+    """Invoke ``self.code_emitter.generate()`` inside a pure ``Result[SwitcherooDomainError, str]``.
 
     Returns:
-        ``Ok(str)`` non-empty target source or ``Err(BackendEmissionError)``.
+        ``Ok(str)`` non-empty target source or ``Err(CompilerDomainFault)``.
     """
     try:
       emitted = self.code_emitter.generate()
@@ -600,26 +796,46 @@ class ConformedBackendWitness:
       NotImplementedError,
       MLSwitcherooError,
     ) as exc:
-      return Err(BackendEmissionError(f"Backend '{self.backend_key}' failed during code emission: {exc}"))
+      if isinstance(exc, CompilerError) and exc.domain_error is not None:
+        return Err(CompilerDomainFault(error=exc.domain_error))
+      return Err(
+        CompilerDomainFault(
+          error=BackendEmitFault(
+            backend=str(self.backend_key),
+            node_id=None,
+            op_type=None,
+            reason=f"Backend '{self.backend_key}' failed during code emission: {exc}",
+          )
+        )
+      )
     if not emitted or not emitted.strip():
-      return Err(BackendEmissionError(f"Backend '{self.backend_key}' produced empty code output."))
+      return Err(
+        CompilerDomainFault(
+          error=BackendEmitFault(
+            backend=str(self.backend_key),
+            node_id=None,
+            op_type=None,
+            reason=f"Backend '{self.backend_key}' produced empty code output.",
+          )
+        )
+      )
     return Ok(emitted)
 
-  def emit_compile_m(self) -> CompileM[_Env, str, BackendEmissionError]:
+  def emit_compile_m(self) -> CompileM[_Env, str, SwitcherooDomainError]:
     """Lift ``self.emit_result()`` into the pure ``CompileM`` monad stack.
 
     Returns:
-        ``CompileM[_Env, str, BackendEmissionError]`` recording trace or error diagnostics.
+        ``CompileM[_Env, str, SwitcherooDomainError]`` recording trace or error diagnostics.
     """
 
-    def _step(_env: _Env) -> CompileStepResult[str, BackendEmissionError]:
+    def _step(_env: _Env) -> CompileStepResult[str, SwitcherooDomainError]:
       """Execute backend code emission inside ``CompileM``.
 
       Args:
           _env: Reader environment.
 
       Returns:
-          ``CompileStepResult[str, BackendEmissionError]``.
+          ``CompileStepResult[str, SwitcherooDomainError]``.
       """
       res = self.emit_result()
       if isinstance(res, Ok):
@@ -634,38 +850,78 @@ class ConformedBackendWitness:
       diag = Diagnostic(
         code="BACKEND_EMISSION_ERROR",
         severity=DiagnosticSeverity.ERROR,
-        message=str(res.error),
+        message=format_switcheroo_error(res.error),
       )
       return CompileStepResult(outcome=res, log=DiagnosticLog(diagnostics=(diag,)))
 
     return CompileM(_runner=_step)
+
+  def to_algebra_bundle(
+    self,
+    spatial_layout: SpatialLayout = SpatialLayout.NCHW,
+  ) -> BackendAlgebraBundle[OnDeviceTraceTensor, str, str]:
+    """Project this witness into a ``v0.0.4`` ``BackendAlgebraBundle`` over ``OnDeviceTraceTensor``.
+
+    Args:
+        spatial_layout: Canonical spatial layout of the backend (default: ``SpatialLayout.NCHW``).
+
+    Returns:
+        ``BackendAlgebraBundle`` combining ``ON_DEVICE_TRACE_ALGEBRA_BUNDLE`` with ``code_emitter`` and ``aot_compiler``.
+    """
+    from ml_switcheroo.core.tensor_core import (
+      ON_DEVICE_CORE_EAGER_DICT,
+      ON_DEVICE_EXT_MATH_DICT,
+      ON_DEVICE_NN_DICT,
+    )
+
+    return BackendAlgebraBundle(
+      backend_name=str(self.backend_key),
+      spatial_layout=spatial_layout,
+      core=ON_DEVICE_CORE_EAGER_DICT,
+      math_ext=ON_DEVICE_EXT_MATH_DICT,
+      nn=ON_DEVICE_NN_DICT,
+      code_emitter=self.code_emitter,
+      aot_compiler=self.aot_compiler,
+    )
 
 
 def evaluate_proven_graph_typeclass(
   proven: ProvenGraph[AcyclicSortedPhase],
   inputs: Mapping[NodeId | str, _TensorT],
   eager_dict: CoreEagerTypeclass[_TensorT],
-) -> Result[CompilerPassError, dict[NodeId, _TensorT]]:
+) -> Result[SwitcherooDomainError, dict[NodeId, _TensorT]]:
   """Evaluate ``proven`` purely via dictionary-passing ``CoreEagerTypeclass[_TensorT]``.
 
-  Conforms ``ml_switcheroo_compiler.interpreter.typeclass_evaluator.evaluate_graph_with_typeclass``
-  from raw ``str`` keys and ``Err[str]`` into ``ProvenGraph[AcyclicSortedPhase]``, nominal
-  ``NodeId`` output keys, and ``CompilerPassError``.
+  Accepts any covariant ``ProvenGraph`` subtype of ``AcyclicSortedPhase`` (including
+  ``AcyclicAndSchemaPhase``, ``AcyclicSchemaShardingPhase``, and ``FullyVerifiedPhase``).
 
   Args:
-      proven: Acyclic topologically sorted ``ProvenGraph[AcyclicSortedPhase]``.
+      proven: Covariant ``ProvenGraph[AcyclicSortedPhase]`` witness.
       inputs: Mapping from ``NodeId`` (or raw string identifier) to ``_TensorT`` values.
       eager_dict: Explicit ``CoreEagerTypeclass[_TensorT]`` witness dictionary.
 
   Returns:
-      ``Ok(dict[NodeId, _TensorT])`` or ``Err(CompilerPassError)``.
+      ``Ok(dict[NodeId, _TensorT])`` or ``Err(SwitcherooDomainError)``.
   """
-  str_inputs: dict[str, _TensorT] = {str(make_node_id(str(k))): v for k, v in inputs.items()}
-  rehydrated = rehydrate_compiler_subgraphs(proven.graph)
+  str_inputs: dict[str, _TensorT] = {}
+  for k, v in inputs.items():
+    parsed_in = parse_node_id(str(k).strip())
+    if isinstance(parsed_in, Err):
+      return Err(IrDomainFault(error=parsed_in.error))
+    str_inputs[str(parsed_in.value)] = v
+
+  rehydrated = rehydrate_compiler_subgraphs(proven.thaw())
   raw_res = evaluate_graph_with_typeclass(rehydrated, str_inputs, eager_dict)
   if isinstance(raw_res, Err):
-    return Err(CompilerPassError(raw_res.error))
-  return Ok({make_node_id(k): v for k, v in raw_res.value.items()})
+    return Err(CompilerDomainFault(error=raw_res.error))
+
+  out_map: dict[NodeId, _TensorT] = {}
+  for out_k, out_v in raw_res.value.items():
+    parsed_out = parse_node_id(out_k.strip())
+    if isinstance(parsed_out, Err):
+      return Err(IrDomainFault(error=parsed_out.error))
+    out_map[parsed_out.value] = out_v
+  return Ok(out_map)
 
 
 def _decode_conformed_ir_json(wire: str) -> Result[CodecError, LogicalGraph]:
@@ -766,20 +1022,20 @@ CONFORMED_PROVEN_ACYCLIC_JSON_CODEC: Codec[str, ProvenGraph[AcyclicSortedPhase]]
 def decode_with_domain_codec(
   codec: Codec[_WireT, _ValT],
   wire: _WireT,
-) -> Result[CompilerCodecError, _ValT]:
-  """Decode ``wire`` using ``codec``, lifting ``Err(CodecError)`` into ``Err(CompilerCodecError)``.
+) -> Result[SwitcherooDomainError, _ValT]:
+  """Decode ``wire`` via ``codec`` and lift any ``CodecError`` into ``CompilerDomainFault(ArchiveCodecFault)``.
 
   Args:
       codec: Bidirectional ``Codec[_WireT, _ValT]`` witness.
-      wire: Raw wire representation to decode.
+      wire: Serialized wire representation.
 
   Returns:
-      ``Ok(_ValT)`` on valid wire input or ``Err(CompilerCodecError)``.
+      ``Ok(_ValT)`` on valid wire input or ``Err(CompilerDomainFault)`` on decode failure.
   """
-  res = codec.decode(wire)
-  if isinstance(res, Err):
-    return Err(CompilerCodecError(str(res.error.message)))
-  return Ok(res.value)
+  decoded = codec.decode(wire)
+  if isinstance(decoded, Err):
+    return Err(CompilerDomainFault(error=ArchiveCodecFault(codec_error=decoded.error)))
+  return Ok(decoded.value)
 
 
 __all__ = [
@@ -794,6 +1050,7 @@ __all__ = [
   "CONFORMED_SHARDING_PROOF_PASS",
   "FROZEN_TENSOR_ARCHIVE_CODEC",
   "FROZEN_TENSOR_ARCHIVE_EQ",
+  "FROZEN_TENSOR_ARCHIVE_PYTREE_TYPECLASS",
   "LOGICAL_NODE_REWRITE",
   "SCALAR_TANGENT_EQ",
   "SCALAR_TANGENT_MONOID",
@@ -804,7 +1061,9 @@ __all__ = [
   "UTF8_BYTES_STR_CODEC",
   "AOTCompilerDictionary",
   "AOTCompilerTypeclass",
+  "BackendAlgebraBundle",
   "BackendCapabilityBundle",
+  "CanonicalOp",
   "CapabilityKind",
   "CodeEmitterDictionary",
   "CodeEmitterTypeclass",
@@ -818,7 +1077,10 @@ __all__ = [
   "GroundingManifestArg",
   "HostOperand",
   "MinimalCoreEagerPrimitives",
+  "OpEvalDictionaries",
+  "PyTreeNodeTypeclass",
   "ScalarTangentElem",
+  "SpatialLayout",
   "TangentKind",
   "TypedCompilerPass",
   "VariadicCallableProtocol",
@@ -830,13 +1092,21 @@ __all__ = [
   "conformed_fixpoint_endo_pass",
   "decode_with_domain_codec",
   "derive_core_eager_dictionary",
+  "evaluate_canonical_op",
   "evaluate_proven_graph_typeclass",
-  "fold_graph_monoid",
+  "fold_logical_graph",
   "is_symbolic_zero_node",
   "lift_endo_to_conformed_pass",
   "lift_endo_to_typed_compiler_pass",
-  "rewrite_graph_recursive",
+  "parse_node_to_canonical_op",
+  "prove_conformed_full_pipeline",
+  "register_traced_module_pytree",
+  "rewrite_logical_graph_bottom_up",
   "run_conformed_full_graph_pipeline",
+  "tree_flatten",
+  "tree_unflatten",
+  "tree_unflatten_result",
+  "verify_backend_algebra_bundle",
   "verify_core_eager_algebraic_laws",
   "verify_core_eager_typeclass",
   "verify_jvp_vjp_adjoint_law",

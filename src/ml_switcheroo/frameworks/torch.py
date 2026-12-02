@@ -96,6 +96,7 @@ class TorchAdapter(TorchIOMixin):
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   @property

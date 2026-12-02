@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -25,6 +26,7 @@ class MockGlobalUsageScanner(cst.CSTVisitor):
     """
     self.used_names = {"torch"}
 
+  @override
   def on_visit(self, node: cst.CSTNode) -> bool:
     """Mock implementation of on visit.
 
@@ -36,6 +38,7 @@ class MockGlobalUsageScanner(cst.CSTVisitor):
     """
     return False
 
+  @override
   def on_leave(self, node: cst.CSTNode) -> None:
     """Mock implementation of on leave.
 
@@ -60,6 +63,7 @@ class MockSemantics(SemanticsManager):
     self._providers = {}
     self._source_registry = {}
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 
@@ -71,6 +75,7 @@ class MockSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_framework_aliases(self) -> dict[str, tuple[str, str]]:
     """Mock implementation of get framework aliases.
 
@@ -79,6 +84,7 @@ class MockSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -87,6 +93,7 @@ class MockSemantics(SemanticsManager):
     """
     return set()
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

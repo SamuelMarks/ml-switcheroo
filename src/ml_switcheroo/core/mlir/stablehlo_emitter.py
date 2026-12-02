@@ -9,6 +9,7 @@ import typing
 
 import libcst as cst
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.mlir.cst import AttributeNode, BlockNode, OperationNode, RegionNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
@@ -82,6 +83,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     super().__init__(runtime_trace=runtime_trace)
     self.semantics = semantics
 
+  @override
   def _emit_class_def(self, node: cst.ClassDef) -> OperationNode:
     """Map Python Class to 'builtin.module'.
 
@@ -104,6 +106,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     self.ctx.exit_scope()
     return op
 
+  @override
   def _emit_func_def(self, node: cst.FunctionDef) -> OperationNode:
     """Map Python Function to 'func.func'.
 
@@ -198,6 +201,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     self.ctx.exit_scope()
     return op
 
+  @override
   def _emit_while(self, node: cst.While) -> list[OperationNode]:
     """Map Python While to 'stablehlo.while'.
 
@@ -235,6 +239,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     ops.append(while_op)
     return ops
 
+  @override
   def _emit_if(self, node: cst.If) -> list[OperationNode]:
     """Map Python If to 'stablehlo.if' or 'stablehlo.case'.
 
@@ -300,6 +305,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     ops.append(if_op)
     return ops
 
+  @override
   def _emit_return(self, node: cst.Return) -> list[OperationNode]:
     """Map Python Return to 'func.return'.
 
@@ -321,6 +327,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     ops.append(op)
     return ops
 
+  @override
   def _emit_expression(self, expr: cst.BaseExpression) -> tuple[ValueNode, list[OperationNode]]:
     """Override expression generation to intercept and resolve Semantic Operations.
 
@@ -349,6 +356,7 @@ class StableHloEmitter(PythonToMlirEmitter):
 
     return val, resolved_ops
 
+  @override
   def _emit_import(self, node: cst.Import | cst.ImportFrom) -> OperationNode:
     """Ignore imports in MLIR generation.
 
@@ -360,6 +368,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     """
     return OperationNode(name="stablehlo.dummy_import", operands=[], attributes=[])
 
+  @override
   def _emit_statement(self, stmt: cst.CSTNode) -> list[OperationNode]:
     """Emit a statement, filtering out dummy imports.
 

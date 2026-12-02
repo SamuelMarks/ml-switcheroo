@@ -10,6 +10,7 @@ enabling surgical patching later in the pipeline.
 import typing
 
 import libcst as cst
+from typing_extensions import override
 
 # Re-export Core IR definitions for backward compatibility
 from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode, topological_sort
@@ -74,6 +75,7 @@ class GraphExtractor(cst.CSTVisitor):
     self._current_stmt_trailing_trivia: str = ""
     self._child_registration_methods: set[str] = self._collect_child_registration_methods()
 
+  @override
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
     """Capture statement-level leading and trailing comment trivia before visiting inner statements.
 
@@ -90,6 +92,7 @@ class GraphExtractor(cst.CSTVisitor):
       self._current_stmt_trailing_trivia = ""
     return True
 
+  @override
   def leave_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> None:
     """Reset statement-level trivia buffers after leaving a simple statement line.
 
@@ -138,6 +141,7 @@ class GraphExtractor(cst.CSTVisitor):
         methods.add(reg_method)
     return methods
 
+  @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
     """Capture the model class name.
 
@@ -151,6 +155,7 @@ class GraphExtractor(cst.CSTVisitor):
     self._scope_depth += 1
     return True
 
+  @override
   def leave_ClassDef(self, node: cst.ClassDef) -> None:
     """Exit class scope.
 
@@ -159,6 +164,7 @@ class GraphExtractor(cst.CSTVisitor):
     """
     self._scope_depth -= 1
 
+  @override
   def leave_Module(self, original_node: cst.Module) -> None:
     """Finalize graph construction.
 
@@ -167,6 +173,7 @@ class GraphExtractor(cst.CSTVisitor):
     """
     self._finalize_graph()
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Detect entry into lifecycle methods.
 
@@ -193,6 +200,7 @@ class GraphExtractor(cst.CSTVisitor):
 
     return True
 
+  @override
   def leave_FunctionDef(self, node: cst.FunctionDef) -> None:
     """Reset context flags upon exiting methods.
 
@@ -205,6 +213,7 @@ class GraphExtractor(cst.CSTVisitor):
     elif self._in_forward:
       self._in_forward = False
 
+  @override
   def visit_Assign(self, node: cst.Assign) -> bool | None:
     """Handle assignment logic for both layer definition and data flow.
 
@@ -223,6 +232,7 @@ class GraphExtractor(cst.CSTVisitor):
       self._analyze_data_flow(node)
     return True
 
+  @override
   def visit_Expr(self, node: cst.Expr) -> bool | None:
     """Handle standalone expression statements (e.g. `func(x)` without assignment).
 
@@ -248,6 +258,7 @@ class GraphExtractor(cst.CSTVisitor):
       self._analyze_call_expression(node.value, output_vars=[], context_node=node)
     return True
 
+  @override
   def visit_Return(self, node: cst.Return) -> bool | None:
     """Handle return statements to identify Output nodes.
 

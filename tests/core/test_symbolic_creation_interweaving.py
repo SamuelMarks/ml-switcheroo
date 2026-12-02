@@ -120,3 +120,19 @@ def test_concretize_creation_call_and_executor_branches() -> None:
   ]:
     t, _ = ex._eval_expr(cst.parse_expression(expr_str))
     assert t.shape == expected_shape
+
+
+def test_unify_symbolic_creation_shape_algebra_and_errors() -> None:
+  """Verify `unify_symbolic_creation_shape` over `SymExpr`, `SymInt`, bindings, and error branches."""
+  from ml_switcheroo_ir import Err, Ok, SymInt, SymVar
+
+  from ml_switcheroo.core.strategies import unify_symbolic_creation_shape
+
+  ok_res = unify_symbolic_creation_shape((2, "B * 3", SymVar("K"), SymInt(SymVar("M"))), bindings={"B": 4})
+  assert isinstance(ok_res, Ok)
+  assert ok_res.value == (2, 12, SymVar("K"), SymVar("M"))
+
+  assert isinstance(unify_symbolic_creation_shape((True,)), Err)
+  assert isinstance(unify_symbolic_creation_shape(("??bad",)), Err)
+  assert isinstance(unify_symbolic_creation_shape((-4,)), Err)
+  assert isinstance(unify_symbolic_creation_shape(("B",), bindings={"B": -2}), Err)

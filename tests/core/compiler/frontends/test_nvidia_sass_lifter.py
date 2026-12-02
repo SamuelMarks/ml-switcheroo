@@ -1,6 +1,7 @@
 """Test suite for nvidia sass lifter."""
 
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -77,6 +78,7 @@ def test_nvidia_sass_lifter_unrecognized_comment() -> None:
   class MockNvidiaSassOperand(NvidiaSassNode):
     """Minimal `NvidiaSassNode` test double used in nvidia SASS lifter tests."""
 
+    @override
     def __str__(self) -> str:
       """Returns a string representation of the mock operand.
 

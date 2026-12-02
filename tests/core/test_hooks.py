@@ -155,7 +155,11 @@ def test_hook_context_symbol_table_traits_variants_and_settings() -> None:
 
   # Settings validation success and failure
   class _PluginSchema(BaseModel):
-    """Pydantic plugin settings schema."""
+    """Pydantic plugin settings schema.
+
+    Attributes:
+        epsilon: Configured `float` attribute on `_PluginSchema`.
+    """
 
     epsilon: float = 1e-5
 

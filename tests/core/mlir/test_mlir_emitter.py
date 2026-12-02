@@ -5,6 +5,7 @@ from unittest import mock
 
 import libcst as cst
 from libcst._nodes.internal import CodegenState
+from typing_extensions import override
 
 from ml_switcheroo.core.mlir.cst import ModuleNode, OperationNode
 from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter, SSAContext
@@ -199,6 +200,7 @@ def test_emitter_declarations_control_flow_and_expressions() -> None:
   class _CustomBinaryOp(cst.BaseBinaryOp):
     """Custom `BaseBinaryOp` subclass exercising the `'unknown'` operator fallback."""
 
+    @override
     def _codegen_impl(self, state: CodegenState, default_indicator: str | None = None) -> None:
       """No-op codegen hook required by `BaseBinaryOp`.
 
@@ -207,6 +209,7 @@ def test_emitter_declarations_control_flow_and_expressions() -> None:
           default_indicator: Optional whitespace indicator.
       """
 
+    @override
     def _visit_and_replace_children(self, visitor: cst.CSTVisitorT) -> "_CustomBinaryOp":
       """Return `self` unchanged during child traversal.
 
@@ -223,6 +226,7 @@ def test_emitter_declarations_control_flow_and_expressions() -> None:
   class _CustomStmtEmitter(PythonToMlirEmitter):
     """Subclass returning an `OperationNode` so statement trivia prepending is exercised."""
 
+    @override
     def _dispatch_small_stmt(self, node: cst.CSTNode) -> list[OperationNode]:
       """Return a single dummy `OperationNode`.
 

@@ -12,6 +12,7 @@ import typing
 
 from ml_switcheroo.core.compiler.frontends.rdna.cst import RdnaImmediate
 from ml_switcheroo.core.compiler.isa.analysis import IsaAnalyzer
+from ml_switcheroo.core.compiler.isa.cst import IsaImmediate
 
 
 class RdnaAnalyzer(IsaAnalyzer):
@@ -19,12 +20,12 @@ class RdnaAnalyzer(IsaAnalyzer):
 
   Attributes:
       CMP_OPCODE: The cmp opcode (`str`).
-      IMMEDIATE_TYPE: The immediate type (`type[RdnaImmediate]`).
+      IMMEDIATE_TYPE: The immediate type (`type[IsaImmediate]`).
       LOOP_PARAMETER_RULES: The loop parameter rules (`typing.Mapping[str, tuple[str, str]]`).
   """
 
   CMP_OPCODE: str = "s_cmp_lt_i32"
-  IMMEDIATE_TYPE: type[RdnaImmediate] = RdnaImmediate
+  IMMEDIATE_TYPE: type[IsaImmediate] = RdnaImmediate
   LOOP_PARAMETER_RULES: typing.Mapping[str, tuple[str, str]] = {
     "Conv1d": ("kernel_size", "arg_2"),
     "Conv2d": ("k", "arg_2"),

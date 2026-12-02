@@ -1,27 +1,120 @@
-"""Hypothesis composite strategies for `ml-switcheroo` ADTs, typeclass witnesses, and `ProvenGraph`s."""
+"""Hypothesis composite strategies for `ml-switcheroo` ADTs, typeclass witnesses, and cumulative proofs."""
 
 from __future__ import annotations
 
+import typing
+from pathlib import Path
+
 from hypothesis import strategies as st
+from ml_ecosystem_snapshots import (
+  CExtensionParseFault,
+  ComplianceThresholdFault,
+  DeterminismLeakFault,
+  DeterministicSnapshotPhase,
+  EnvelopeAndHydratedPhase,
+  EnvelopeValidPhase,
+  FullyCertifiedSnapshotPhase,
+  GroundingBatchFault,
+  HydrationBatchFault,
+  IdentifierValidationFault,
+  IntrospectionFault,
+  OfflineNetworkFault,
+  ProvenSnapshot,
+  SnapshotDomainError,
+  SnapshotEnvelopeFault,
+  SnapshotNotFoundFault,
+  UpstreamIrFault,
+  certify_snapshot_pipeline,
+  prove_envelope_valid,
+  upgrade_to_deterministic,
+  upgrade_to_hydrated,
+)
+from ml_ecosystem_snapshots.models import GhostPythonRef, SnapshotEnvelope
+from ml_switcheroo_compiler.backends.op_adt import (
+  ActivationKind,
+  ActivationOp,
+  BinaryMathKind,
+  BinaryMathOp,
+  CanonicalOp,
+  CreationKind,
+  CreationOp,
+  FlipOp,
+  ReductionKind,
+  ReductionOp,
+  ReshapeOp,
+  SoftmaxOp,
+  TransposeOp,
+  UnaryMathKind,
+  UnaryMathOp,
+  WhereSelectOp,
+)
+from ml_switcheroo_compiler.core.errors import (
+  ArchiveCodecFault,
+  AutodiffFault,
+  BackendCapabilityFault,
+  BackendEmitFault,
+  CapabilityKind,
+  CompilerDomainError,
+  DistributedTopologyFault,
+  FrontendLiftFault,
+  InterpreterEvalFault,
+  InvariantViolationFault,
+  IrUpstreamFault,
+  PassExecutionFault,
+  ShapeDTypeFault,
+)
 from ml_switcheroo_ir import (
+  AcyclicAndSchemaPhase,
+  AcyclicSchemaShardingPhase,
   AcyclicSortedPhase,
+  CodecError,
   DType,
+  FullyVerifiedPhase,
+  GraphCycleDiagnosticError,
+  GroundingAuditBatchError,
+  GroundingDiagnostic,
+  IdentifierKind,
+  IdentifierParseError,
+  IrCodecDecodeError,
+  IrDomainError,
   LogicalEdge,
   LogicalGraph,
   LogicalMesh,
   LogicalNode,
+  NodeId,
+  NonEmpty,
+  Ok,
+  OpName,
   PartitionSpec,
+  Polynomial,
   ProvenGraph,
+  SchemaValidationBatchError,
+  ShapeUnificationError,
+  ShardingValidationBatchError,
+  SymBinaryOp,
+  SymConst,
+  SymExpr,
+  SymPiecewise,
+  SymUnaryOp,
+  SymVar,
+  TranslationIsoError,
+  Valid,
+  prove_fully_verified,
+  upgrade_to_schema_valid,
+  upgrade_to_sharding_valid,
 )
 from ml_switcheroo_ir.schema.ghost import SemanticTier
+from ml_switcheroo_ir.shapes import POLYNOMIAL_SEMIRING
+from ml_switcheroo_ir.validation.core import ValidationError
 from pydantic import JsonValue
 
 from ml_switcheroo.analysis.symbol_types import (
-  FunctionSymbolType,
-  ModuleSymbolType,
   SymbolType,
-  TensorSymbolType,
+  TopSymbolType,
   UnknownSymbolType,
+  make_function_symbol_type,
+  make_module_symbol_type,
+  make_tensor_symbol_type,
   union_symbol_types,
 )
 from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
@@ -50,6 +143,21 @@ from ml_switcheroo.core.mlir.types import (
 )
 from ml_switcheroo.core.monad import DiagnosticLog
 from ml_switcheroo.core.tracer import TraceEvent
+from ml_switcheroo.errors import (
+  BatchDomainFault,
+  CliConfigurationFault,
+  CompilerDomainFault,
+  CstSyntaxFault,
+  DialectCapabilityFault,
+  IrDomainFault,
+  OnnxIngestionFault,
+  PluginExecutionFault,
+  SemanticLookupFault,
+  SnapshotDomainFault,
+  SwitcherooDomainError,
+  VerificationDivergenceFault,
+  WeightConversionFault,
+)
 from ml_switcheroo.semantics.overlay_monoid import (
   KnowledgeOverlay,
   OverlayRank,
@@ -76,6 +184,403 @@ from ml_switcheroo.testing.fuzzer.type_parser import (
 from ml_switcheroo.testing.fuzzer.type_parser import (
   TensorType as FuzzerTensorType,
 )
+
+_A = typing.TypeVar("_A")
+
+CumulativeProvenGraph: typing.TypeAlias = (
+  ProvenGraph[AcyclicSortedPhase]
+  | ProvenGraph[AcyclicAndSchemaPhase]
+  | ProvenGraph[AcyclicSchemaShardingPhase]
+  | ProvenGraph[FullyVerifiedPhase]
+)
+
+CumulativeProvenSnapshot: typing.TypeAlias = (
+  ProvenSnapshot[EnvelopeValidPhase]
+  | ProvenSnapshot[EnvelopeAndHydratedPhase]
+  | ProvenSnapshot[DeterministicSnapshotPhase]
+  | ProvenSnapshot[FullyCertifiedSnapshotPhase]
+)
+
+
+def non_empty_lists(elem_strategy: st.SearchStrategy[_A], max_tail: int = 3) -> st.SearchStrategy[NonEmpty[_A]]:
+  """Build a Hypothesis strategy generating `NonEmpty[_A]` collections.
+
+  Args:
+      elem_strategy: Strategy producing individual elements of type `_A`.
+      max_tail: Maximum number of tail elements after `head`.
+
+  Returns:
+      `SearchStrategy[NonEmpty[_A]]`.
+  """
+  return st.builds(
+    NonEmpty,
+    head=elem_strategy,
+    tail=st.lists(elem_strategy, min_size=0, max_size=max_tail).map(tuple),
+  )
+
+
+def ir_domain_errors() -> st.SearchStrategy[IrDomainError]:
+  """Build a Hypothesis strategy covering all 8 `IrDomainError` variants.
+
+  Returns:
+      `SearchStrategy[IrDomainError]`.
+  """
+  val_errs = st.builds(
+    ValidationError,
+    node_id=st.sampled_from(["n0", "n1", "x"]),
+    attribute=st.sampled_from(["dtype", "shape", "sharding"]),
+    message=st.sampled_from(["missing attribute", "invalid axis"]),
+  )
+  ground_diags = st.builds(
+    GroundingDiagnostic,
+    field=st.sampled_from(["torch.Foo", "jax.bar"]),
+    node_id=st.sampled_from(["n0", "n1"]),
+    message=st.sampled_from(["ungrounded symbol", "missing op"]),
+  )
+  codec_errs = st.builds(
+    CodecError,
+    path=st.sampled_from([("$",), ("nodes", "n0")]),
+    expected=st.sampled_from(["object", "str"]),
+    actual_description=st.sampled_from(["int", "null"]),
+    message=st.sampled_from(["decode failed", "unexpected wire payload"]),
+  )
+  return st.one_of(
+    st.builds(
+      IdentifierParseError,
+      kind=st.sampled_from(list(IdentifierKind)),
+      raw_value=st.sampled_from(["", "bad id"]),
+      reason=st.sampled_from(["empty identifier", "whitespace"]),
+    ),
+    st.builds(
+      GraphCycleDiagnosticError,
+      cycle_nodes=st.just((NodeId("a"), NodeId("b"))),
+      message=st.sampled_from(["cycle detected", "back-edge a->b"]),
+    ),
+    st.builds(SchemaValidationBatchError, diagnostics=non_empty_lists(val_errs, max_tail=2)),
+    st.builds(ShardingValidationBatchError, diagnostics=non_empty_lists(val_errs, max_tail=2)),
+    st.builds(GroundingAuditBatchError, diagnostics=non_empty_lists(ground_diags, max_tail=2)),
+    st.builds(
+      TranslationIsoError,
+      op_name=st.sampled_from(["Conv", "Add"]),
+      direction=st.sampled_from(["forward", "backward"]),
+      parameter=st.sampled_from(["weight", "axis", None]),
+      reason=st.sampled_from(["rank mismatch", "missing key"]),
+    ),
+    st.builds(IrCodecDecodeError, codec_error=codec_errs),
+    st.builds(
+      ShapeUnificationError,
+      lhs=st.sampled_from([2, 4]),
+      rhs=st.sampled_from([3, 8]),
+      reason=st.sampled_from(["2 != 3", "volume mismatch"]),
+    ),
+  )
+
+
+def snapshot_domain_errors() -> st.SearchStrategy[SnapshotDomainError]:
+  """Build a Hypothesis strategy covering all 11 `SnapshotDomainError` variants.
+
+  Returns:
+      `SearchStrategy[SnapshotDomainError]`.
+  """
+  return st.one_of(
+    st.builds(
+      SnapshotNotFoundFault,
+      target=st.sampled_from(["torch", "jax"]),
+      version=st.sampled_from([None, "2.0"]),
+      searched_paths=st.sampled_from([(), ("/tmp/snaps",)]),
+    ),
+    st.builds(
+      SnapshotEnvelopeFault,
+      reason=st.sampled_from(["bad envelope", "missing target"]),
+      schema_version=st.sampled_from([None, "0.0"]),
+      details=st.sampled_from([(), ("d1",)]),
+    ),
+    st.builds(
+      IdentifierValidationFault,
+      field=st.sampled_from(["framework_id", "api_path"]),
+      raw_value=st.sampled_from(["!", ""]),
+      reason=st.sampled_from(["invalid char", "empty"]),
+    ),
+    st.builds(
+      HydrationBatchFault,
+      category=st.sampled_from(["neural", "array_api"]),
+      reasons=non_empty_lists(st.sampled_from(["bad param", "missing kind"]), max_tail=2),
+    ),
+    st.builds(
+      DeterminismLeakFault,
+      leaked_addresses=st.sampled_from([("0xdeadbeef",), ()]),
+      stub_syntax_errors=st.sampled_from([(), ("line 1: syntax error",)]),
+    ),
+    st.builds(
+      IntrospectionFault,
+      module_path=st.sampled_from(["torch.nn", "jax.numpy"]),
+      symbol_name=st.sampled_from(["Linear", "add"]),
+      reason=st.sampled_from(["import failed", "not callable"]),
+    ),
+    st.builds(
+      CExtensionParseFault,
+      signature_text=st.sampled_from(["foo(", "bar["]),
+      offset=st.sampled_from([0, 3]),
+      reason=st.sampled_from(["unclosed paren", "bad token"]),
+    ),
+    st.builds(
+      ComplianceThresholdFault,
+      actual_score=st.sampled_from([50.0, 75.5]),
+      required_score=st.just(100.0),
+      missing_symbols=st.sampled_from([("foo",), ("bar", "baz")]),
+    ),
+    st.builds(
+      GroundingBatchFault,
+      ungrounded_ops=non_empty_lists(st.sampled_from(["torch.missing", "jax.missing"]), max_tail=2),
+    ),
+    st.builds(
+      OfflineNetworkFault,
+      url=st.sampled_from(["https://example.com/snap.json"]),
+      operation=st.sampled_from(["fetch", "sync"]),
+    ),
+    st.builds(UpstreamIrFault, ir_error=ir_domain_errors()),
+  )
+
+
+def compiler_domain_errors() -> st.SearchStrategy[CompilerDomainError]:
+  """Build a Hypothesis strategy covering all 11 `CompilerDomainError` variants.
+
+  Returns:
+      `SearchStrategy[CompilerDomainError]`.
+  """
+  codec_errs = st.builds(
+    CodecError,
+    path=st.just(("archive",)),
+    expected=st.just("header"),
+    actual_description=st.just("eof"),
+    message=st.sampled_from(["corrupt archive", "bad magic"]),
+  )
+  return st.one_of(
+    st.builds(IrUpstreamFault, ir_error=ir_domain_errors()),
+    st.builds(
+      FrontendLiftFault,
+      source_span=st.sampled_from([None, (1, 4)]),
+      node_type=st.sampled_from(["Call", "For"]),
+      reason=st.sampled_from(["unsupported syntax", "dynamic call"]),
+    ),
+    st.builds(
+      PassExecutionFault,
+      pass_name=st.sampled_from(["cse", "dce"]),
+      node_id=st.sampled_from([None, NodeId("n0")]),
+      op_type=st.sampled_from([None, OpName("Add")]),
+      reason=st.sampled_from(["pass failed", "invariant mismatch"]),
+    ),
+    st.builds(
+      ShapeDTypeFault,
+      node_id=st.sampled_from([None, NodeId("n0")]),
+      op_type=st.sampled_from([None, OpName("MatMul")]),
+      expected=st.sampled_from(["(2, 4)", "float32"]),
+      actual=st.sampled_from(["(3, 4)", "int64"]),
+      reason=st.sampled_from(["shape mismatch", "dtype mismatch"]),
+    ),
+    st.builds(
+      AutodiffFault,
+      mode=st.sampled_from(["jvp", "vjp", "grad", "jacobian"]),
+      op_type=st.sampled_from([None, OpName("Custom")]),
+      node_id=st.sampled_from([None, NodeId("n0")]),
+      reason=st.sampled_from(["no derivative rule", "non-differentiable"]),
+    ),
+    st.builds(
+      BackendCapabilityFault,
+      backend=st.sampled_from(["webgpu", "wasm"]),
+      missing_capability=st.sampled_from(list(CapabilityKind)),
+      op_type=st.sampled_from([None, OpName("FFT")]),
+      reason=st.sampled_from(["missing capability", "unsupported target"]),
+    ),
+    st.builds(
+      BackendEmitFault,
+      backend=st.sampled_from(["webgpu", "cpp"]),
+      node_id=st.sampled_from([None, NodeId("n0")]),
+      op_type=st.sampled_from([None, OpName("Add")]),
+      reason=st.sampled_from(["shader emit error", "syntax error"]),
+    ),
+    st.builds(
+      InterpreterEvalFault,
+      node_id=st.sampled_from([None, NodeId("n0")]),
+      op_type=st.sampled_from([None, OpName("Div")]),
+      reason=st.sampled_from(["division by zero", "missing input"]),
+    ),
+    st.builds(
+      DistributedTopologyFault,
+      mesh_axes=st.sampled_from([("dp",), ("dp", "tp")]),
+      reason=st.sampled_from(["axis not divisible", "unknown mesh axis"]),
+    ),
+    st.builds(ArchiveCodecFault, codec_error=codec_errs),
+    st.builds(
+      InvariantViolationFault,
+      subsystem=st.sampled_from(["tracer", "evaluator"]),
+      invariant=st.sampled_from(["non_empty_tape", "valid_rank"]),
+      context=st.sampled_from(["pop", "reshape"]),
+    ),
+  )
+
+
+def switcheroo_domain_errors() -> st.SearchStrategy[SwitcherooDomainError]:
+  """Build a Hypothesis strategy covering all 12 `SwitcherooDomainError` variants (including `BatchDomainFault`).
+
+  Returns:
+      `SearchStrategy[SwitcherooDomainError]`.
+  """
+  atomic_faults: st.SearchStrategy[SwitcherooDomainError] = st.one_of(
+    st.builds(IrDomainFault, error=ir_domain_errors()),
+    st.builds(SnapshotDomainFault, error=snapshot_domain_errors()),
+    st.builds(CompilerDomainFault, error=compiler_domain_errors()),
+    st.builds(
+      CstSyntaxFault,
+      source_path=st.sampled_from([None, "model.py"]),
+      line=st.sampled_from([None, 1, 10]),
+      column=st.sampled_from([None, 0, 4]),
+      detail=st.sampled_from(["unexpected token", "unterminated string"]),
+    ),
+    st.builds(
+      SemanticLookupFault,
+      op_or_api=st.sampled_from(["torch.foo", "Add"]),
+      framework=st.sampled_from([None, "torch", "jax"]),
+      detail=st.sampled_from(["not found", "missing variant"]),
+    ),
+    st.builds(
+      DialectCapabilityFault,
+      framework=st.sampled_from(["tikz", "html"]),
+      required_capability=st.sampled_from(["Checkpointable", "HarnessExecutable"]),
+      detail=st.sampled_from(["capability unavailable"]),
+    ),
+    st.builds(
+      PluginExecutionFault,
+      plugin_name=st.sampled_from(["rng_threading", "io_handler"]),
+      hook_name=st.sampled_from(["transform", "pre_call"]),
+      detail=st.sampled_from(["hook raised error"]),
+    ),
+    st.builds(
+      WeightConversionFault,
+      source_framework=st.sampled_from(["torch", "keras"]),
+      target_framework=st.sampled_from(["jax", "mlx"]),
+      parameter_key=st.sampled_from([None, "conv.weight"]),
+      detail=st.sampled_from(["shape mismatch", "unsupported rank"]),
+    ),
+    st.builds(
+      OnnxIngestionFault,
+      node_name=st.sampled_from([None, "Conv_0"]),
+      op_type=st.sampled_from([None, "Conv"]),
+      detail=st.sampled_from(["missing attribute", "empty spec"]),
+    ),
+    st.builds(
+      VerificationDivergenceFault,
+      op_name=st.sampled_from(["Linear", "Relu"]),
+      max_abs_diff=st.sampled_from([None, 0.125]),
+      detail=st.sampled_from(["numerical mismatch"]),
+    ),
+    st.builds(
+      CliConfigurationFault,
+      field_name=st.sampled_from(["intermediate", "mode"]),
+      detail=st.sampled_from(["invalid option"]),
+    ),
+  )
+  return st.recursive(
+    atomic_faults,
+    lambda children: st.builds(BatchDomainFault, errors=non_empty_lists(children, max_tail=2)),
+    max_leaves=4,
+  )
+
+
+def sym_exprs() -> st.SearchStrategy[SymExpr]:
+  """Build a recursive Hypothesis strategy generating closed `SymExpr` AST trees.
+
+  Returns:
+      `SearchStrategy[SymExpr]`.
+  """
+  leaves: st.SearchStrategy[SymExpr] = st.one_of(
+    st.integers(min_value=1, max_value=16).map(SymConst),
+    st.sampled_from(["B", "N", "D", "H"]).map(SymVar),
+  )
+
+  def _expand(children: st.SearchStrategy[SymExpr]) -> st.SearchStrategy[SymExpr]:
+    """Construct compound unary, binary, and piecewise `SymExpr` nodes.
+
+    Args:
+        children: Recursive child `SymExpr` strategy.
+
+    Returns:
+        Compound `SearchStrategy[SymExpr]`.
+    """
+    cond: st.SearchStrategy[SymExpr] = st.builds(
+      SymBinaryOp,
+      op=st.sampled_from(["+", "-"]),
+      left=children,
+      right=st.integers(min_value=1, max_value=8).map(SymConst),
+    )
+    return st.one_of(
+      st.builds(SymUnaryOp, op=st.just("-"), operand=children),
+      st.builds(SymBinaryOp, op=st.sampled_from(["+", "-", "*"]), left=children, right=children),
+      st.builds(
+        SymPiecewise,
+        cases=st.lists(st.tuples(cond, children), min_size=1, max_size=1),
+        default=children,
+      ),
+    )
+
+  return st.recursive(leaves, _expand, max_leaves=5)
+
+
+@st.composite
+def polynomials(draw: st.DrawFn) -> Polynomial:
+  """Generate canonical multivariate `Polynomial` expressions via `POLYNOMIAL_SEMIRING`.
+
+  Args:
+      draw: Hypothesis draw callback.
+
+  Returns:
+      Generated `Polynomial`.
+  """
+  num_terms = draw(st.integers(min_value=0, max_value=3))
+  acc = POLYNOMIAL_SEMIRING.zero()
+  for _ in range(num_terms):
+    coeff = Polynomial.from_const(draw(st.integers(min_value=-6, max_value=6)))
+    var_names = draw(st.lists(st.sampled_from(["B", "N", "D"]), min_size=0, max_size=2))
+    term = coeff
+    for v_name in var_names:
+      term = POLYNOMIAL_SEMIRING.mul(term, Polynomial.from_var(v_name))
+    acc = POLYNOMIAL_SEMIRING.add(acc, term)
+  return acc
+
+
+def canonical_ops() -> st.SearchStrategy[CanonicalOp]:
+  """Build a Hypothesis strategy covering all 10 closed `CanonicalOp` variants.
+
+  Returns:
+      `SearchStrategy[CanonicalOp]`.
+  """
+  return st.one_of(
+    st.builds(
+      CreationOp,
+      kind=st.sampled_from(list(CreationKind)),
+      shape=st.sampled_from([(2, 2), (2, 3), (4,)]),
+      dtype=st.sampled_from([None, "float32", "float64"]),
+    ),
+    st.builds(
+      UnaryMathOp, kind=st.sampled_from([UnaryMathKind.ABS, UnaryMathKind.EXP, UnaryMathKind.SIN, UnaryMathKind.COS])
+    ),
+    st.builds(
+      BinaryMathOp,
+      kind=st.sampled_from([BinaryMathKind.ADD, BinaryMathKind.SUBTRACT, BinaryMathKind.MULTIPLY]),
+    ),
+    st.just(WhereSelectOp()),
+    st.builds(
+      ReductionOp,
+      kind=st.sampled_from(list(ReductionKind)),
+      axis=st.sampled_from([None, 0, -1]),
+      keepdims=st.booleans(),
+    ),
+    st.builds(ReshapeOp, shape=st.sampled_from([(4,), (2, 2), (1, 4)])),
+    st.builds(TransposeOp, axes=st.sampled_from([None, (1, 0)])),
+    st.builds(FlipOp, axis=st.sampled_from([None, 0])),
+    st.builds(ActivationOp, kind=st.sampled_from(list(ActivationKind))),
+    st.builds(SoftmaxOp, axis=st.sampled_from([-1, 0]), logarithmic=st.booleans()),
+  )
 
 
 @st.composite
@@ -261,16 +766,17 @@ def knowledge_overlays(draw: st.DrawFn) -> KnowledgeOverlay:
 
 
 def symbol_types() -> st.SearchStrategy[SymbolType]:
-  """Build a recursive Hypothesis strategy generating all 5 `SymbolType` variants.
+  """Build a recursive Hypothesis strategy generating all 6 `SymbolType` lattice variants (including `TopSymbolType`).
 
   Returns:
       `SearchStrategy[SymbolType]`.
   """
   leaves: st.SearchStrategy[SymbolType] = st.one_of(
     st.builds(UnknownSymbolType, name=st.sampled_from(["Unknown", "CustomOpaque"])),
-    st.builds(TensorSymbolType, framework=st.sampled_from(["torch", "jax", "numpy"])),
-    st.builds(ModuleSymbolType, path=st.sampled_from(["torch", "torch.nn", "jax.numpy"])),
-    st.builds(FunctionSymbolType, qualified_name=st.sampled_from(["torch.add", "jnp.sin"])),
+    st.sampled_from(["torch", "jax", "numpy"]).map(make_tensor_symbol_type),
+    st.sampled_from(["torch", "torch.nn", "jax.numpy"]).map(make_module_symbol_type),
+    st.sampled_from(["torch.add", "jnp.sin"]).map(make_function_symbol_type),
+    st.just(TopSymbolType()),
   )
   return st.recursive(
     leaves,
@@ -456,7 +962,6 @@ def proven_acyclic_graphs(draw: st.DrawFn) -> ProvenGraph[AcyclicSortedPhase]:
       op_type=op_kind,
       shape_metadata=(2, 4),
       dtype=DType.float32,
-      attributes={"stage": str(idx)},
       inputs=[src_id],
     )
     edges.append(LogicalEdge(source=src_id, target=nid))
@@ -482,18 +987,131 @@ def proven_acyclic_graphs(draw: st.DrawFn) -> ProvenGraph[AcyclicSortedPhase]:
     mesh=LogicalMesh(shape={"data": 2}),
   )
   ordered = tuple(nodes[k] for k in ["x", *(f"n{i}" for i in range(num_ops)), "out"])
-  return ProvenGraph(graph=graph, ordered_nodes=ordered)
+  return ProvenGraph.mint(graph, ordered_nodes=ordered)
+
+
+_LAW_IR_SNAPSHOT_MANIFEST: dict[str, list[dict[str, str]]] = {
+  "operations": [
+    {"name": op_name, "api_path": f"ai.onnx.{op_name}"}
+    for op_name in ("Input", "Output", "Relu", "Sigmoid", "Neg", "Abs")
+  ],
+}
+
+
+@st.composite
+def cumulative_proven_graphs(draw: st.DrawFn) -> CumulativeProvenGraph:
+  """Generate cumulative `ProvenGraph` witnesses across all 4 phantom proof phases.
+
+  Args:
+      draw: Hypothesis draw callback.
+
+  Returns:
+      Generated `ProvenGraph` at `AcyclicSortedPhase`, `AcyclicAndSchemaPhase`,
+      `AcyclicSchemaShardingPhase`, or `FullyVerifiedPhase`.
+  """
+  acyclic = draw(proven_acyclic_graphs())
+  phase_idx = draw(st.sampled_from([0, 1, 2, 3]))
+  if phase_idx == 0:
+    return acyclic
+  schema_v = upgrade_to_schema_valid(acyclic)
+  assert isinstance(schema_v, Valid)
+  if phase_idx == 1:
+    return schema_v.value
+  shard_v = upgrade_to_sharding_valid(schema_v.value)
+  assert isinstance(shard_v, Valid)
+  if phase_idx == 2:
+    return shard_v.value
+  full_res = prove_fully_verified(acyclic.thaw(), snapshots_path=_LAW_IR_SNAPSHOT_MANIFEST)
+  assert isinstance(full_res, Ok)
+  return full_res.value
+
+
+@st.composite
+def snapshot_envelopes(draw: st.DrawFn) -> SnapshotEnvelope:
+  """Generate valid `SnapshotEnvelope` models with Ghost Protocol v2 Python references.
+
+  Args:
+      draw: Hypothesis draw callback.
+
+  Returns:
+      Generated `SnapshotEnvelope`.
+  """
+  target = draw(st.sampled_from(["demo_fw", "math_fw"]))
+  fn_names = draw(st.lists(st.sampled_from(["alpha", "beta", "gamma"]), min_size=1, max_size=2, unique=True))
+  refs = [
+    GhostPythonRef(
+      name=fn_name,
+      api_path=f"{target}.{fn_name}",
+      kind="function",
+      docstring=f"Execute {fn_name}.",
+      returns_type="int",
+    )
+    for fn_name in fn_names
+  ]
+  return SnapshotEnvelope(
+    schema_version="2.0.0",
+    target=target,
+    version="1.0.0",
+    categories={"array_api": list(refs)},
+  )
+
+
+@st.composite
+def cumulative_proven_snapshots(
+  draw: st.DrawFn,
+  source_dir: Path | None = None,
+) -> CumulativeProvenSnapshot:
+  """Generate cumulative `ProvenSnapshot` witnesses across `EnvelopeValidPhase`..`FullyCertifiedSnapshotPhase`.
+
+  Args:
+      draw: Hypothesis draw callback.
+      source_dir: Optional directory containing matching stub sources for `FullyCertifiedSnapshotPhase`.
+
+  Returns:
+      Generated `ProvenSnapshot` at a cumulative certification phase.
+  """
+  env = draw(snapshot_envelopes())
+  phase_idx = draw(st.sampled_from([0, 1, 2, 3] if source_dir is not None else [0, 1, 2]))
+  p_env = prove_envelope_valid(env)
+  assert isinstance(p_env, Valid)
+  if phase_idx == 0:
+    return p_env.value
+  p_hyd = upgrade_to_hydrated(p_env.value)
+  assert isinstance(p_hyd, Valid)
+  if phase_idx == 1:
+    return p_hyd.value
+  p_det = upgrade_to_deterministic(p_hyd.value)
+  assert isinstance(p_det, Valid)
+  if phase_idx == 2 or source_dir is None:
+    return p_det.value
+  p_cert = certify_snapshot_pipeline(env, source_dir, min_score=0.0)
+  if isinstance(p_cert, Valid):
+    return p_cert.value
+  return p_det.value
 
 
 __all__ = [
+  "CumulativeProvenGraph",
+  "CumulativeProvenSnapshot",
   "OpType",
   "VariantRewrite",
+  "canonical_ops",
+  "compiler_domain_errors",
+  "cumulative_proven_graphs",
+  "cumulative_proven_snapshots",
   "diagnostic_logs",
   "framework_traits_strategy",
+  "ir_domain_errors",
   "knowledge_overlays",
   "mlir_types",
+  "non_empty_lists",
   "parsed_type_exprs",
+  "polynomials",
   "proven_acyclic_graphs",
+  "snapshot_domain_errors",
+  "snapshot_envelopes",
+  "switcheroo_domain_errors",
+  "sym_exprs",
   "symbol_types",
   "variant_rewrites",
 ]

@@ -9,7 +9,7 @@ from unittest import mock
 
 import libcst as cst
 import pytest
-from ml_switcheroo_ir import DType, LogicalEdge, LogicalGraph, LogicalNode
+from ml_switcheroo_ir import DType, LogicalEdge, LogicalGraph, LogicalNode, ProvenGraph
 
 import ml_switcheroo as mls
 from ml_switcheroo.config import ConversionMode, OptimizationLevel
@@ -377,3 +377,53 @@ def test_build_optimization_endo_and_cyclic_fallback() -> None:
   )
   opt_cyclic, _ = run_multi_pass_optimizer(cyclic, opt_level=OptimizationLevel.O1)
   assert "a" in opt_cyclic.nodes
+
+  from ml_switcheroo_ir import FullyVerifiedPhase, Ok
+
+  from ml_switcheroo.core.compiler.compiler_passes import run_acyclic_canonical_optimize_pipeline
+  from ml_switcheroo.core.compiler.fusion import QKVDefusionPass, QKVFusionPass
+  from ml_switcheroo.core.compiler.proven_pipeline import prove_complete_pipeline
+  from ml_switcheroo.core.compiler.qwen_fusion import (
+    SwiGLUDefusionPass,
+    SwiGLUFusionPass,
+    VisionPatchEmbeddingDefusionPass,
+    VisionPatchEmbeddingFusionPass,
+  )
+  from ml_switcheroo.core.compiler.sharding import (
+    MlxDistributedShardingPass,
+    PyTorchDTensorShardingPass,
+    ShardingInferencePass,
+    apply_sharding_passes_proven,
+  )
+  from ml_switcheroo.core.compiler.sharding_extractor import ShardingExtractionPass
+
+  sample_with_out = _build_sample_graph()
+  manifest = {op: {"name": op} for op in ("Input", "Constant", "Add", "Relu", "Output")}
+  verified_res = prove_complete_pipeline(sample_with_out, snapshots=manifest)
+  assert isinstance(verified_res, Ok)
+  verified_proven: ProvenGraph[FullyVerifiedPhase] = verified_res.value
+  opt_proven = run_acyclic_canonical_optimize_pipeline(verified_proven)
+  assert "dead_node" not in opt_proven.thaw().nodes
+
+  sample_no_out = _build_sample_graph()
+  sample_no_out.outputs = []
+  verified_no_out = prove_complete_pipeline(sample_no_out, snapshots=manifest)
+  assert isinstance(verified_no_out, Ok)
+  opt_no_out = run_acyclic_canonical_optimize_pipeline(verified_no_out.value)
+  assert "dead_node" in opt_no_out.thaw().nodes
+
+  for pass_inst in (
+    QKVFusionPass(),
+    QKVDefusionPass(),
+    SwiGLUFusionPass(),
+    SwiGLUDefusionPass(),
+    VisionPatchEmbeddingFusionPass(),
+    VisionPatchEmbeddingDefusionPass(),
+    ShardingInferencePass(),
+    PyTorchDTensorShardingPass(),
+    MlxDistributedShardingPass(),
+    ShardingExtractionPass(),
+  ):
+    res_p = pass_inst.apply_proven(verified_proven)
+    assert isinstance(res_p, Ok)
+  assert isinstance(apply_sharding_passes_proven(verified_proven, fuse=True), Ok)

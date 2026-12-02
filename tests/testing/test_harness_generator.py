@@ -47,6 +47,9 @@ def test_harness_adapter_shim_exceptions() -> None:
 
       Returns:
           Resulting `str` from get to numpy code.
+
+      Raises:
+          RuntimeError: Raised intentionally during `get_to_numpy_code` test execution.
       """
       raise RuntimeError("Fail")
 
@@ -92,6 +95,9 @@ def test_harness_extract_module_functions_oserror() -> None:
 
     Returns:
         Resulting `str` from mock getsource.
+
+    Raises:
+        OSError: Raised intentionally during `mock_getsource` test execution.
     """
     if inspect.isfunction(obj):
       raise OSError("fail")
@@ -132,6 +138,9 @@ def test_harness_generate_adapter_shim_oserror() -> None:
 
     Returns:
         Resulting `str` from mock getsource.
+
+    Raises:
+        OSError: Raised intentionally during `mock_getsource` test execution.
     """
     if obj.__name__ == "convert":
       raise OSError("fail")
@@ -174,7 +183,12 @@ def test_harness_build_dynamic_init_with_magic_args() -> None:
   from ml_switcheroo.testing.harness_generator import HarnessGenerator
 
   class MockAdapter:
-    """Test double `MockAdapter` implementing `get_harness_init_code` for harness generator tests."""
+    """Test double `MockAdapter` implementing `get_harness_init_code` for harness generator tests.
+
+    Attributes:
+        harness_imports: Configured `ClassVar[list[str]]` attribute on `MockAdapter`.
+        declared_magic_args: Configured `ClassVar[list[str]]` attribute on `MockAdapter`.
+    """
 
     harness_imports: ClassVar[list[str]] = ["import something"]
     declared_magic_args: ClassVar[list[str]] = ["my_magic_arg"]

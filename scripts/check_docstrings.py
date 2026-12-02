@@ -336,6 +336,23 @@ def find_undocumented_class_attributes(node: ast.ClassDef, doc: str) -> list[str
   return undocumented
 
 
+def _is_overload_stub(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+  """Return `True` when `node` is decorated with `@overload` or `@typing.overload`.
+
+  Args:
+      node: Function or async function AST definition node.
+
+  Returns:
+      `True` if `node` carries an `overload` decorator.
+  """
+  for dec in node.decorator_list:
+    if isinstance(dec, ast.Name) and dec.id == "overload":
+      return True
+    if isinstance(dec, ast.Attribute) and dec.attr == "overload":
+      return True
+  return False
+
+
 def _check_function_node(
   path: Path,
   node: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -395,21 +412,20 @@ def check_file(
   """Validate docstrings, arguments, returns/yields, raises, and class attributes for a file.
 
   Args:
-      path: Path to the Python file to inspect.
+      path: Path to the Python or stub file to inspect.
       check_args: Whether to enforce `Args:` parameter documentation (default: True).
       check_returns: Whether to enforce `Returns:` / `Yields:` documentation (default: matches `check_args`).
-      check_raises: Whether to enforce `Raises:` documentation (default: True on non-test files).
-      check_attributes: Whether to enforce public class `Attributes:` (default: True on non-test files).
+      check_raises: Whether to enforce `Raises:` documentation (default: True across all files).
+      check_attributes: Whether to enforce public class `Attributes:` (default: True across all files).
 
   Returns:
       List of human-readable violation strings found in the file.
   """
   violations: list[str] = []
-  is_prod = not is_test_path(path)
   enforce_args = True if check_args is None else check_args
   enforce_returns = enforce_args if check_returns is None else check_returns
-  enforce_raises = is_prod if check_raises is None else check_raises
-  enforce_attributes = is_prod if check_attributes is None else check_attributes
+  enforce_raises = True if check_raises is None else check_raises
+  enforce_attributes = True if check_attributes is None else check_attributes
 
   source = path.read_text(encoding="utf-8")
   tree = ast.parse(source, filename=str(path))
@@ -424,6 +440,8 @@ def check_file(
 
   for node in ast.walk(tree):
     if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+      if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and path.suffix != ".pyi" and _is_overload_stub(node):
+        continue
       doc = ast.get_docstring(node)
       kind = "class" if isinstance(node, ast.ClassDef) else "function"
       if not doc:
@@ -455,21 +473,21 @@ def check_file(
 
 
 def iter_python_files(targets: typing.Iterable[Path]) -> list[Path]:
-  """Collect all Python files from a sequence of file or directory paths.
+  """Collect all Python (`.py` and `.pyi`) files from a sequence of file or directory paths.
 
   Args:
       targets: Iterable of file or directory paths to scan.
 
   Returns:
-      Sorted list of discovered `.py` file paths.
+      Sorted list of discovered `.py` and `.pyi` file paths.
   """
   files: list[Path] = []
   for target in targets:
-    if target.is_file() and target.suffix == ".py":
+    if target.is_file() and target.suffix in (".py", ".pyi"):
       files.append(target)
     elif target.is_dir():
-      files.extend(sorted(target.rglob("*.py")))
-  return files
+      files.extend(sorted((*target.rglob("*.py"), *target.rglob("*.pyi"))))
+  return sorted(set(files))
 
 
 def main(argv: typing.Sequence[str] | None = None) -> int:
@@ -485,7 +503,7 @@ def main(argv: typing.Sequence[str] | None = None) -> int:
   parser.add_argument(
     "paths",
     nargs="*",
-    default=["src", "scripts", "docs", "tests"],
+    default=["src", "scripts", "docs", "tests", "typings"],
     help="Files or directories to check.",
   )
   args = parser.parse_args(argv)

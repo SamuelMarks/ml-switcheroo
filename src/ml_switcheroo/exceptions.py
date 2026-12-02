@@ -1,19 +1,113 @@
-"""Canonical Domain Exception Hierarchy for ML Switcheroo."""
+"""Canonical Boundary Exception Hierarchy and Pure `SwitcherooDomainError` Projection.
+
+`MLSwitcherooError` subclasses represent outer Python/CLI boundary exceptions carrying
+`.domain_error: SwitcherooDomainError | None`. Pure internal compilation, validation,
+and analysis flows operate over `Result[SwitcherooDomainError, T]` / `Validation` and
+project to exceptions strictly at imperative boundaries via `to_switcheroo_exception`
+and `raise_switcheroo_boundary`.
+"""
+
+from __future__ import annotations
+
+import typing
+
+from ml_ecosystem_snapshots import (
+  CExtensionParseFault,
+  ComplianceThresholdFault,
+  DeterminismLeakFault,
+  GroundingBatchFault,
+  HydrationBatchFault,
+  IdentifierValidationFault,
+  IntrospectionFault,
+  OfflineNetworkFault,
+  SnapshotDomainError,
+  SnapshotEnvelopeFault,
+  SnapshotNotFoundFault,
+  UpstreamIrFault,
+)
+from ml_switcheroo_compiler.core.errors import (
+  ArchiveCodecFault,
+  AutodiffFault,
+  BackendCapabilityFault,
+  BackendEmitFault,
+  CompilerDomainError,
+  DistributedTopologyFault,
+  FrontendLiftFault,
+  InterpreterEvalFault,
+  InvariantViolationFault,
+  IrUpstreamFault,
+  PassExecutionFault,
+  ShapeDTypeFault,
+)
+from ml_switcheroo_ir import (
+  Err,
+  GraphCycleDiagnosticError,
+  GroundingAuditBatchError,
+  IdentifierParseError,
+  IrCodecDecodeError,
+  IrDomainError,
+  Ok,
+  Result,
+  SchemaValidationBatchError,
+  ShapeUnificationError,
+  ShardingValidationBatchError,
+  TranslationIsoError,
+)
+
+from ml_switcheroo.errors import (
+  BatchDomainFault,
+  CliConfigurationFault,
+  CompilerDomainFault,
+  CstSyntaxFault,
+  DialectCapabilityFault,
+  IrDomainFault,
+  OnnxIngestionFault,
+  PluginExecutionFault,
+  SemanticLookupFault,
+  SnapshotDomainFault,
+  SwitcherooDomainError,
+  VerificationDivergenceFault,
+  WeightConversionFault,
+  format_switcheroo_error,
+)
+
+_T = typing.TypeVar("_T")
+_ExceptionArg: typing.TypeAlias = str | int | float | bool | BaseException | tuple[str, ...] | None
 
 
 class MLSwitcherooError(Exception):
-  """Base exception for all ML Switcheroo domain errors."""
+  """Base boundary exception for all ML Switcheroo imperative entrypoints.
+
+  Attributes:
+      domain_error: Optional structured `SwitcherooDomainError` algebraic value.
+  """
+
+  domain_error: SwitcherooDomainError | None
+
+  def __init__(
+    self,
+    *args: _ExceptionArg,
+    domain_error: SwitcherooDomainError | None = None,
+  ) -> None:
+    """Initialize an `MLSwitcherooError` boundary exception.
+
+    Args:
+        args: Positional exception message or diagnostic payload arguments.
+        domain_error: Optional structured `SwitcherooDomainError` value carried across the boundary.
+    """
+    super().__init__(*args)
+    self.domain_error = domain_error
 
 
 SwitcherooError = MLSwitcherooError
 
 
 class ConfigurationError(MLSwitcherooError):
-  """Raised when RuntimeConfig or engine options specify invalid or unsupported settings."""
+  """Raised when RuntimeConfig, CLI flags, or identifier inputs specify invalid settings."""
 
 
 class UnsupportedCapabilityError(ConfigurationError):
-  """Raised when a dialect does not implement a required typeclass capability (e.g., Checkpointable)."""
+  """Raised when a dialect or backend does not implement a required capability."""
 
 
 class CSTValidationError(MLSwitcherooError, TypeError, ValueError):
@@ -21,19 +115,19 @@ class CSTValidationError(MLSwitcherooError, TypeError, ValueError):
 
 
 class TranslationError(MLSwitcherooError):
-  """Raised when AST/CST code translation or transpilation fails."""
+  """Raised when AST/CST or parameter translation between dialects fails."""
 
 
 class TranspilationError(TranslationError):
-  """Alias for TranslationError raised during code transpilation."""
+  """Alias for `TranslationError` raised during code transpilation."""
 
 
 class SnapshotLoadError(MLSwitcherooError, ValueError):
-  """Raised when loading or validating a framework API snapshot fails."""
+  """Raised when loading, certifying, or parsing a framework API snapshot fails."""
 
 
 class SnapshotGroundingError(SnapshotLoadError):
-  """Raised when an operator mapping or variant fails snapshot grounding validation."""
+  """Raised when an operator mapping, graph, or compliance audit fails snapshot grounding."""
 
 
 class SemanticsResolutionError(MLSwitcherooError, ValueError):
@@ -41,7 +135,7 @@ class SemanticsResolutionError(MLSwitcherooError, ValueError):
 
 
 class SemanticLoadError(SemanticsResolutionError):
-  """Raised when ODL specifications, overlays, or framework configurations fail to load or validate."""
+  """Raised when ODL specifications, overlays, or framework configurations fail to load."""
 
 
 class MacroExpansionError(TranslationError, ValueError):
@@ -64,11 +158,11 @@ HookExecutionError = PluginExecutionError
 
 
 class GraphExtractionError(MLSwitcherooError, ValueError):
-  """Raised when extracting a LogicalGraph IR from source AST fails."""
+  """Raised when extracting a `LogicalGraph` IR from source AST fails."""
 
 
 class TopologicalSortError(GraphExtractionError, ValueError):
-  """Raised when a LogicalGraph contains a cycle or invalid topological ordering."""
+  """Raised when a `LogicalGraph` contains a dependency cycle or invalid topological order."""
 
 
 class DialectLoweringError(TranslationError, ValueError):
@@ -76,7 +170,7 @@ class DialectLoweringError(TranslationError, ValueError):
 
 
 class FrontendError(TranslationError, ValueError):
-  """Raised or returned when a compiler frontend fails to parse, lift, or schema-validate source code."""
+  """Raised when a compiler frontend fails to parse, lift, or schema-validate source code."""
 
 
 class BackendEmissionError(DialectLoweringError):
@@ -84,14 +178,14 @@ class BackendEmissionError(DialectLoweringError):
 
 
 class CompilerPassError(MLSwitcherooError, RuntimeError):
-  """Raised or returned when a phase-indexed compiler pass or graph evaluator fails."""
+  """Raised when a phase-indexed compiler pass, shape solver, or graph evaluator fails."""
 
 
 class CompilerCodecError(MLSwitcherooError, ValueError):
-  """Raised or returned when a bidirectional compiler IR or tensor archive codec fails to decode."""
+  """Raised when a bidirectional compiler IR or tensor archive codec fails to decode."""
 
 
-class SyntaxParseError(MLSwitcherooError, ValueError):
+class SyntaxParseError(CSTValidationError):
   """Raised when parsing source text into a domain CST fails."""
 
 
@@ -101,6 +195,185 @@ class IngestionParseError(SyntaxParseError):
 
 class VerificationExecutionError(MLSwitcherooError, ValueError):
   """Raised when equivalence verification or fuzzing fails during target execution."""
+
+
+def _project_ir_error(
+  ir_err: IrDomainError,
+  message: str,
+  envelope: SwitcherooDomainError,
+) -> MLSwitcherooError:
+  """Map any of the 8 `IrDomainError` variants onto its canonical `MLSwitcherooError` subclass.
+
+  Args:
+      ir_err: Upstream `IrDomainError` variant.
+      message: Pre-rendered human-readable diagnostic string.
+      envelope: Enclosing `SwitcherooDomainError` value stored on `.domain_error`.
+
+  Returns:
+      Typed `MLSwitcherooError` boundary exception instance.
+  """
+  match ir_err:
+    case IdentifierParseError():
+      return ConfigurationError(message, domain_error=envelope)
+    case GraphCycleDiagnosticError():
+      return TopologicalSortError(message, domain_error=envelope)
+    case SchemaValidationBatchError():
+      return FrontendError(message, domain_error=envelope)
+    case ShardingValidationBatchError():
+      return CompilerPassError(message, domain_error=envelope)
+    case GroundingAuditBatchError():
+      return SnapshotGroundingError(message, domain_error=envelope)
+    case TranslationIsoError():
+      return DialectLoweringError(message, domain_error=envelope)
+    case IrCodecDecodeError():
+      return CompilerCodecError(message, domain_error=envelope)
+    case ShapeUnificationError():
+      return CompilerPassError(message, domain_error=envelope)
+    case _ as unreachable:
+      typing.assert_never(unreachable)
+
+
+def _project_snapshot_error(
+  snap_err: SnapshotDomainError,
+  message: str,
+  envelope: SwitcherooDomainError,
+) -> MLSwitcherooError:
+  """Map any of the 11 `SnapshotDomainError` variants onto its canonical `MLSwitcherooError` subclass.
+
+  Args:
+      snap_err: Upstream `SnapshotDomainError` variant.
+      message: Pre-rendered human-readable diagnostic string.
+      envelope: Enclosing `SwitcherooDomainError` value stored on `.domain_error`.
+
+  Returns:
+      Typed `MLSwitcherooError` boundary exception instance.
+  """
+  match snap_err:
+    case GroundingBatchFault() | ComplianceThresholdFault():
+      return SnapshotGroundingError(message, domain_error=envelope)
+    case UpstreamIrFault(ir_error=inner_ir):
+      return _project_ir_error(inner_ir, message, envelope)
+    case (
+      SnapshotNotFoundFault()
+      | SnapshotEnvelopeFault()
+      | IdentifierValidationFault()
+      | HydrationBatchFault()
+      | DeterminismLeakFault()
+      | IntrospectionFault()
+      | CExtensionParseFault()
+      | OfflineNetworkFault()
+    ):
+      return SnapshotLoadError(message, domain_error=envelope)
+    case _ as unreachable:
+      typing.assert_never(unreachable)
+
+
+def _project_compiler_error(
+  comp_err: CompilerDomainError,
+  message: str,
+  envelope: SwitcherooDomainError,
+) -> MLSwitcherooError:
+  """Map any of the 11 `CompilerDomainError` variants onto its canonical `MLSwitcherooError` subclass.
+
+  Args:
+      comp_err: Upstream `CompilerDomainError` variant.
+      message: Pre-rendered human-readable diagnostic string.
+      envelope: Enclosing `SwitcherooDomainError` value stored on `.domain_error`.
+
+  Returns:
+      Typed `MLSwitcherooError` boundary exception instance.
+  """
+  match comp_err:
+    case IrUpstreamFault(ir_error=inner_ir):
+      return _project_ir_error(inner_ir, message, envelope)
+    case FrontendLiftFault():
+      return FrontendError(message, domain_error=envelope)
+    case BackendCapabilityFault():
+      return UnsupportedCapabilityError(message, domain_error=envelope)
+    case BackendEmitFault():
+      return BackendEmissionError(message, domain_error=envelope)
+    case ArchiveCodecFault():
+      return CompilerCodecError(message, domain_error=envelope)
+    case (
+      PassExecutionFault()
+      | ShapeDTypeFault()
+      | AutodiffFault()
+      | InterpreterEvalFault()
+      | DistributedTopologyFault()
+      | InvariantViolationFault()
+    ):
+      return CompilerPassError(message, domain_error=envelope)
+    case _ as unreachable:
+      typing.assert_never(unreachable)
+
+
+def to_switcheroo_exception(err: SwitcherooDomainError) -> MLSwitcherooError:
+  """Project any pure `SwitcherooDomainError` value into a typed `MLSwitcherooError` boundary exception.
+
+  Args:
+      err: Closed `SwitcherooDomainError` algebraic sum type instance.
+
+  Returns:
+      Specific `MLSwitcherooError` subclass carrying `.domain_error == err`.
+  """
+  msg = format_switcheroo_error(err)
+  match err:
+    case IrDomainFault(error=ir_err):
+      return _project_ir_error(ir_err, msg, err)
+    case SnapshotDomainFault(error=snap_err):
+      return _project_snapshot_error(snap_err, msg, err)
+    case CompilerDomainFault(error=comp_err):
+      return _project_compiler_error(comp_err, msg, err)
+    case CstSyntaxFault():
+      return SyntaxParseError(msg, domain_error=err)
+    case SemanticLookupFault():
+      return SemanticsResolutionError(msg, domain_error=err)
+    case DialectCapabilityFault():
+      return UnsupportedCapabilityError(msg, domain_error=err)
+    case PluginExecutionFault():
+      return PluginExecutionError(msg, domain_error=err)
+    case WeightConversionFault():
+      return TranslationError(msg, domain_error=err)
+    case OnnxIngestionFault():
+      return IngestionParseError(msg, domain_error=err)
+    case VerificationDivergenceFault():
+      return VerificationExecutionError(msg, domain_error=err)
+    case CliConfigurationFault():
+      return ConfigurationError(msg, domain_error=err)
+    case BatchDomainFault(errors=batch):
+      head_exc = to_switcheroo_exception(batch.head)
+      return type(head_exc)(msg, domain_error=err)
+    case _ as unreachable:
+      typing.assert_never(unreachable)
+
+
+@typing.overload
+def raise_switcheroo_boundary(res: Err[SwitcherooDomainError]) -> typing.NoReturn: ...
+
+
+@typing.overload
+def raise_switcheroo_boundary(res: Result[SwitcherooDomainError, _T]) -> _T: ...
+
+
+def raise_switcheroo_boundary(res: Result[SwitcherooDomainError, _T]) -> _T:
+  """Unwrap `Ok(_T)` or raise `to_switcheroo_exception(err)` at an outer imperative/CLI boundary.
+
+  Args:
+      res: Pure `Result[SwitcherooDomainError, _T]` computation outcome.
+
+  Returns:
+      Unwrapped value of type `_T` when `res` is `Ok`.
+
+  Raises:
+      MLSwitcherooError: Projected boundary exception when `res` is `Err`.
+  """
+  match res:
+    case Ok(value=val):
+      return val
+    case Err(error=err):
+      raise to_switcheroo_exception(err)
+    case _ as unreachable:
+      typing.assert_never(unreachable)
 
 
 __all__ = [
@@ -130,4 +403,6 @@ __all__ = [
   "TranspilationError",
   "UnsupportedCapabilityError",
   "VerificationExecutionError",
+  "raise_switcheroo_boundary",
+  "to_switcheroo_exception",
 ]

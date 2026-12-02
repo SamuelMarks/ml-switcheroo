@@ -1,5 +1,7 @@
 """Test suite for the Compiler Gap module."""
 
+from typing_extensions import override
+
 
 def test_compiler_backend_base() -> None:
   """Verify `CompilerBackend.compile_proven` raises `NotImplementedError` during compiler backend base."""
@@ -9,6 +11,7 @@ def test_compiler_backend_base() -> None:
   class DummyBackend(CompilerBackend):
     """Stub `CompilerBackend` subclass implementing `compile_proven` for compiler tests."""
 
+    @override
     def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
       """Mock implementation of compile_proven.
 

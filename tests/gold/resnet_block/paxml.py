@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import activations, convolutions, normalizations
+from typing_extensions import override
 
 
 class ResidualBlock(base_layer.BaseLayer):
@@ -10,6 +11,7 @@ class ResidualBlock(base_layer.BaseLayer):
 
   channels = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(

@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.stablehlo import StableHloBackend
 from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode
@@ -25,6 +26,7 @@ class ComplexLinalgSemanticsMock(SemanticsManager):
     """Initialize empty semantics manager without disk hydration."""
     super().__init__(load_defaults=False)
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Get mock definition for kind.
 

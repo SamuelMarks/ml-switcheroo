@@ -7,7 +7,11 @@ executable Python code conforming to the `ml_switcheroo_ir` specification.
 import json
 import typing
 
+from ml_switcheroo_compiler.contracts.iso import CheckedIso
+from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
+from ml_switcheroo_ir import Err, Ok, Result
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
@@ -58,6 +62,7 @@ class IrBackend(CompilerBackend):
     self.semantics = semantics
     self.format = format
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Serialize a ``ProvenGraph[AcyclicSortedPhase]`` into canonical IR JSON or Python code.
 
@@ -72,6 +77,7 @@ class IrBackend(CompilerBackend):
       return self.compile_proven_to_python(proven)
     return self.compile_proven_to_json(proven)
 
+  @override
   def compile(self, graph: LogicalGraph) -> str:
     """Validate and compile a ``LogicalGraph`` into IR text via ``ProvenGraph[AcyclicSortedPhase]``.
 
@@ -172,6 +178,8 @@ class IrBackend(CompilerBackend):
       "name": graph.name,
       "nodes": list(nodes_payload),
       "edges": edges_payload,
+      "inputs": [str(inp) for inp in graph.inputs],
+      "outputs": [str(out) for out in graph.outputs],
     }
 
     mesh_shape_dict = extract_mesh_shape(graph.mesh)
@@ -253,6 +261,8 @@ class IrBackend(CompilerBackend):
     lines.append(f"        name={graph.name!r},")
     lines.append("        nodes=nodes,")
     lines.append("        edges=edges,")
+    lines.append(f"        inputs={list(graph.inputs)!r},")
+    lines.append(f"        outputs={list(graph.outputs)!r},")
     lines.append("        mesh=mesh,")
     lines.append("    )")
     lines.append("")
@@ -275,14 +285,69 @@ class IrBackend(CompilerBackend):
     Returns:
         Optional[GroundingReport]: A GroundingReport if ml_ecosystem_snapshots is available, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.compiler import validate_onnx_op
+    from ml_ecosystem_snapshots.grounding.compiler import validate_onnx_op
 
+    try:
       report: "GroundingReport" = validate_onnx_op(
         op_name=op_name,
         inputs_count=inputs_count,
         attributes=attributes,
       )
       return report
-    except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       return None
+
+
+def build_proven_graph_ir_iso(ir_format: str = "python") -> CheckedIso[ProvenGraph[AcyclicSortedPhase], str]:
+  """Construct a ``CheckedIso[ProvenGraph[AcyclicSortedPhase], str]`` for Python or JSON IR roundtrips.
+
+  Args:
+      ir_format: ``'python'`` or ``'json'`` serialization format.
+
+  Returns:
+      ``CheckedIso[ProvenGraph[AcyclicSortedPhase], str]`` witness.
+  """
+  from ml_switcheroo.core.compiler.frontends.ir import IrFrontend
+  from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
+  from ml_switcheroo.core.compiler.proven_pipeline import prove_graph_acyclic
+  from ml_switcheroo.exceptions import MLSwitcherooError
+
+  def _to_ir(proven: ProvenGraph[AcyclicSortedPhase]) -> Result[CompilerDomainError, str]:
+    """Emit Python or JSON IR string from ``proven``.
+
+    Args:
+        proven: ``ProvenGraph[AcyclicSortedPhase]`` witness.
+
+    Returns:
+        ``Ok(ir_text)`` or ``Err(BackendEmitFault)``.
+    """
+    try:
+      return Ok(IrBackend(format=ir_format).compile_proven(proven))
+    except (ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(BackendEmitFault(backend=f"ir_{ir_format}", node_id=None, op_type=None, reason=str(exc)))
+
+  def _from_ir(ir_text: str) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+    """Parse Python or JSON IR text back into ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        ir_text: Serialized IR text.
+
+    Returns:
+        ``Ok(ProvenGraph[AcyclicSortedPhase])`` or ``Err(FrontendLiftFault)``.
+    """
+    if not ir_text or not ir_text.strip():
+      return Err(FrontendLiftFault(source_span=None, node_type=f"ir_{ir_format}", reason="Empty IR text."))
+    try:
+      graph = canonicalize_compiler_graph(IrFrontend(ir_text).parse_to_graph())
+    except (SyntaxError, ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(FrontendLiftFault(source_span=None, node_type=f"ir_{ir_format}", reason=str(exc)))
+    acyc = prove_graph_acyclic(graph)
+    if isinstance(acyc, Err):
+      return Err(FrontendLiftFault(source_span=None, node_type=f"ir_{ir_format}", reason=str(acyc.error)))
+    return acyc
+
+  return CheckedIso(to_target=_to_ir, from_target=_from_ir)
+
+
+PROVEN_GRAPH_PYTHON_IR_ISO: CheckedIso[ProvenGraph[AcyclicSortedPhase], str] = build_proven_graph_ir_iso("python")
+PROVEN_GRAPH_JSON_IR_ISO: CheckedIso[ProvenGraph[AcyclicSortedPhase], str] = build_proven_graph_ir_iso("json")

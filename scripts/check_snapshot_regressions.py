@@ -1,43 +1,31 @@
-"""Snapshot Regression and Diff Checking Utility.
+"""Snapshot Regression and Diff Checking Utility (`ml_ecosystem_snapshots` `v0.0.9`).
 
-This script compares upstream framework snapshots or dynamic extracts using
-`ml_ecosystem_snapshots.diff` to identify API removals, breaking signature changes,
-and type modifications. It generates changelog reports and fails CI when regressions
-occur.
+Compares upstream framework snapshots or dynamic extracts using `diff_snapshots`,
+`DIFF_RESULT_MONOID`, and `DIFF_CHANGELOG_PRETTY` to identify API removals, breaking
+signature changes, and type modifications.
 """
 
+from __future__ import annotations
+
 import argparse
+import functools
 import gzip
 import json
 import sys
 import typing
 from pathlib import Path
 
+from ml_ecosystem_snapshots import (
+  DIFF_CHANGELOG_PRETTY,
+  DIFF_RESULT_MONOID,
+  EnvelopeValidPhase,
+  ProvenSnapshot,
+  SnapshotDomainError,
+)
+from ml_ecosystem_snapshots.api import extract_snapshot_isolated
+from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult, diff_snapshots, generate_changelog
 from ml_switcheroo_ir import Err, Ok, Result
 from pydantic import JsonValue
-
-from ml_switcheroo.ingestion.snapshot_parser import WireSerializableSnapshotProtocol
-
-try:
-  from ml_ecosystem_snapshots.api import extract_snapshot_isolated
-  from ml_ecosystem_snapshots.diff import diff_snapshots, generate_changelog
-except ImportError:
-  diff_snapshots = None
-  generate_changelog = None
-  extract_snapshot_isolated = None
-
-
-@typing.runtime_checkable
-class DiffResultProtocol(typing.Protocol):
-  """Protocol for snapshot diff results.
-
-  Attributes:
-      removed: The removed (`typing.Sequence[str]`).
-      breaking_signature_changed: The breaking signature changed (`typing.Sequence[str]`).
-  """
-
-  removed: typing.Sequence[str]
-  breaking_signature_changed: typing.Sequence[str]
 
 
 def load_snapshot_file(path: str | Path) -> dict[str, JsonValue]:
@@ -51,7 +39,7 @@ def load_snapshot_file(path: str | Path) -> dict[str, JsonValue]:
 
   Raises:
       FileNotFoundError: If the file does not exist.
-      ValueError: If the file content cannot be parsed as JSON.
+      ValueError: If the file content cannot be parsed as JSON object or array.
   """
   p = Path(path)
   if not p.exists():
@@ -72,64 +60,71 @@ def load_snapshot_file(path: str | Path) -> dict[str, JsonValue]:
 
 
 def compare_snapshots(
-  snap1: typing.Mapping[str, JsonValue] | WireSerializableSnapshotProtocol,
-  snap2: typing.Mapping[str, JsonValue] | WireSerializableSnapshotProtocol,
-) -> DiffResultProtocol | JsonValue | None:
-  """Diff two snapshot data structures using ml_ecosystem_snapshots.
+  snap1: DiffableSnapshotInput,
+  snap2: DiffableSnapshotInput,
+) -> DiffResult:
+  """Diff two snapshot data structures or `ProvenSnapshot`s using `ml_ecosystem_snapshots`.
 
   Args:
-      snap1: Older snapshot data dictionary or ProvenSnapshot.
-      snap2: Newer snapshot data dictionary or ProvenSnapshot.
+      snap1: Older snapshot data dictionary, envelope, or `ProvenSnapshot`.
+      snap2: Newer snapshot data dictionary, envelope, or `ProvenSnapshot`.
 
   Returns:
-      A DiffResult object, or None if diff engine is unavailable.
+      Concrete `DiffResult` describing API additions, removals, and signature changes.
   """
-  if diff_snapshots is None:
-    return None
-  res: DiffResultProtocol | JsonValue = diff_snapshots(snap1, snap2)
-  return res
+  return diff_snapshots(snap1, snap2)
 
 
-def render_markdown_changelog(diff: DiffResultProtocol | JsonValue | None) -> str:
-  """Generate a Markdown formatted changelog report from a DiffResult.
+def combine_diff_results(diffs: typing.Iterable[DiffResult]) -> DiffResult:
+  """Fold multiple `DiffResult` instances via `DIFF_RESULT_MONOID`.
 
   Args:
-      diff: DiffResult instance.
+      diffs: Iterable of `DiffResult` instances.
+
+  Returns:
+      Combined `DiffResult`.
+  """
+  return functools.reduce(DIFF_RESULT_MONOID.combine, diffs, DIFF_RESULT_MONOID.empty())
+
+
+def render_markdown_changelog(diff: DiffResult | None) -> str:
+  """Generate a Markdown formatted changelog report from `diff` via `DIFF_CHANGELOG_PRETTY`.
+
+  Args:
+      diff: Optional `DiffResult` instance.
 
   Returns:
       Formatted markdown changelog string.
   """
-  if generate_changelog is None or diff is None:
-    return "# Changelog Report\n\nDiff engine not available.\n"
-  return str(generate_changelog(diff))
+  if diff is None:
+    nl = chr(10)
+    return f"# Changelog Report{nl}{nl}No diff result provided.{nl}"
+  return str(DIFF_CHANGELOG_PRETTY.render(diff))
 
 
-def has_breaking_changes(diff: DiffResultProtocol | JsonValue | None) -> bool:
-  """Determine whether a DiffResult contains breaking API changes.
-
-  A change is considered breaking if APIs were removed or breaking signature
-  changes were detected.
+def has_breaking_changes(diff: DiffResult | None) -> bool:
+  """Determine whether `diff` contains breaking API changes.
 
   Args:
-      diff: DiffResult instance.
+      diff: Optional `DiffResult` instance.
 
   Returns:
-      True if breaking changes exist, False otherwise.
+      True if APIs were removed or breaking signature changes were detected.
   """
-  if not isinstance(diff, DiffResultProtocol):
+  if diff is None:
     return False
-  removed = diff.removed
-  breaking_sig = diff.breaking_signature_changed
-  return bool(removed or breaking_sig)
+  return bool(diff.removed or diff.breaking_signature_changed)
 
 
 def _unwrap_isolated_snapshot(
-  raw: Result[JsonValue, WireSerializableSnapshotProtocol] | WireSerializableSnapshotProtocol | JsonValue,
+  raw: Result[SnapshotDomainError, ProvenSnapshot[EnvelopeValidPhase]]
+  | ProvenSnapshot[EnvelopeValidPhase]
+  | dict[str, JsonValue],
 ) -> dict[str, JsonValue] | None:
-  """Normalize an ``extract_snapshot_isolated`` outcome into a wire dictionary.
+  """Normalize an ``extract_snapshot_isolated`` outcome into a non-empty wire dictionary.
 
   Args:
-      raw: ``Result[SnapshotError, ProvenSnapshot]``, ``ProvenSnapshot``, or raw ``dict``.
+      raw: ``Result[SnapshotDomainError, ProvenSnapshot]``, ``ProvenSnapshot``, or ``dict``.
 
   Returns:
       Extracted non-empty snapshot dictionary, or ``None`` if extraction failed or was empty.
@@ -137,14 +132,12 @@ def _unwrap_isolated_snapshot(
   if isinstance(raw, Err):
     return None
   if isinstance(raw, Ok):
-    inner = raw.value
-    if isinstance(inner, WireSerializableSnapshotProtocol):
-      wire = inner.to_wire_dict()
-      return wire if wire else None
-  if isinstance(raw, WireSerializableSnapshotProtocol):
+    wire = raw.value.to_wire_dict()
+    return wire if wire else None
+  if isinstance(raw, ProvenSnapshot):
     wire = raw.to_wire_dict()
     return wire if wire else None
-  if isinstance(raw, dict) and raw:
+  if raw:
     return raw
   return None
 
@@ -185,9 +178,6 @@ def run_regression_check(
       print(f"Error loading newer snapshot: {e}", file=sys.stderr)
       return 1
   elif framework:
-    if extract_snapshot_isolated is None:
-      print("Error: extract_snapshot_isolated not available in environment.", file=sys.stderr)
-      return 1
     print(f"Extracting live snapshot for framework '{framework}' in isolated child subprocess...")
     extracted = _unwrap_isolated_snapshot(extract_snapshot_isolated(framework))
     if extracted is None:
@@ -271,6 +261,7 @@ if __name__ == "__main__":
 
 
 __all__ = [
+  "combine_diff_results",
   "compare_snapshots",
   "diff_snapshots",
   "extract_snapshot_isolated",

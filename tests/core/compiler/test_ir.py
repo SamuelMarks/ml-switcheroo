@@ -1,5 +1,7 @@
 """Test suite for the Ir module."""
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.ir import LogicalEdge, LogicalGraph, LogicalNode, topological_sort
 
 
@@ -235,6 +237,7 @@ def test_v008_mesh_sharding_symbolic_and_attr_projection_helpers() -> None:
       """
       return env.get("N", 8)
 
+    @override
     def __str__(self) -> str:
       """Format symbolic expression.
 
@@ -276,6 +279,7 @@ def test_v008_mesh_sharding_symbolic_and_attr_projection_helpers() -> None:
       """
       return 0
 
+    @override
     def __str__(self) -> str:
       """Format device string.
 
@@ -380,12 +384,26 @@ def test_v008_mesh_sharding_symbolic_and_attr_projection_helpers() -> None:
     raise ValueError("boom")
 
   err_res = run_proven_graph_pass(
-    ProvenGraph[AcyclicSortedPhase](graph=g, ordered_nodes=tuple(g.nodes.values())),
+    ProvenGraph[AcyclicSortedPhase].mint(g, ordered_nodes=tuple(g.nodes.values())),
     GraphTransformPass(name="failing", apply=_failing_pass),
   )
   assert isinstance(err_res, Err)
   assert isinstance(err_res.error, PassExecutionError)
   assert "boom" in err_res.error.message
+
+  from ml_switcheroo.core.compiler.ir import (
+    FROZEN_LOGICAL_GRAPH_EQ,
+    FROZEN_LOGICAL_GRAPH_HASH,
+    freeze_canonical_graph,
+    frozen_graphs_equal,
+  )
+
+  fg1 = freeze_canonical_graph(g)
+  fg2 = freeze_canonical_graph(fg1)
+  assert fg2 is fg1
+  assert FROZEN_LOGICAL_GRAPH_EQ.eq(fg1, fg2)
+  assert FROZEN_LOGICAL_GRAPH_HASH.hash_value(fg1) == FROZEN_LOGICAL_GRAPH_HASH.hash_value(fg2)
+  assert frozen_graphs_equal(g, fg1) is True
 
   nested_sub = LogicalGraph(name="SubBranch", nodes={"s": LogicalNode(id="s", op_type="Relu")})
   g.nodes["y"].attributes = {
@@ -393,6 +411,7 @@ def test_v008_mesh_sharding_symbolic_and_attr_projection_helpers() -> None:
     "dict_sub": {"inner": nested_sub},
     "list_sub": [nested_sub, 1],
     "tuple_sub": (nested_sub, "ok"),
+    "raw_bytes": b"weights",
   }
   g.attributes = {"top_sub": nested_sub}
   cloned_g = clone_logical_graph(g)

@@ -5,6 +5,7 @@ and import fixing logic built on top of the generated AST.
 """
 
 import libcst as cst
+from typing_extensions import override
 
 
 class LayoutPermutationPass(cst.CSTTransformer):
@@ -21,6 +22,7 @@ class LayoutPermutationPass(cst.CSTTransformer):
     self.source_layout = source_layout.upper()
     self.target_layout = target_layout.upper()
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Inject permutation calls for known layout-sensitive ops.
 
@@ -61,6 +63,7 @@ class FrameworkMacroPass(cst.CSTTransformer):
     super().__init__()
     self.macros = macros
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Expand macros.
 
@@ -102,6 +105,7 @@ class ImportFixerPass(cst.CSTTransformer):
     super().__init__()
     self.required_imports = required_imports
 
+  @override
   def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
     """Inject missing imports at the top of the module.
 

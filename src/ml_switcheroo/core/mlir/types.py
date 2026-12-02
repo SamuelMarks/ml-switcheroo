@@ -16,7 +16,8 @@ import typing
 from collections.abc import Callable, Sequence
 
 import pydantic
-from ml_switcheroo_ir import Err, Ok, Result
+from ml_switcheroo_compiler.contracts.iso import CheckedIso, codec_to_checked_iso
+from ml_switcheroo_ir import Codec, CodecError, EndoRewrite, Err, Ok, RecursiveFold, Result
 from typing_extensions import assert_never
 
 from ml_switcheroo.core.compiler.ir import DimensionType, format_symbolic_dimension, is_non_bool_int
@@ -202,6 +203,90 @@ TensorType.model_rebuild()
 FunctionType.model_rebuild()
 
 
+def _map_mlir_type_children(
+  mlir_type: MLIRType,
+  fn: Callable[[MLIRType], MLIRType],
+) -> MLIRType:
+  """Map ``fn`` across the immediate child ``MLIRType`` fields of ``mlir_type``.
+
+  Args:
+      mlir_type: Closed ``MLIRType`` instance.
+      fn: Single-layer ``MLIRType`` endomorphism.
+
+  Returns:
+      Rebuilt ``MLIRType`` with immediate children mapped.
+  """
+  match mlir_type:
+    case IntegerType() | FloatType():
+      return mlir_type
+    case ComplexType(element_type=elem):
+      mapped_elem = fn(elem)
+      return ComplexType(element_type=mapped_elem if isinstance(mapped_elem, FloatType) else elem)
+    case TensorType(element_type=elem, shape=shape):
+      return TensorType(element_type=fn(elem), shape=shape)
+    case FunctionType(inputs=ins, results=outs):
+      return FunctionType(
+        inputs=tuple(fn(i) for i in ins),
+        results=tuple(fn(o) for o in outs),
+      )
+    case _ as unreachable:
+      assert_never(unreachable)
+
+
+MLIR_TYPE_ENDO_REWRITE: EndoRewrite[MLIRType] = EndoRewrite(map_children=_map_mlir_type_children)
+
+
+def make_mlir_type_fold(
+  *,
+  on_integer: Callable[[IntegerType], T],
+  on_float: Callable[[FloatType], T],
+  on_complex: Callable[[FloatType, T], T],
+  on_tensor: Callable[[T, tuple[int | str, ...] | None], T],
+  on_function: Callable[[tuple[T, ...], tuple[T, ...]], T],
+) -> RecursiveFold[MLIRType, T]:
+  """Construct a lawful ``RecursiveFold[MLIRType, T]`` witness from branch eliminators.
+
+  Args:
+      on_integer: Leaf handler for :class:`IntegerType`.
+      on_float: Leaf handler for :class:`FloatType`.
+      on_complex: Algebra for :class:`ComplexType` receiving ``(element_type, folded_element)``.
+      on_tensor: Algebra for :class:`TensorType` receiving ``(folded_element, shape)``.
+      on_function: Algebra for :class:`FunctionType` receiving ``(folded_inputs, folded_results)``.
+
+  Returns:
+      ``RecursiveFold[MLIRType, T]`` catamorphism witness.
+  """
+
+  def _step(curr: MLIRType, recurse: Callable[[MLIRType], T]) -> T:
+    """Apply one open-recursive fold step over ``curr``.
+
+    Args:
+        curr: Current ``MLIRType`` node.
+        recurse: Open-recursive sub-expression folder.
+
+    Returns:
+        Folded ``T`` result.
+    """
+    match curr:
+      case IntegerType():
+        return on_integer(curr)
+      case FloatType():
+        return on_float(curr)
+      case ComplexType(element_type=elem):
+        return on_complex(elem, recurse(elem))
+      case TensorType(element_type=elem, shape=shape):
+        return on_tensor(recurse(elem), shape)
+      case FunctionType(inputs=ins, results=outs):
+        return on_function(
+          tuple(recurse(i) for i in ins),
+          tuple(recurse(o) for o in outs),
+        )
+      case _ as unreachable:
+        assert_never(unreachable)
+
+  return RecursiveFold(fold_step=_step)
+
+
 def fold_mlir_type(
   mlir_type: MLIRType,
   *,
@@ -211,7 +296,7 @@ def fold_mlir_type(
   on_tensor: Callable[[T, tuple[int | str, ...] | None], T],
   on_function: Callable[[tuple[T, ...], tuple[T, ...]], T],
 ) -> T:
-  """Catamorphism recursively folding a closed ``MLIRType`` into ``T``.
+  """Catamorphism recursively folding a closed ``MLIRType`` into ``T`` via :func:`make_mlir_type_fold`.
 
   Args:
       mlir_type: Closed ``MLIRType`` value to fold.
@@ -224,61 +309,13 @@ def fold_mlir_type(
   Returns:
       Folded value of type ``T``.
   """
-  match mlir_type:
-    case IntegerType():
-      return on_integer(mlir_type)
-    case FloatType():
-      return on_float(mlir_type)
-    case ComplexType(element_type=elem):
-      return on_complex(
-        elem,
-        fold_mlir_type(
-          elem,
-          on_integer=on_integer,
-          on_float=on_float,
-          on_complex=on_complex,
-          on_tensor=on_tensor,
-          on_function=on_function,
-        ),
-      )
-    case TensorType(element_type=elem, shape=shape):
-      return on_tensor(
-        fold_mlir_type(
-          elem,
-          on_integer=on_integer,
-          on_float=on_float,
-          on_complex=on_complex,
-          on_tensor=on_tensor,
-          on_function=on_function,
-        ),
-        shape,
-      )
-    case FunctionType(inputs=ins, results=outs):
-      folded_ins = tuple(
-        fold_mlir_type(
-          i,
-          on_integer=on_integer,
-          on_float=on_float,
-          on_complex=on_complex,
-          on_tensor=on_tensor,
-          on_function=on_function,
-        )
-        for i in ins
-      )
-      folded_outs = tuple(
-        fold_mlir_type(
-          o,
-          on_integer=on_integer,
-          on_float=on_float,
-          on_complex=on_complex,
-          on_tensor=on_tensor,
-          on_function=on_function,
-        )
-        for o in outs
-      )
-      return on_function(folded_ins, folded_outs)
-    case _ as unreachable:  # pragma: no cover
-      assert_never(unreachable)
+  return make_mlir_type_fold(
+    on_integer=on_integer,
+    on_float=on_float,
+    on_complex=on_complex,
+    on_tensor=on_tensor,
+    on_function=on_function,
+  ).fold(mlir_type)
 
 
 def _render_tensor_algebra(elem_str: str, shape: tuple[int | str, ...] | None) -> str:
@@ -319,8 +356,50 @@ def _render_function_algebra(inputs: tuple[str, ...], results: tuple[str, ...]) 
   return f"({in_str}) -> {out_str}"
 
 
+MLIR_TYPE_RENDER_FOLD: RecursiveFold[MLIRType, str] = make_mlir_type_fold(
+  on_integer=lambda i: f"i{i.width}",
+  on_float=lambda f: f.name,
+  on_complex=lambda _f, inner: f"complex<{inner}>",
+  on_tensor=_render_tensor_algebra,
+  on_function=_render_function_algebra,
+)
+
+
+def _canonicalize_single_mlir_type(mlir_type: MLIRType) -> MLIRType:
+  """Normalize tensor symbolic dimension tokens on a single ``MLIRType`` node.
+
+  Args:
+      mlir_type: ``MLIRType`` node after child rewrites.
+
+  Returns:
+      Canonicalized ``MLIRType`` node.
+  """
+  if isinstance(mlir_type, TensorType) and mlir_type.shape is not None:
+    norm_dims: list[int | str] = []
+    for dim in mlir_type.shape:
+      if isinstance(dim, str):
+        stripped = dim.strip()
+        norm_dims.append(int(stripped) if stripped.isdigit() else (stripped if stripped else "?"))
+      else:
+        norm_dims.append(dim)
+    return TensorType(element_type=mlir_type.element_type, shape=tuple(norm_dims))
+  return mlir_type
+
+
+def canonicalize_mlir_type(mlir_type: MLIRType) -> MLIRType:
+  """Canonicalize ``mlir_type`` bottom-up via :data:`MLIR_TYPE_ENDO_REWRITE`.
+
+  Args:
+      mlir_type: Root ``MLIRType`` expression.
+
+  Returns:
+      Canonicalized ``MLIRType`` with normalized tensor dimensions.
+  """
+  return MLIR_TYPE_ENDO_REWRITE.bottom_up(mlir_type, _canonicalize_single_mlir_type)
+
+
 def render_mlir_type(mlir_type: MLIRType) -> str:
-  """Render ``mlir_type`` to its canonical MLIR syntax string via :func:`fold_mlir_type`.
+  """Render ``mlir_type`` to its canonical MLIR syntax string via :data:`MLIR_TYPE_RENDER_FOLD`.
 
   Args:
       mlir_type: Closed ``MLIRType`` to render.
@@ -328,14 +407,7 @@ def render_mlir_type(mlir_type: MLIRType) -> str:
   Returns:
       Canonical MLIR type string.
   """
-  return fold_mlir_type(
-    mlir_type,
-    on_integer=lambda i: f"i{i.width}",
-    on_float=lambda f: f.name,
-    on_complex=lambda _f, inner: f"complex<{inner}>",
-    on_tensor=_render_tensor_algebra,
-    on_function=_render_function_algebra,
-  )
+  return MLIR_TYPE_RENDER_FOLD.fold(mlir_type)
 
 
 def _split_top_level(text: str, sep: str) -> list[str]:
@@ -587,15 +659,51 @@ def format_mlir_tensor_type(
   return TensorType(element_type=elem_type, shape=shape_list).to_string()
 
 
+def _decode_mlir_type_str(raw: str) -> Result[CodecError, MLIRType]:
+  """Decode a canonical MLIR type string into ``Result[CodecError, MLIRType]``.
+
+  Args:
+      raw: Candidate MLIR type string.
+
+  Returns:
+      ``Ok(MLIRType)`` or ``Err(CodecError)``.
+  """
+  parsed = parse_mlir_type(raw)
+  if isinstance(parsed, Ok):
+    return parsed
+  return Err(
+    CodecError(
+      path=(),
+      expected="MLIRType string",
+      actual_description=repr(raw),
+      message=parsed.error,
+    )
+  )
+
+
+MLIR_TYPE_STR_CODEC: Codec[str, MLIRType] = Codec(
+  encode=render_mlir_type,
+  decode=_decode_mlir_type_str,
+)
+
+MLIR_TYPE_STR_ISO: CheckedIso[MLIRType, str] = codec_to_checked_iso(MLIR_TYPE_STR_CODEC)
+
+
 __all__ = [
+  "MLIR_TYPE_ENDO_REWRITE",
+  "MLIR_TYPE_RENDER_FOLD",
+  "MLIR_TYPE_STR_CODEC",
+  "MLIR_TYPE_STR_ISO",
   "ComplexType",
   "FloatType",
   "FunctionType",
   "IntegerType",
   "MLIRType",
   "TensorType",
+  "canonicalize_mlir_type",
   "fold_mlir_type",
   "format_mlir_tensor_type",
+  "make_mlir_type_fold",
   "parse_mlir_type",
   "render_mlir_type",
 ]

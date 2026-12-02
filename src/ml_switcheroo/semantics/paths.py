@@ -8,17 +8,7 @@ import os
 from importlib.resources import files
 from pathlib import Path
 
-try:
-  from ml_ecosystem_snapshots.network_env import get_custom_snapshots_paths
-except ImportError:
-
-  def get_custom_snapshots_paths() -> list[str]:
-    """Retrieve custom snapshot directory paths configured via environment variables.
-
-    Returns:
-        list[str]: Empty list fallback when ml_ecosystem_snapshots is not installed.
-    """
-    return []
+from ml_ecosystem_snapshots.network_env import get_custom_snapshots_paths
 
 
 def resolve_semantics_dir() -> Path:

@@ -277,7 +277,7 @@ def _dispatch_verified_pipeline(args: argparse.Namespace) -> int:
       }
       print(json.dumps(err_payload, indent=2))
       return 1
-    case _ as unreachable:  # pragma: no cover
+    case _ as unreachable:
       assert_never(unreachable)
 
 

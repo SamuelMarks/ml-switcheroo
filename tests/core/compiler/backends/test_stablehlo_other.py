@@ -6,6 +6,7 @@ and generation correctness for remaining operations defined in the plan.
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.stablehlo import StableHloBackend
 from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode
@@ -89,6 +90,7 @@ def test_stablehlo_semantics_not_found() -> None:
       """Initialize without loading default knowledge base."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Return None for all operation lookups.
 
@@ -118,6 +120,7 @@ def test_stablehlo_semantics_no_api() -> None:
       """Initialize without loading default knowledge base."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Return an operation definition with an empty StableHLO variant.
 

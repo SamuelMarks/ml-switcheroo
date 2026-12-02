@@ -6,17 +6,59 @@ Knowledge Base JSON files (The Hub) with new operation definitions.
 It replaces the legacy LibCST-based injector that modified `standards_internal.py`.
 """
 
+import dataclasses
 import typing
 from enum import Enum
 
 import yaml
 from ml_switcheroo_ir.schema.ghost import SemanticTier
-from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import OperationDef, ParameterDef
-from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.enums import OdlSpecValue, RuntimeTensorOrValue
 from ml_switcheroo.semantics.paths import resolve_semantics_dir
 from ml_switcheroo.utils.console import log_info, log_success
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class HubOperationRecord:
+  """Immutable serialized Hub operation record prior to YAML emission.
+
+  Attributes:
+      description: Operation summary description.
+      std_args: Tuple of normalized parameter specifications.
+      op_type: Operation kind string (default ``'function'``).
+      return_type: Return type string (default ``'Any'``).
+      is_inplace: Whether operation mutates in-place.
+      output_shape_calc: Optional symbolic output shape expression.
+  """
+
+  description: str
+  std_args: tuple[OdlSpecValue, ...]
+  op_type: str = "function"
+  return_type: str = "Any"
+  is_inplace: bool = False
+  output_shape_calc: str | None = None
+
+  def to_storage_dict(self) -> dict[str, OdlSpecValue]:
+    """Project this frozen record into a compact storage dictionary omitting default fields.
+
+    Returns:
+        Dictionary ready for YAML serialization.
+    """
+    out: dict[str, OdlSpecValue] = {
+      "description": self.description,
+      "std_args": list(self.std_args),
+      "variants": {},
+    }
+    if self.op_type != "function":
+      out["op_type"] = self.op_type
+    if self.return_type != "Any":
+      out["return_type"] = self.return_type
+    if self.is_inplace:
+      out["is_inplace"] = True
+    if self.output_shape_calc:
+      out["output_shape_calc"] = self.output_shape_calc
+    return out
 
 
 class StandardsInjector:
@@ -85,40 +127,31 @@ class StandardsInjector:
 
     return True
 
-  def _serialize_op(self, op: "OperationDef") -> dict[str, JsonValue]:
-    """Convert the OperationDef to a JSON-dict optimized for storage.
+  def _serialize_op(self, op: "OperationDef") -> dict[str, OdlSpecValue]:
+    """Convert the OperationDef to a storage dict via frozen ``HubOperationRecord``.
 
     Args:
         op: The operation definition model to serialize.
 
     Returns:
-        Dict[str, JsonValue]: A serialized dictionary representing the operation, omitting
-            fields that match defaults.
+        A serialized dictionary representing the operation, omitting fields that match defaults.
     """
-    # Basic fields
-    out: dict[str, JsonValue] = {
-      "description": op.description,
-      "std_args": self._serialize_args(op.std_args),
-      "variants": {},  # Hub only stores abstract spec, mapping is in Spoke/Snapshot
-    }
-
-    # Optional fields (only add if not default)
-    if op.op_type != "function":
-      op_t: Enum | str = op.op_type
-      out["op_type"] = str(op_t.value) if isinstance(op_t, Enum) else str(op_t)
-    if op.return_type != "Any":
-      out["return_type"] = op.return_type
-    if op.is_inplace:
-      out["is_inplace"] = True
-    if op.output_shape_calc:
-      out["output_shape_calc"] = op.output_shape_calc
-
-    return out
+    op_t: Enum | str = op.op_type
+    resolved_op_type = str(op_t.value) if isinstance(op_t, Enum) else str(op_t)
+    record = HubOperationRecord(
+      description=op.description,
+      std_args=tuple(self._serialize_args(op.std_args)),
+      op_type=resolved_op_type,
+      return_type=op.return_type or "Any",
+      is_inplace=bool(op.is_inplace),
+      output_shape_calc=op.output_shape_calc,
+    )
+    return record.to_storage_dict()
 
   def _serialize_args(
     self,
     args: typing.Sequence["str | typing.Mapping[str, RuntimeTensorOrValue] | ParameterDef"],
-  ) -> list[JsonValue]:
+  ) -> list[OdlSpecValue]:
     """Normalize argument list to clean dictionaries or strings.
 
     Args:
@@ -126,22 +159,18 @@ class StandardsInjector:
             objects, raw dictionaries, or plain strings.
 
     Returns:
-        List[JsonValue]: A list of normalized argument specifications formatted as either
-            dictionaries or strings.
+        A list of normalized argument specifications formatted as either dictionaries or strings.
     """
-    result: list[JsonValue] = []
+    result: list[OdlSpecValue] = []
     for arg in args:
-      if isinstance(arg, (ParameterDef, dict)):
-        # Convert object/dict to clean dict
-        if isinstance(arg, ParameterDef):
-          d: dict[str, JsonValue] = arg.model_dump(exclude_none=True)
-        else:
-          d = {str(k): v for k, v in arg.items() if v is not None}
-
-        # Simplify: if it only has name and type='Any', store as string?
-        # No, stick to dicts for consistency if provided as such.
-        result.append(d)
-
+      if isinstance(arg, ParameterDef):
+        d_model: dict[str, OdlSpecValue] = {
+          str(k): v for k, v in arg.model_dump(exclude_none=True).items() if v is not None
+        }
+        result.append(d_model)
+      elif isinstance(arg, dict):
+        d_raw: dict[str, OdlSpecValue] = {str(k): v for k, v in arg.items() if v is not None}
+        result.append(d_raw)
       elif isinstance(arg, str):
         result.append(arg)
 

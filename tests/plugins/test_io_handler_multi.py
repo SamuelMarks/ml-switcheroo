@@ -59,59 +59,91 @@ def get_rw(mgr: MagicMock, target: str) -> PivotRewriter:
   return PivotRewriter(mgr, cfg)
 
 
-@patch("ml_switcheroo.plugins.io_handler.get_adapter")
-def test_numpy_save(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_numpy_save(base_semantics: MagicMock) -> None:
   """Verify `get_rw` emits `import numpy as np` for numpy save.
 
   Args:
-      mock_get (MagicMock): Get adapter mock.
-      base_semantics (MagicMock): Base semantics mock fixture.
+      base_semantics: Base semantics mock fixture.
   """
-  mock_get.side_effect = lambda n: NumpyAdapter() if n == "numpy" else None
-  rw: PivotRewriter = get_rw(base_semantics, "numpy")
-  res: str = rewrite_code(rw, "def f():\n  torch.save(t, 'f')")
-  assert "import numpy as np" in res
-  assert "np.save(file='f', arr=t)" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rw` emits `import numpy as np` for numpy save.
+
+    Args:
+        mock_get (MagicMock): Get adapter mock.
+        base_semantics (MagicMock): Base semantics mock fixture.
+    """
+    mock_get.side_effect = lambda n: NumpyAdapter() if n == "numpy" else None
+    rw: PivotRewriter = get_rw(base_semantics, "numpy")
+    res: str = rewrite_code(rw, "def f():\n  torch.save(t, 'f')")
+    assert "import numpy as np" in res
+    assert "np.save(file='f', arr=t)" in res
+
+  (patch("ml_switcheroo.plugins.io_handler.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.io_handler.get_adapter")
-def test_numpy_load(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_numpy_load(base_semantics: MagicMock) -> None:
   """Verify `get_rw` emits `np.load(file='f')` for numpy load.
 
   Args:
-      mock_get (MagicMock): Get adapter mock.
-      base_semantics (MagicMock): Base semantics mock fixture.
+      base_semantics: Base semantics mock fixture.
   """
-  mock_get.side_effect = lambda n: NumpyAdapter() if n == "numpy" else None
-  rw: PivotRewriter = get_rw(base_semantics, "numpy")
-  res: str = rewrite_code(rw, "def f():\n  x = torch.load('f')")
-  assert "np.load(file='f')" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rw` emits `np.load(file='f')` for numpy load.
+
+    Args:
+        mock_get (MagicMock): Get adapter mock.
+        base_semantics (MagicMock): Base semantics mock fixture.
+    """
+    mock_get.side_effect = lambda n: NumpyAdapter() if n == "numpy" else None
+    rw: PivotRewriter = get_rw(base_semantics, "numpy")
+    res: str = rewrite_code(rw, "def f():\n  x = torch.load('f')")
+    assert "np.load(file='f')" in res
+
+  (patch("ml_switcheroo.plugins.io_handler.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.io_handler.get_adapter")
-def test_tensorflow_save(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_tensorflow_save(base_semantics: MagicMock) -> None:
   """Verify `get_rw` emits `import tensorflow as tf` for tensorflow save.
 
   Args:
-      mock_get (MagicMock): Get adapter mock.
-      base_semantics (MagicMock): Base semantics mock fixture.
+      base_semantics: Base semantics mock fixture.
   """
-  mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
-  rw: PivotRewriter = get_rw(base_semantics, "tensorflow")
-  res: str = rewrite_code(rw, "def f():\n  torch.save(d, 'p')")
-  assert "import tensorflow as tf" in res
-  assert "tf.io.write_file('p', d)" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rw` emits `import tensorflow as tf` for tensorflow save.
+
+    Args:
+        mock_get (MagicMock): Get adapter mock.
+        base_semantics (MagicMock): Base semantics mock fixture.
+    """
+    mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
+    rw: PivotRewriter = get_rw(base_semantics, "tensorflow")
+    res: str = rewrite_code(rw, "def f():\n  torch.save(d, 'p')")
+    assert "import tensorflow as tf" in res
+    assert "tf.io.write_file('p', d)" in res
+
+  (patch("ml_switcheroo.plugins.io_handler.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.io_handler.get_adapter")
-def test_tensorflow_load(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_tensorflow_load(base_semantics: MagicMock) -> None:
   """Verify `get_rw` emits `tf.io.read_file('p')` for tensorflow load.
 
   Args:
-      mock_get (MagicMock): Get adapter mock.
-      base_semantics (MagicMock): Base semantics mock fixture.
+      base_semantics: Base semantics mock fixture.
   """
-  mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
-  rw: PivotRewriter = get_rw(base_semantics, "tensorflow")
-  res: str = rewrite_code(rw, "def f():\n  x = torch.load('p')")
-  assert "tf.io.read_file('p')" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rw` emits `tf.io.read_file('p')` for tensorflow load.
+
+    Args:
+        mock_get (MagicMock): Get adapter mock.
+        base_semantics (MagicMock): Base semantics mock fixture.
+    """
+    mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
+    rw: PivotRewriter = get_rw(base_semantics, "tensorflow")
+    res: str = rewrite_code(rw, "def f():\n  x = torch.load('p')")
+    assert "tf.io.read_file('p')" in res
+
+  (patch("ml_switcheroo.plugins.io_handler.get_adapter"))(_impl)(base_semantics=base_semantics)

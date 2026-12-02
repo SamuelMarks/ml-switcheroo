@@ -4,13 +4,17 @@ import mlx.core as mx
 
 
 class FlattenModel:
-  """Sentinel `FlattenModel` fixture class used in MLX tests."""
+  """Sentinel `FlattenModel` fixture class used in MLX tests.
 
-  def __init__(self, start_dim: mx.array = 1):
+  Attributes:
+      start_dim: Starting axis index to flatten from.
+  """
+
+  def __init__(self, start_dim: int = 1) -> None:
     """Initializes the FlattenModel instance.
 
     Args:
-        start_dim: Input `start_dim` parameter value (`mx.array`).
+        start_dim: Input `start_dim` parameter value (`int`).
     """
     super().__init__()
     self.start_dim = start_dim

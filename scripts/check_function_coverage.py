@@ -1,9 +1,9 @@
-"""Per-Function, Statement, and Branch Coverage Verifier for ml-switcheroo.
+"""Per-Function, Module, Statement, and Branch Coverage Verifier for ml-switcheroo.
 
 Inspects a `coverage.py` JSON report (or generates one directly from a `.coverage`
-data file) and verifies that every tracked file and every individual function or
-method in `src/`, `scripts/`, and `docs/` achieves 100% statement and 100% branch
-coverage.
+data file) and verifies that every tracked `.py` file on disk, module-level `""`
+scope, function, method, and nested closure in `src/`, `scripts/`, and `docs/`
+achieves 100% statement and 100% branch coverage with zero unmeasured blind spots.
 """
 
 import argparse
@@ -107,48 +107,96 @@ def load_coverage_report(json_file: Path | None, data_file: Path) -> CoverageRep
   return CoverageReportModel.model_validate_json(raw_json)
 
 
-def check_report_violations(report: CoverageReportModel) -> list[str]:
-  """Collect all function-, statement-, and branch-level coverage violations.
+_EXCLUDED_DIR_PARTS: frozenset[str] = frozenset({"_build", "__pycache__", ".venv", "build", "dist", ".eggs"})
+
+
+def discover_expected_python_files(source_roots: Sequence[Path]) -> list[Path]:
+  """Discover all `.py` files on disk under `source_roots` excluding build/cache directories.
+
+  Args:
+      source_roots: Sequence of directory or file paths to inventory.
+
+  Returns:
+      Sorted list of discovered `.py` paths.
+  """
+  discovered: list[Path] = []
+  for root in source_roots:
+    if root.is_file() and root.suffix == ".py":
+      discovered.append(root)
+    elif root.is_dir():
+      discovered.extend(
+        candidate for candidate in sorted(root.rglob("*.py")) if not (_EXCLUDED_DIR_PARTS & set(candidate.parts))
+      )
+  return sorted(set(discovered))
+
+
+def _check_single_file_entry(file_path: str, file_cov: FileCoverageModel) -> list[str]:
+  """Collect module-scope, function-scope, and file-summary violations for `file_cov`.
+
+  Args:
+      file_path: Reported file path key in `report.files`.
+      file_cov: `FileCoverageModel` entry for `file_path`.
+
+  Returns:
+      List of formatted violation messages for `file_path`.
+  """
+  violations: list[str] = []
+  for func_name in sorted(file_cov.functions):
+    fn_entry = file_cov.functions[func_name]
+    scope_label = f"Function '{func_name}'" if func_name else "Module scope '<module>'"
+    if fn_entry.summary.num_statements > 0 and fn_entry.summary.missing_lines > 0:
+      violations.append(
+        f"{file_path}:{fn_entry.start_line}: {scope_label} missed "
+        f"{fn_entry.summary.missing_lines} statement(s): {fn_entry.missing_lines}"
+      )
+    if fn_entry.summary.num_branches > 0 and fn_entry.summary.missing_branches > 0:
+      violations.append(
+        f"{file_path}:{fn_entry.start_line}: {scope_label} missed {fn_entry.summary.missing_branches} branch(es)"
+      )
+
+  if file_cov.summary.missing_lines > 0:
+    violations.append(
+      f"{file_path}:1: File missed {file_cov.summary.missing_lines} statement(s): {file_cov.missing_lines}"
+    )
+  if file_cov.summary.missing_branches > 0:
+    violations.append(f"{file_path}:1: File missed {file_cov.summary.missing_branches} branch(es)")
+  return violations
+
+
+def check_report_violations(
+  report: CoverageReportModel,
+  source_roots: Sequence[Path] | None = None,
+) -> list[str]:
+  """Collect all unmeasured-file, module-scope, function-, statement-, and branch-level violations.
 
   Args:
       report: Parsed `CoverageReportModel` to audit.
+      source_roots: Optional disk directories/files cross-checked against `report.files`
+          to detect unimported `0%` blind spots.
 
   Returns:
-      Sorted list of human-readable violation messages (empty if 100% covered).
+      Ordered list of human-readable violation messages (empty if 100% covered).
   """
   if not report.files:
     return ["Coverage report contains zero tracked files."]
 
   violations: list[str] = []
-  for file_path in sorted(report.files):
-    file_cov = report.files[file_path]
-    for func_name in sorted(file_cov.functions):
-      if not func_name:
-        continue
-      fn_entry = file_cov.functions[func_name]
-      if fn_entry.summary.num_statements > 0 and fn_entry.summary.missing_lines > 0:
-        violations.append(
-          f"{file_path}:{fn_entry.start_line}: Function '{func_name}' missed "
-          f"{fn_entry.summary.missing_lines} statement(s): {fn_entry.missing_lines}"
-        )
-      if fn_entry.summary.num_branches > 0 and fn_entry.summary.missing_branches > 0:
-        violations.append(
-          f"{file_path}:{fn_entry.start_line}: Function '{func_name}' missed "
-          f"{fn_entry.summary.missing_branches} branch(es)"
-        )
+  if source_roots:
+    measured_resolved = {Path(fp).resolve() for fp in report.files}
+    violations.extend(
+      f"{disk_py}:1: File is unmeasured (missing from coverage report)."
+      for disk_py in discover_expected_python_files(source_roots)
+      if disk_py.resolve() not in measured_resolved
+    )
 
-    if file_cov.summary.missing_lines > 0:
-      violations.append(
-        f"{file_path}:1: File missed {file_cov.summary.missing_lines} statement(s): {file_cov.missing_lines}"
-      )
-    if file_cov.summary.missing_branches > 0:
-      violations.append(f"{file_path}:1: File missed {file_cov.summary.missing_branches} branch(es)")
+  for file_path in sorted(report.files):
+    violations.extend(_check_single_file_entry(file_path, report.files[file_path]))
 
   return violations
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-  """Execute CLI verification of 100% function, line, and branch coverage.
+  """Execute CLI verification of 100% function, module, line, and branch coverage.
 
   Args:
       argv: Command-line arguments (defaults to `sys.argv[1:]` when `None`).
@@ -156,7 +204,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   Returns:
       Exit code (`0` if 100% covered, `1` if missing files or violations exist).
   """
-  parser = argparse.ArgumentParser(description="Verify 100% function, line, and branch test coverage.")
+  parser = argparse.ArgumentParser(description="Verify 100% function, module, line, and branch test coverage.")
   parser.add_argument(
     "--json-file",
     type=Path,
@@ -169,6 +217,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     default=Path(".coverage"),
     help="Path to the .coverage data file (default: .coverage).",
   )
+  parser.add_argument(
+    "--source-roots",
+    nargs="*",
+    type=Path,
+    default=[Path("src"), Path("scripts"), Path("docs")],
+    help="Source roots cross-checked on disk for unmeasured .py files.",
+  )
   args = parser.parse_args(argv)
 
   try:
@@ -177,7 +232,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(str(exc), file=sys.stderr)
     return 1
 
-  violations = check_report_violations(report)
+  violations = check_report_violations(report, source_roots=args.source_roots)
   if violations:
     for violation in violations:
       print(violation, file=sys.stderr)

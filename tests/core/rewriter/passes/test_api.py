@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -54,6 +55,7 @@ class MockSemantics(SemanticsManager):
         if isinstance(api_name, str):
           self._reverse_index[api_name] = (name, entry)
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -65,6 +67,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, aid: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -84,6 +87,7 @@ class MockSemantics(SemanticsManager):
     fw_variant = variants.get(fw)
     return fw_variant if isinstance(fw_variant, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock implementation of is verified.
 
@@ -95,6 +99,7 @@ class MockSemantics(SemanticsManager):
     """
     return True
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -213,6 +218,7 @@ class DummySemantics(SemanticsManager):
     self.verified = True
     self.framework_configs = self.configs
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -225,6 +231,7 @@ class DummySemantics(SemanticsManager):
     _ret_v: dict[str, JsonValue] = self.configs.get(fw, {})
     return _ret_v
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -237,6 +244,7 @@ class DummySemantics(SemanticsManager):
     _ret_v: tuple[str, dict[str, JsonValue]] | None = self.definitions.get(name)
     return _ret_v
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -250,6 +258,7 @@ class DummySemantics(SemanticsManager):
     _ret_v: dict[str, JsonValue] | None = self.variants.get((abstract_id, fw))
     return _ret_v
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock implementation of is verified.
 
@@ -782,6 +791,9 @@ def test_api_transformer_import_alias_tracking_and_version_runtime_error(monkeyp
 
     Returns:
         Never returns; raises `RuntimeError`.
+
+    Raises:
+        RuntimeError: Raised intentionally during `_raise_runtime_error` test execution.
     """
     raise RuntimeError("metadata lookup failure")
 

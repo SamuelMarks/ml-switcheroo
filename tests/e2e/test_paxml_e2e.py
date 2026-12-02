@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -74,6 +75,7 @@ class PaxE2ESemantics(SemanticsManager):
     self._alias("nn.Linear", "Linear")
     self._alias("nn.ReLU", "ReLU")
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Gets all rng methods.
 
@@ -82,6 +84,7 @@ class PaxE2ESemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Gets framework configuration.
 

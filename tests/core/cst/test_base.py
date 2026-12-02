@@ -7,19 +7,28 @@ from pathlib import Path
 
 import pydantic
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.cst.base import CSTNode, CSTTransformer, CSTVisitor, Trivia
 from ml_switcheroo.exceptions import CSTValidationError
 
 
 class DummyNode(CSTNode):
-  """Concrete `CSTNode` test fixture supporting scalar and list children."""
+  """Concrete `CSTNode` test fixture supporting scalar and list children.
+
+  Attributes:
+      name: Configured `str` attribute on `DummyNode`.
+      child: Configured `'DummyNode | None'` attribute on `DummyNode`.
+      children: Configured `list['DummyNode']` attribute on `DummyNode`.
+      mixed_list: Configured `list['DummyNode | str | int']` attribute on `DummyNode`.
+  """
 
   name: str = ""
   child: "DummyNode | None" = None
   children: list["DummyNode"] = pydantic.Field(default_factory=list)
   mixed_list: list["DummyNode | str | int"] = pydantic.Field(default_factory=list)
 
+  @override
   def to_text(self) -> str:
     """Render `DummyNode` text concatenated with its leading and trailing trivia.
 
@@ -32,10 +41,15 @@ class DummyNode(CSTNode):
 
 
 class LeafScalarNode(CSTNode):
-  """Minimal `CSTNode` with only scalar primitive fields (`updates` empty in `generic_transform`)."""
+  """Minimal `CSTNode` with only scalar primitive fields (`updates` empty in `generic_transform`).
+
+  Attributes:
+      label: Configured `str` attribute on `LeafScalarNode`.
+  """
 
   label: str = "scalar"
 
+  @override
   def to_text(self) -> str:
     """Render `LeafScalarNode` label.
 
@@ -46,11 +60,17 @@ class LeafScalarNode(CSTNode):
 
 
 class ContainerNode(CSTNode):
-  """Container `CSTNode` without a custom `transform_ContainerNode` handler."""
+  """Container `CSTNode` without a custom `transform_ContainerNode` handler.
+
+  Attributes:
+      child: Configured `DummyNode` attribute on `ContainerNode`.
+      items: Configured `list[DummyNode | str]` attribute on `ContainerNode`.
+  """
 
   child: DummyNode = pydantic.Field(default_factory=lambda: DummyNode(name="leaf"))
   items: list[DummyNode | str] = pydantic.Field(default_factory=list)
 
+  @override
   def to_text(self) -> str:
     """Render `ContainerNode` text via its scalar child.
 
@@ -339,11 +359,19 @@ def test_isa_cst_and_table_driven_parser_base_contracts() -> None:
   ops = sass_tr.operands([NvidiaSassImmediate(value=1), None, Token("COMMA", ","), NvidiaSassImmediate(value=2)])
   assert len(ops) == 2
 
+  from typing import ClassVar
+
+  from lark.lexer import Lexer
+
   class UnimplementedParser(IsaParser[IsaModule[IsaNode], IsaNode]):
-    """Minimal parser subclass without overriding abstract hooks."""
+    """Minimal parser subclass without overriding abstract hooks.
+
+    Attributes:
+        LEXER_CLS: Configured `ClassVar[type[Lexer]]` attribute on `UnimplementedParser`.
+    """
 
     SPEC = spec
-    LEXER_CLS = UnimplementedLexer
+    LEXER_CLS: ClassVar[type[Lexer]] = UnimplementedLexer
 
   with pytest.raises(NotImplementedError):
     UnimplementedParser("abc")
@@ -351,6 +379,7 @@ def test_isa_cst_and_table_driven_parser_base_contracts() -> None:
   class PartialParser(UnimplementedParser):
     """Parser subclass implementing ``_build_transformer`` to exercise remaining abstract hooks."""
 
+    @override
     def _build_transformer(
       self,
     ) -> IsaTransformerBase[

@@ -1,15 +1,18 @@
-"""Explicit `Pretty`, `Eq`, and `Ord` Typeclass Witness Dictionaries for Core AST & Domain Types.
+"""Explicit `Pretty`, `Eq`, `Ord`, `RecursiveFold`, and `EndoRewrite` Typeclass Witnesses.
 
 Provides lawful `ml_switcheroo_ir` witness instances for:
 - Concrete Syntax Tree primitives (`CSTNode`, `Trivia`)
 - MLIR types and CST nodes (`MLIRType`, `MlirNode`)
-- Visual/Document markup ASTs (`LatexNode`, `HtmlNode`, `TikzGraph`)
+- Visual/Document markup ASTs (`MarkupNode`, `LatexNode`, `HtmlNode`, `TikzBaseNode`, `TikzGraph`)
+- Hardware ISA and C++ CST trees (`IsaNode`, `CppNode`)
 - Semantic specification tiers (`SemanticTier`)
 """
 
 from __future__ import annotations
 
+from ml_switcheroo_ir import EndoRewrite as EndoRewrite
 from ml_switcheroo_ir import Eq, Ord, Pretty
+from ml_switcheroo_ir import RecursiveFold as RecursiveFold
 from ml_switcheroo_ir.typeclasses import (
   INT_ORD,
   STR_EQ,
@@ -19,6 +22,12 @@ from ml_switcheroo_ir.typeclasses import (
   lexical_pair_ord,
 )
 
+from ml_switcheroo.core.compiler.backends.cpp.cst import (
+  CPP_NODE_ENDO_REWRITE as CPP_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.compiler.backends.cpp.cst import (
+  CPP_NODE_TEXT_FOLD as CPP_NODE_TEXT_FOLD,
+)
 from ml_switcheroo.core.compiler.compiler_typeclasses import (
   CONFORMED_LOGICAL_GRAPH_EQ as CONFORMED_LOGICAL_GRAPH_EQ,
 )
@@ -37,12 +46,76 @@ from ml_switcheroo.core.compiler.compiler_typeclasses import (
 from ml_switcheroo.core.compiler.compiler_typeclasses import (
   SCALAR_TANGENT_MONOID as SCALAR_TANGENT_MONOID,
 )
-from ml_switcheroo.core.cst.base import CSTNode, Trivia
-from ml_switcheroo.core.html.nodes import HtmlNode
-from ml_switcheroo.core.latex.nodes import LatexNode
-from ml_switcheroo.core.mlir.cst import MlirNode
-from ml_switcheroo.core.mlir.types import MLIRType
-from ml_switcheroo.core.tikz.nodes import TikzGraph
+from ml_switcheroo.core.compiler.isa.cst import (
+  ISA_NODE_ENDO_REWRITE as ISA_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.compiler.isa.cst import (
+  ISA_NODE_TEXT_FOLD as ISA_NODE_TEXT_FOLD,
+)
+from ml_switcheroo.core.cst.base import (
+  CST_NODE_COUNT_FOLD as CST_NODE_COUNT_FOLD,
+)
+from ml_switcheroo.core.cst.base import (
+  CST_NODE_ENDO_REWRITE as CST_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.cst.base import (
+  CST_NODE_TEXT_FOLD as CST_NODE_TEXT_FOLD,
+)
+from ml_switcheroo.core.cst.base import (
+  CSTNode,
+  Trivia,
+)
+from ml_switcheroo.core.html.nodes import (
+  HTML_NODE_ENDO_REWRITE as HTML_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.html.nodes import (
+  HTML_NODE_RENDER_FOLD as HTML_NODE_RENDER_FOLD,
+)
+from ml_switcheroo.core.html.nodes import (
+  HtmlNode,
+)
+from ml_switcheroo.core.latex.nodes import (
+  LATEX_NODE_ENDO_REWRITE as LATEX_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.latex.nodes import (
+  LATEX_NODE_RENDER_FOLD as LATEX_NODE_RENDER_FOLD,
+)
+from ml_switcheroo.core.latex.nodes import (
+  LatexNode,
+)
+from ml_switcheroo.core.markup.cst import (
+  MARKUP_NODE_ENDO_REWRITE as MARKUP_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.markup.cst import (
+  MARKUP_NODE_TEXT_FOLD as MARKUP_NODE_TEXT_FOLD,
+)
+from ml_switcheroo.core.mlir.cst import (
+  MLIR_NODE_ENDO_REWRITE as MLIR_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.mlir.cst import (
+  MLIR_NODE_TEXT_FOLD as MLIR_NODE_TEXT_FOLD,
+)
+from ml_switcheroo.core.mlir.cst import (
+  MlirNode,
+)
+from ml_switcheroo.core.mlir.types import (
+  MLIR_TYPE_ENDO_REWRITE as MLIR_TYPE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.mlir.types import (
+  MLIR_TYPE_RENDER_FOLD as MLIR_TYPE_RENDER_FOLD,
+)
+from ml_switcheroo.core.mlir.types import (
+  MLIRType,
+)
+from ml_switcheroo.core.tikz.nodes import (
+  TIKZ_NODE_ENDO_REWRITE as TIKZ_NODE_ENDO_REWRITE,
+)
+from ml_switcheroo.core.tikz.nodes import (
+  TIKZ_NODE_RENDER_FOLD as TIKZ_NODE_RENDER_FOLD,
+)
+from ml_switcheroo.core.tikz.nodes import (
+  TikzGraph,
+)
 from ml_switcheroo.enums import SemanticTier
 
 _SEMANTIC_TIER_PRECEDENCE: dict[SemanticTier, int] = {
@@ -64,13 +137,13 @@ _SEMANTIC_TIER_PRECEDENCE: dict[SemanticTier, int] = {
 
 
 def semantic_tier_precedence(tier: SemanticTier) -> int:
-  """Return the coarse integer precedence rank for `tier`.
+  """Return the overlay precedence rank for `tier` (higher wins).
 
   Args:
       tier: `SemanticTier` enum member.
 
   Returns:
-      Integer importance rank (`3` neural/stateful, `2` math/functional ops, `1` extras/utilities).
+      Integer precedence rank (`1` for extras/utilities, `2` for math/ops, `3` for neural/layers).
   """
   return _SEMANTIC_TIER_PRECEDENCE.get(tier, 0)
 
@@ -113,6 +186,11 @@ __all__ = [
   "CONFORMED_LOGICAL_GRAPH_EQ",
   "CONFORMED_LOGICAL_GRAPH_PRETTY",
   "CONFORMED_LOGICAL_NODE_EQ",
+  "CPP_NODE_ENDO_REWRITE",
+  "CPP_NODE_TEXT_FOLD",
+  "CST_NODE_COUNT_FOLD",
+  "CST_NODE_ENDO_REWRITE",
+  "CST_NODE_TEXT_FOLD",
   "EQ_CST_NODE",
   "EQ_HTML_NODE",
   "EQ_LATEX_NODE",
@@ -122,6 +200,18 @@ __all__ = [
   "EQ_TIKZ_GRAPH",
   "EQ_TRIVIA",
   "FROZEN_TENSOR_ARCHIVE_EQ",
+  "HTML_NODE_ENDO_REWRITE",
+  "HTML_NODE_RENDER_FOLD",
+  "ISA_NODE_ENDO_REWRITE",
+  "ISA_NODE_TEXT_FOLD",
+  "LATEX_NODE_ENDO_REWRITE",
+  "LATEX_NODE_RENDER_FOLD",
+  "MARKUP_NODE_ENDO_REWRITE",
+  "MARKUP_NODE_TEXT_FOLD",
+  "MLIR_NODE_ENDO_REWRITE",
+  "MLIR_NODE_TEXT_FOLD",
+  "MLIR_TYPE_ENDO_REWRITE",
+  "MLIR_TYPE_RENDER_FOLD",
   "ORD_SEMANTIC_TIER",
   "PRETTY_CST_NODE",
   "PRETTY_HTML_NODE",
@@ -132,6 +222,10 @@ __all__ = [
   "PRETTY_TRIVIA",
   "SCALAR_TANGENT_EQ",
   "SCALAR_TANGENT_MONOID",
+  "TIKZ_NODE_ENDO_REWRITE",
+  "TIKZ_NODE_RENDER_FOLD",
+  "EndoRewrite",
+  "RecursiveFold",
   "semantic_tier_precedence",
   "semantic_tier_sort_key",
 ]

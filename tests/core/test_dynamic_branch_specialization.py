@@ -195,3 +195,47 @@ def forward(x):
   )
   out_top = RuntimeAnnotationPass().transform(mod_top, ctx_exhausted).code
   assert "if x.sum() > 0:" in out_top
+
+
+def test_hydration_branch_condition_sym_expr_and_trace_hydration() -> None:
+  """Verify `build_branch_condition_sym_expr` and `hydrate_graph_with_runtime_trace` branch condition metadata."""
+  from ml_switcheroo_ir import LogicalEdge, LogicalGraph, LogicalNode, SymConst, SymPiecewise
+
+  from ml_switcheroo.core.ir_bridge.hydration import (
+    build_branch_condition_sym_expr,
+    hydrate_graph_with_runtime_trace,
+  )
+  from ml_switcheroo.core.runtime_models import NodeRuntimeTelemetry
+
+  sym_cond = build_branch_condition_sym_expr(BranchResolutionRecord(lineno=3, condition_src="B - 1", taken_branch="true"))
+  assert isinstance(sym_cond, (SymConst, SymPiecewise))
+
+  bool_cond = build_branch_condition_sym_expr(
+    BranchResolutionRecord(lineno=4, condition_src="x.sum() > 0.0", taken_branch="false")
+  )
+  assert isinstance(bool_cond, (SymConst, SymPiecewise))
+  assert bool_cond.eval({}) == 1
+
+  g = LogicalGraph(
+    nodes={
+      "x": LogicalNode(id="x", op_type="Input", shape_metadata=("B", 4)),
+      "r": LogicalNode(id="r", op_type="Relu", inputs=["x"], shape_metadata=("B", 4)),
+    },
+    edges=[LogicalEdge("x", "r")],
+    inputs=["x"],
+    outputs=["r", "missing_out"],
+  )
+  report = RuntimeTraceReport(
+    executed=True,
+    input_shapes=[[2, 4]],
+    output_shape=[2, 4],
+    node_telemetry={
+      "r": NodeRuntimeTelemetry(node_id="r", var_name="r", op_type="Relu", input_shapes=[[2, 4]], output_shape=[2, 4])
+    },
+    resolved_branches=[
+      BranchResolutionRecord(lineno=3, condition_src="B", taken_branch="true"),
+    ],
+  )
+  hydrate_graph_with_runtime_trace(g, report)
+  assert "branch_conditions" in g.nodes["r"].attributes
+  hydrate_graph_with_runtime_trace(g, RuntimeTraceReport(executed=True, input_shapes=[[2, 4]], output_shape=[2, 4]))

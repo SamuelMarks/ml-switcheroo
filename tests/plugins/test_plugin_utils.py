@@ -115,7 +115,11 @@ def test_is_framework_module_node_configs_alias_object_no_dump() -> None:
   """Verify `parse_expr` handles is framework module node configs alias object no dump as expected."""
 
   class Conf:
-    """Sentinel `Conf` fixture class used in plugin utils tests."""
+    """Sentinel `Conf` fixture class used in plugin utils tests.
+
+    Attributes:
+        alias: Configured `typing.ClassVar[dict[str, str]]` attribute on `Conf`.
+    """
 
     alias: typing.ClassVar[dict[str, str]] = {"name": "jnp"}
 

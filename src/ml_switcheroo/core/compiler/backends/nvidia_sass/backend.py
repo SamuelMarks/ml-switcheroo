@@ -9,6 +9,8 @@ emission.
 
 import typing
 
+from typing_extensions import override
+
 if typing.TYPE_CHECKING:
   from ml_ecosystem_snapshots.grounding.models import GroundingReport
 
@@ -50,6 +52,7 @@ class NvidiaSassBackend(CompilerBackend):
     self.synthesizer = NvidiaSassSynthesizer(semantics)
     self.emitter = NvidiaSassEmitter()
 
+  @override
   def configure_emission(self, *, emit_trivia_comments: bool) -> None:
     """Configure trivia comment emission on the underlying NVIDIA SASS synthesizer.
 
@@ -58,6 +61,7 @@ class NvidiaSassBackend(CompilerBackend):
     """
     self.synthesizer.emit_trivia_comments = emit_trivia_comments
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile ``ProvenGraph[AcyclicSortedPhase]`` to NVIDIA_SASS Assembly string.
 
@@ -88,9 +92,9 @@ class NvidiaSassBackend(CompilerBackend):
     Returns:
         Optional[GroundingReport]: A GroundingReport if ml_ecosystem_snapshots is available, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.hardware import validate_sass_instruction
+    from ml_ecosystem_snapshots.grounding.hardware import validate_sass_instruction
 
+    try:
       report: "GroundingReport" = validate_sass_instruction(
         mnemonic=mnemonic,
         architecture=architecture,
@@ -98,5 +102,5 @@ class NvidiaSassBackend(CompilerBackend):
         modifiers=modifiers,
       )
       return report
-    except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       return None

@@ -71,8 +71,11 @@ def test_load_knowledge_graph_missing_and_populated_directories(tmp_path: Path, 
     encoding="utf-8",
   )
 
+  monkeypatch.setattr(fl_mod, "_DEFAULT_SEM_DIR", sem_dir)
+  monkeypatch.setattr(fl_mod, "_PARSED_YAML_CACHE", None)
   mgr = SemanticsManager(load_defaults=False)
   KnowledgeBaseLoader(mgr).load_knowledge_graph()
+  assert fl_mod._PARSED_YAML_CACHE is not None
   assert {"Add", "Conv2d", "DiscOp", "Save"} <= set(mgr.data.keys())
   assert mgr.data["Add"]["description"] == "torch.Tensor add"
   assert mgr.data["Conv2d"]["description"] == "conv2d layer"
@@ -130,6 +133,22 @@ def test_load_knowledge_graph_json_fallback_and_malformed_files(
   loader.load_knowledge_graph()
   assert "JsonOp" in mgr.data
 
+  # Malformed `.json` spec branch inside `_load_semantics_directory`
+  bad_json_spec = sem_dir / "broken_spec.json"
+  bad_json_spec.write_text("{broken", encoding="utf-8")
+  monkeypatch.setattr(
+    Path,
+    "rglob",
+    lambda self_p, pat: [bad_json_spec] if (self_p == sem_dir and pat == "*.yaml") else list(orig_rglob(self_p, pat)),
+  )
+  loader.load_knowledge_graph()
+
+  # Overlay content raising TypeError inside `_load_overlay_file`
+  valid_overlay = snap_dir / "valid_map.json"
+  valid_overlay.write_text('{"__framework__": "torch", "mappings": {}}', encoding="utf-8")
+  monkeypatch.setattr(loader, "_load_overlay_content", lambda *_a: (_ for _ in ()).throw(TypeError("boom")))
+  loader._load_overlay_file(valid_overlay)
+
 
 def test_sphinx_role_cleaning_and_docstring_helpers() -> None:
   """Verify `clean_sphinx_roles`, `clean_content_descriptions`, and Griffe docstring helpers."""
@@ -161,6 +180,16 @@ Args:
   clean_content_descriptions(data)
   assert valid_entry["description"] == "relu op"
   assert non_str_entry["description"] == 123
+  sanitized = fl_mod.sanitize_content_descriptions(
+    {
+      "raw_list": [1],
+      "non_str_desc": {"operation": "Bar", "description": 123},
+      "valid_desc": {"operation": "Baz", "description": ":func:`relu` op"},
+    }
+  )
+  assert sanitized["raw_list"] == [1]
+  assert sanitized["non_str_desc"] == {"operation": "Bar", "description": 123}
+  assert sanitized["valid_desc"] == {"operation": "Baz", "description": "relu op"}
 
   # `SemanticLoadError` when `parse_docstring_with_griffe` returns a non-list
   from unittest.mock import MagicMock

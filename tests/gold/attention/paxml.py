@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import attentions
+from typing_extensions import override
 
 
 class AttentionModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class AttentionModel(base_layer.BaseLayer):
   embed_dim = 0
   num_heads = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(

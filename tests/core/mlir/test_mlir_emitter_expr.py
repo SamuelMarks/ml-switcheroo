@@ -2,6 +2,7 @@
 
 import libcst as cst
 from libcst._nodes.internal import CodegenState
+from typing_extensions import override
 
 from ml_switcheroo.core.mlir.cst import OperationNode, ValueNode
 from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
@@ -116,6 +117,7 @@ def test_emit_fallback_annotations_and_null_telemetry() -> None:
   class UnsupportedExpr(cst.BaseExpression):
     """Minimal unsupported ``BaseExpression`` subclass for fallback testing."""
 
+    @override
     def _visit_and_replace_children(self, visitor: cst.CSTVisitorT) -> cst.CSTNode:
       """Return ``self`` unchanged during child visitation.
 
@@ -127,6 +129,7 @@ def test_emit_fallback_annotations_and_null_telemetry() -> None:
       """
       return self
 
+    @override
     def _codegen_impl(self, state: CodegenState, default_semi: bool = False) -> None:
       """No-op codegen hook for test expression node.
 

@@ -7,6 +7,7 @@ from unittest.mock import patch
 import libcst as cst
 import pytest
 from ml_switcheroo_ir import Err, Ok
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.diagnostics import DiagnosticSeverity
@@ -14,7 +15,6 @@ from ml_switcheroo.core.monad import CompileStepResult, DiagnosticLog
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
 from ml_switcheroo.core.rewriter.pipeline import RewriterPipeline
-from ml_switcheroo.exceptions import SwitcherooError
 from ml_switcheroo.semantics.manager import SemanticsManager
 
 
@@ -31,6 +31,7 @@ class _HeaderCommentPass(RewriterPass):
     self.label = label
     self.emit_warning = emit_warning
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Append `# Pass: <label>` to `module.header` and optionally record a diagnostic.
 
@@ -91,13 +92,16 @@ def test_rewriter_pass_abc_fallbacks_and_err_propagation() -> None:
   del ctx.diagnostic_log
   assert RewriterPipeline([_HeaderCommentPass("NoLog")]).run(cst.parse_module("x = 1"), ctx).code.endswith("x = 1")
 
+  from ml_switcheroo.errors import PluginExecutionFault, SwitcherooDomainError
+  from ml_switcheroo.exceptions import MLSwitcherooError
+
   pipeline = RewriterPipeline([])
-  failing_step: CompileStepResult[cst.Module, SwitcherooError] = CompileStepResult(
-    outcome=Err(SwitcherooError("kleisli failure")),
+  failing_step: CompileStepResult[cst.Module, SwitcherooDomainError] = CompileStepResult(
+    outcome=Err(PluginExecutionFault(plugin_name="test", hook_name="run", detail="kleisli failure")),
     log=DiagnosticLog(),
   )
   with (
     patch.object(pipeline, "run_monadic", return_value=failing_step),
-    pytest.raises(SwitcherooError, match="kleisli failure"),
+    pytest.raises(MLSwitcherooError, match="kleisli failure"),
   ):
     pipeline.run(cst.parse_module("x = 1"), RewriterContext(semantics=SemanticsManager()))

@@ -13,9 +13,11 @@ from ml_switcheroo.core.compiler.ir import (
   ProvenGraph,
   Result,
   SchemaValidPhase,
+  format_ir_domain_error,
 )
 from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
 from ml_switcheroo.core.graph import GraphExtractor
+from ml_switcheroo.errors import IrDomainFault
 from ml_switcheroo.exceptions import FrontendError, GraphExtractionError, SyntaxParseError
 
 
@@ -63,7 +65,7 @@ class PythonFrontend:
         ``Ok(ProvenGraph[SchemaValidPhase])`` on valid Python syntax and schema, or ``Err(FrontendError)``.
     """
     if not self.code.strip():
-      return Ok(ProvenGraph(graph=LogicalGraph(), ordered_nodes=()))
+      return Ok(ProvenGraph.mint(LogicalGraph(), ordered_nodes=()))
 
     try:
       tree = cst.parse_module(self.code)
@@ -75,4 +77,9 @@ class PythonFrontend:
     schema_res = lift_schema_valid(extractor.graph)
     if isinstance(schema_res, Ok):
       return Ok(schema_res.value)
-    return Err(FrontendError(f"PythonFrontend produced invalid graph schema: {schema_res.error.message}"))
+    return Err(
+      FrontendError(
+        f"PythonFrontend produced invalid graph schema: {format_ir_domain_error(schema_res.error)}",
+        domain_error=IrDomainFault(schema_res.error),
+      )
+    )

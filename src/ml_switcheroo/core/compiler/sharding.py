@@ -13,15 +13,171 @@ symbolic dimension tuples, activation buffers, gradient states, and device place
 
 import math
 import typing
+from collections.abc import Mapping, Sequence
+
+from ml_switcheroo_ir.shapes import (
+  POLYNOMIAL_SEMIRING,
+  Polynomial,
+  SymbolicConstraintTracker,
+  SymConst,
+  SymExpr,
+  SymInt,
+  SymNode,
+  is_sym_expr,
+  parse_symbolic_expr_result,
+  poly_from_sym_expr,
+  poly_to_symnode,
+  substitute_sym_expr,
+  sym_expr_eval,
+  sym_expr_simplify,
+)
 
 from ml_switcheroo.core.compiler.ir import (
   DimensionType,
+  Err,
+  GraphTransformPass,
   LogicalGraph,
   LogicalMesh,
+  Ok,
   PartitionSpec,
+  PassExecutionError,
+  ProvenGraph,
+  Result,
+  ShapeUnificationError,
+  TensorShape,
   format_symbolic_dimension,
+  run_proven_graph_pass,
 )
 from ml_switcheroo.utils.console import log_warning
+
+_PhaseT = typing.TypeVar("_PhaseT")
+
+
+def _dim_to_sym_expr(raw_dim: DimensionType | float | None) -> SymExpr | None:
+  """Coerce a dimension value into a closed `SymExpr` AST node when parseable.
+
+  Args:
+      raw_dim: Candidate dimension value (`int`, `SymExpr`, `SymInt`, `str`, `float`, or `None`).
+
+  Returns:
+      Closed `SymExpr` node or `None` if unparseable/unspecified.
+  """
+  if raw_dim is None or isinstance(raw_dim, bool):
+    return None
+  if isinstance(raw_dim, int):
+    return SymConst(raw_dim)
+  if isinstance(raw_dim, float):
+    return SymConst(int(raw_dim))
+  if isinstance(raw_dim, SymInt) and is_sym_expr(raw_dim.node):
+    return raw_dim.node
+  if is_sym_expr(raw_dim):
+    return raw_dim
+  formatted = format_symbolic_dimension(raw_dim)
+  parsed = parse_symbolic_expr_result(str(formatted).strip())
+  return parsed.value if isinstance(parsed, Ok) else None
+
+
+def solve_mesh_partition_dims(
+  shape: Sequence[DimensionType],
+  spec: PartitionSpec,
+  mesh: LogicalMesh,
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, tuple[DimensionType, ...]]:
+  """Solve per-shard dimensions and verify exact mesh-axis divisibility via `Polynomial` and `SymbolicSolver`.
+
+  Args:
+      shape: Global tensor dimensions (`int`, `SymExpr`, `SymInt`, or symbolic `str`).
+      spec: `PartitionSpec` assigning mesh axis names to tensor dimensions.
+      mesh: `LogicalMesh` mapping axis names to positive integer extents.
+      bindings: Optional concrete integer bindings for symbolic variables.
+
+  Returns:
+      `Ok(tuple[DimensionType, ...])` per-shard dimensions or `Err(ShapeUnificationError)`.
+  """
+  if len(spec.axes) > len(shape):
+    return Err(
+      ShapeUnificationError(
+        lhs=TensorShape(shape),
+        rhs=str(spec.axes),
+        reason=f"PartitionSpec rank {len(spec.axes)} exceeds tensor rank {len(shape)}.",
+      )
+    )
+
+  tracker = SymbolicConstraintTracker()
+  env_bindings: dict[str, int] = dict(bindings or {})
+  for var_name, val in env_bindings.items():
+    if isinstance(val, bool) or val <= 0:
+      return Err(
+        ShapeUnificationError(
+          lhs=var_name,
+          rhs=val,
+          reason=f"Symbolic dimension binding '{var_name}={val}' must be a positive integer.",
+        )
+      )
+    tracker.add_constraint(var_name, val)
+  solved_env = tracker.solve()
+
+  per_shard: list[DimensionType] = []
+  for idx, raw_dim in enumerate(shape):
+    axis_entry = spec.axes[idx] if idx < len(spec.axes) else None
+    if axis_entry is None:
+      per_shard.append(tracker.substitute(raw_dim))
+      continue
+
+    axis_names = (
+      [str(axis_entry)] if isinstance(axis_entry, (str, int)) else [str(a) for a in axis_entry if a is not None]
+    )
+    shard_factor_poly = POLYNOMIAL_SEMIRING.one()
+    for axis_name in axis_names:
+      if axis_name not in mesh.shape:
+        return Err(
+          ShapeUnificationError(
+            lhs=TensorShape(shape),
+            rhs=axis_name,
+            reason=f"Unknown mesh axis '{axis_name}' not in mesh {dict(mesh.shape)}.",
+          )
+        )
+      shard_factor_poly = POLYNOMIAL_SEMIRING.mul(
+        shard_factor_poly,
+        Polynomial.from_const(int(mesh.shape[axis_name])),
+      )
+    divisor = shard_factor_poly.get_const()
+
+    expr = _dim_to_sym_expr(raw_dim)
+    if expr is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=raw_dim,
+          rhs=divisor,
+          reason=f"Cannot verify divisibility of unknown dimension {raw_dim!r} by {divisor}.",
+        )
+      )
+    sub_expr = sym_expr_simplify(substitute_sym_expr(expr, solved_env))
+    poly = poly_from_sym_expr(sub_expr)
+    if poly is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=raw_dim,
+          rhs=divisor,
+          reason=f"Non-polynomial symbolic dimension '{sub_expr}' cannot be divided exactly by {divisor}.",
+        )
+      )
+    quotient = poly.div_exact(Polynomial.from_const(divisor))
+    if quotient is None:
+      return Err(
+        ShapeUnificationError(
+          lhs=raw_dim,
+          rhs=divisor,
+          reason=f"Dimension '{sub_expr}' is not divisible by mesh factor {divisor}.",
+        )
+      )
+    if quotient.is_const():
+      per_shard.append(quotient.get_const())
+    else:
+      q_node: SymNode = poly_to_symnode(quotient)
+      per_shard.append(q_node if isinstance(raw_dim, SymNode) else str(q_node))
+
+  return Ok(tuple(per_shard))
 
 
 def estimate_tensor_memory(
@@ -30,13 +186,13 @@ def estimate_tensor_memory(
   symbolic_map: dict[str, int] | None = None,
   default_symbolic_dim: int = 1,
 ) -> float:
-  """Estimate tensor memory in bytes using analytical memory models.
+  """Estimate tensor memory in bytes using closed `SymExpr` / `Polynomial` evaluation.
 
-  Supports dynamic batch sizes and symbolic dimension names by resolving them
-  against an optional symbol map or falling back to a default dimension size.
+  Supports dynamic batch sizes and composite symbolic dimension expressions (e.g. `2 * B`)
+  by substituting `symbolic_map` into `SymExpr` ASTs before falling back to `default_symbolic_dim`.
 
   Args:
-      shape: Tensor dimensions sequence, containing integers, symbolic nodes, strings, or None.
+      shape: Tensor dimensions sequence, containing integers, `SymExpr` nodes, strings, or None.
       dtype: Tensor datatype string (e.g. 'float32', 'int32', 'bfloat16').
       symbolic_map: Optional dictionary mapping symbolic dimension names to integer values.
       default_symbolic_dim: Default integer size for unknown symbolic dimensions (default: 1).
@@ -44,44 +200,48 @@ def estimate_tensor_memory(
   Returns:
       float: Estimated size in bytes.
   """
-  sym_map = symbolic_map or {}
+  sym_map = dict(symbolic_map or {})
   resolved_dims: list[int] = []
 
   for raw_dim in shape:
-    dim = format_symbolic_dimension(raw_dim)
-    if dim is None:
+    expr = _dim_to_sym_expr(raw_dim)
+    if expr is None:
       resolved_dims.append(default_symbolic_dim)
-    elif isinstance(dim, int) and not isinstance(dim, bool):
-      resolved_dims.append(dim)
-    else:
-      clean_dim = str(dim).strip()
-      if clean_dim in sym_map:
-        resolved_dims.append(sym_map[clean_dim])
+      continue
+    try:
+      substituted = sym_expr_simplify(substitute_sym_expr(expr, sym_map))
+      if isinstance(substituted, SymConst):
+        resolved_dims.append(substituted.value if substituted.value > 0 else default_symbolic_dim)
       else:
-        try:
-          parsed_int = int(clean_dim)
-          resolved_dims.append(parsed_int if parsed_int > 0 else default_symbolic_dim)
-        except ValueError:
-          resolved_dims.append(default_symbolic_dim)
+        env = {v: sym_map.get(v, default_symbolic_dim) for v in substituted.free_vars()}
+        val = sym_expr_eval(substituted, env)
+        resolved_dims.append(val if val > 0 else default_symbolic_dim)
+    except (ValueError, TypeError, ZeroDivisionError, KeyError):
+      resolved_dims.append(default_symbolic_dim)
+
+  from ml_ecosystem_snapshots.compliance import estimate_tensor_memory_bytes
+  from ml_switcheroo_ir import Ok
 
   try:
-    from ml_ecosystem_snapshots.compliance import estimate_tensor_memory_bytes
+    est_res = estimate_tensor_memory_bytes(resolved_dims, dtype)
+    if isinstance(est_res, Ok):
+      return float(est_res.value)
+  except (ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    pass
 
-    return float(estimate_tensor_memory_bytes(resolved_dims, dtype))
-  except (ImportError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
-    bits = 32
-    dt = dtype.lower()
-    if "64" in dt:
-      bits = 64
-    elif "16" in dt or "bf16" in dt:
-      bits = 16
-    elif "8" in dt:
-      bits = 8
-    elif "4" in dt:
-      bits = 4
+  bits = 32
+  dt = dtype.lower()
+  if "64" in dt:
+    bits = 64
+  elif "16" in dt or "bf16" in dt:
+    bits = 16
+  elif "8" in dt:
+    bits = 8
+  elif "4" in dt:
+    bits = 4
 
-    elements = math.prod(resolved_dims) if resolved_dims else 0
-    return float(elements * (bits // 8 if bits >= 8 else 1))
+  elements = math.prod(resolved_dims) if resolved_dims else 0
+  return float(elements * (bits // 8 if bits >= 8 else 1))
 
 
 class ShardingInferencePass:
@@ -176,12 +336,12 @@ class ShardingInferencePass:
     Returns:
         float: Total estimated communication volume in bytes.
     """
-    try:
-      from ml_switcheroo_ir.validator import estimate_graph_communication_volume
+    from ml_switcheroo_ir.validator import estimate_graph_communication_volume
 
+    try:
       report = estimate_graph_communication_volume(graph)
       return float(report.total_volume_bytes)
-    except (ImportError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       total_comm = 0.0
       for node in graph.nodes.values():
         if node.op_type in ("all_reduce", "all_gather", "reduce_scatter", "all_to_all") or node.op_type.startswith(
@@ -262,6 +422,17 @@ class ShardingInferencePass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply sharding inference purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="sharding_inference", apply=self.apply))
+
 
 class PyTorchDTensorShardingPass:
   """Inject PyTorch DTensor / FSDP2 sharding annotations into a LogicalGraph.
@@ -305,6 +476,17 @@ class PyTorchDTensorShardingPass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply PyTorch DTensor sharding purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="pytorch_dtensor_sharding", apply=self.apply))
+
 
 class MlxDistributedShardingPass:
   """Inject Apple MLX distributed array annotations and surfaces diagnostics.
@@ -343,6 +525,17 @@ class MlxDistributedShardingPass:
 
     return graph
 
+  def apply_proven(self, proven: ProvenGraph[_PhaseT]) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+    """Apply MLX distributed sharding purely over ``ProvenGraph[_PhaseT]`` preserving its cumulative phase witness.
+
+    Args:
+        proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+
+    Returns:
+        ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+    """
+    return run_proven_graph_pass(proven, GraphTransformPass(name="mlx_distributed_sharding", apply=self.apply))
+
 
 def apply_sharding_passes(graph: LogicalGraph, fuse: bool = False) -> LogicalGraph:
   """Run the standard sharding extraction, defusion, inference, and optional fusion pass pipeline.
@@ -375,3 +568,22 @@ def apply_sharding_passes(graph: LogicalGraph, fuse: bool = False) -> LogicalGra
     graph = VisionPatchEmbeddingFusionPass().apply(graph)
 
   return graph
+
+
+def apply_sharding_passes_proven(
+  proven: ProvenGraph[_PhaseT],
+  fuse: bool = False,
+) -> Result[PassExecutionError, ProvenGraph[_PhaseT]]:
+  """Run the sharding extraction, defusion, inference, and optional fusion pipeline preserving ``ProvenGraph[_PhaseT]``.
+
+  Args:
+      proven: Immutable ``ProvenGraph[_PhaseT]`` witness.
+      fuse: Whether to apply QKV, SwiGLU, and VisionPatchEmbedding fusion passes after inference.
+
+  Returns:
+      ``Ok(ProvenGraph[_PhaseT])`` or ``Err(PassExecutionError)``.
+  """
+  return run_proven_graph_pass(
+    proven,
+    GraphTransformPass(name="sharding_pipeline", apply=lambda g: apply_sharding_passes(g, fuse=fuse)),
+  )

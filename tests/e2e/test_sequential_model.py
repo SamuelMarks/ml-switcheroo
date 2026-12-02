@@ -3,6 +3,7 @@
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -63,6 +64,7 @@ class MockSequentialSemantics(SemanticsManager):
     self._key_origins[name] = tier.value
     self._source_registry[s_api] = ("torch", tier)
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -74,6 +76,7 @@ class MockSequentialSemantics(SemanticsManager):
     """
     return self.framework_configs.get(framework, {})
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 

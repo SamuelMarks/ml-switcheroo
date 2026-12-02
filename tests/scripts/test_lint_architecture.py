@@ -179,6 +179,77 @@ def test_lint_architecture_cli_and_file_iteration(tmp_path: Path, capsys: pytest
     assert main(None) == 0
 
 
+def test_lint_architecture_mandatory_wheels_and_pure_module_exceptions() -> None:
+  """Verify bans on `ImportError`/`find_spec` around core wheels and `MLSwitcherooError` in pure modules."""
+  nl = "\x0a"
+  any_src = Path("src/ml_switcheroo/semantics/sample.py")
+  shim_code = nl.join(
+    [
+      "import importlib.util",
+      "from importlib.util import find_spec",
+      "try:",
+      "  import ml_ecosystem_snapshots",
+      "  import griffe",
+      "except ImportError:",
+      "  pass",
+      "try:",
+      "  from ml_switcheroo_ir.validator import Validator",
+      "except:",
+      "  pass",
+      "try:",
+      "  import ml_switcheroo_compiler",
+      "except ValueError:",
+      "  pass",
+      "a = find_spec('ml_switcheroo_compiler.backends')",
+      "b = importlib.util.find_spec('ml_ecosystem_snapshots')",
+      "c = importlib.util.find_spec('mlx')",
+    ]
+  )
+  shim_violations = check_source(shim_code, any_src)
+  assert sum("Forbidden ImportError shim found" in v for v in shim_violations) == 2
+  assert sum("Forbidden find_spec probe found" in v for v in shim_violations) == 2
+
+  pure_analysis = Path("src/ml_switcheroo/analysis/pure_pass.py")
+  pure_compiler = Path("src/ml_switcheroo/core/compiler/pure_opt.py")
+  boundary_compiler = Path("src/ml_switcheroo/core/compiler/frontends/ir.py")
+
+  pure_bad_code = nl.join(
+    [
+      "from ml_switcheroo.exceptions import CompilerPassError as CPE, to_switcheroo_exception",
+      "import ml_switcheroo.exceptions as exc_mod",
+      "class NormalHelper:",
+      "  pass",
+      "class SubHelper(NormalHelper):",
+      "  pass",
+      "class CustomFaultError(CPE):",
+      "  pass",
+      "class AttrBaseError(exc_mod.MLSwitcherooError):",
+      "  pass",
+      "def run(flag: int) -> None:",
+      "  if flag == 1:",
+      "    raise CustomFaultError('bad')",
+      "  if flag == 2:",
+      "    raise exc_mod.FrontendError('bad')",
+      "  if flag == 3:",
+      "    raise to_switcheroo_exception(flag)",
+      "  if flag == 4:",
+      "    raise ValueError('allowed stdlib precondition')",
+      "  if flag == 5:",
+      "    raise CPE",
+      "  try:",
+      "    pass",
+      "  except ValueError:",
+      "    raise",
+    ]
+  )
+  analysis_v = check_source(pure_bad_code, pure_analysis)
+  compiler_v = check_source(pure_bad_code, pure_compiler)
+  assert len(analysis_v) == 6
+  assert len(compiler_v) == 6
+  assert all("Boundary exception in pure module" in v for v in analysis_v)
+  assert check_source(pure_bad_code, boundary_compiler) == []
+
+
 def test_bootstrap_snapshot_resolution_and_rng_seeding(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
@@ -216,17 +287,20 @@ def test_bootstrap_snapshot_resolution_and_rng_seeding(
   with mock.patch("ml_switcheroo.frameworks.base.SNAPSHOT_DIR", None):
     assert resolve_snapshot_dir() == tmp_path
   monkeypatch.delenv("ML_SWITCHEROO_SNAPSHOT_DIR", raising=False)
+  import ml_ecosystem_snapshots
+
   with mock.patch("ml_switcheroo.frameworks.base.SNAPSHOT_DIR", None):
-    with mock.patch("importlib.util.find_spec", side_effect=ValueError("err")):
-      assert resolve_snapshot_dir() is None
-    fake_spec = mock.MagicMock()
-    fake_spec.origin = None
-    with mock.patch("importlib.util.find_spec", return_value=fake_spec):
+    assert resolve_snapshot_dir() == Path(str(ml_ecosystem_snapshots.__file__)).resolve().parent
+    with mock.patch.object(ml_ecosystem_snapshots, "__file__", None):
       assert resolve_snapshot_dir() is None
 
   # Exercise Keras utils.set_random_seed and adapter None branch in seed_framework_rngs
   class KerasStubModule(types.ModuleType):
-    """Typed Keras module stub exposing ``utils``."""
+    """Typed Keras module stub exposing ``utils``.
+
+    Attributes:
+        utils: Configured `types.SimpleNamespace` attribute on `KerasStubModule`.
+    """
 
     utils: types.SimpleNamespace
 

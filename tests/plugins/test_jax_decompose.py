@@ -62,7 +62,11 @@ def test_jax_decompose_discovery_branches(monkeypatch: pytest.MonkeyPatch) -> No
   assert cst.Module(body=[]).code_for_node(res_ns) == "custom.array_ir.sin()"
 
   class _AliasOnlyAdapter:
-    """Adapter exposing ARRAY_API via import_alias fallback."""
+    """Adapter exposing ARRAY_API via import_alias fallback.
+
+    Attributes:
+        import_namespaces: Configured `typing.ClassVar[dict[str, ImportConfig]]` attribute on `_AliasOnlyAdapter`.
+    """
 
     plugin_traits = PluginTraits(has_numpy_compatible_arrays=True, requires_explicit_rng=True)
     inherits_from = None
@@ -73,7 +77,11 @@ def test_jax_decompose_discovery_branches(monkeypatch: pytest.MonkeyPatch) -> No
     """Adapter missing plugin_traits to test AttributeError skip."""
 
   class _InvalidAliasAdapter:
-    """Adapter with non-identifier alias string to test validation skip."""
+    """Adapter with non-identifier alias string to test validation skip.
+
+    Attributes:
+        import_namespaces: Configured `typing.ClassVar[dict[str, ImportConfig]]` attribute on `_InvalidAliasAdapter`.
+    """
 
     plugin_traits = PluginTraits(has_numpy_compatible_arrays=True, requires_explicit_rng=True)
     inherits_from = None

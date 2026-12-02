@@ -513,57 +513,78 @@ def test_manager_build_index_no_attrs() -> None:
 
 
 def test_lookup_and_search_snapshot_symbols() -> None:
-  """Test lookup_snapshot_symbol and search_snapshot_symbols on SemanticsManager."""
+  """Test pure `Result[SnapshotDomainError, ...]` `lookup_snapshot_symbol` and `search_snapshot_symbols`."""
+  from dataclasses import dataclass
   from unittest.mock import patch
+
+  from ml_switcheroo_ir import Err, Ok
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
+  @dataclass(frozen=True)
+  class _MockIndexedRecord:
+    """Mock `IndexedSymbolRecord` carrying `.data`.
+
+    Attributes:
+        data: Configured `dict[str, str]` attribute on `_MockIndexedRecord`.
+    """
+
+    data: dict[str, str]
+
   sm = SemanticsManager()
 
-  # Real lookup
+  # Invalid identifier branches
+  assert isinstance(sm.lookup_snapshot_symbol("bad fw!", "torch.add"), Err)
+  assert isinstance(sm.lookup_snapshot_symbol("torch", ""), Err)
+  assert isinstance(sm.search_snapshot_symbols("add", framework="bad fw!"), Err)
+
+  # Real lookup & search
   res = sm.lookup_snapshot_symbol("torch", "torch.add")
-  assert res is None or isinstance(res, dict)
-  assert sm.lookup_snapshot_symbol("unknown", "unknown") is None
+  assert isinstance(res, (Ok, Err))
+  assert isinstance(sm.lookup_snapshot_symbol("unknown", "unknown"), Err)
 
-  # Real search
+  with patch("ml_ecosystem_snapshots.index.lookup_symbol", return_value=_MockIndexedRecord(data={"name": "add"})):
+    assert sm.lookup_snapshot_symbol("torch", "torch.add") == Ok({"name": "add"})
+
   search_res = sm.search_snapshot_symbols("add", framework="torch", limit=5)
-  assert isinstance(search_res, list)
+  assert isinstance(search_res, Ok)
+  with patch("ml_ecosystem_snapshots.index.search_index", return_value=[_MockIndexedRecord(data={"name": "add"})]):
+    assert sm.search_snapshot_symbols("add") == Ok(({"name": "add"},))
 
-  # Non-dict return from lookup
   with patch("ml_ecosystem_snapshots.index.lookup_symbol", return_value=None):
-    assert sm.lookup_snapshot_symbol("torch", "unknown") is None
+    assert isinstance(sm.lookup_snapshot_symbol("torch", "unknown"), Err)
 
-  # Non-list return from search
-  with patch("ml_ecosystem_snapshots.index.search_index", return_value=None):
-    assert sm.search_snapshot_symbols("unknown") == []
-
-  # Exception handling in lookup
   with patch("ml_ecosystem_snapshots.index.lookup_symbol", side_effect=RuntimeError("DB Error")):
-    assert sm.lookup_snapshot_symbol("torch", "torch.add") is None
+    assert isinstance(sm.lookup_snapshot_symbol("torch", "torch.add"), Err)
 
-  # Exception handling in search
   with patch("ml_ecosystem_snapshots.index.search_index", side_effect=RuntimeError("DB Error")):
-    assert sm.search_snapshot_symbols("add") == []
+    assert isinstance(sm.search_snapshot_symbols("add"), Err)
 
 
 def test_validate_python_call() -> None:
-  """Test validate_python_call on SemanticsManager."""
+  """Test pure `Result[SnapshotDomainError, GroundingReport]` `validate_python_call` on `SemanticsManager`."""
   from unittest.mock import patch
+
+  from ml_switcheroo_ir import Err, Ok
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
   sm = SemanticsManager()
-  report = sm.validate_python_call("torch", "torch.add", args=["x", "y"])
-  assert report is not None
+  assert isinstance(sm.validate_python_call("bad fw!", "torch.add"), Err)
+  assert isinstance(sm.validate_python_call("torch", ""), Err)
+
+  report_res = sm.validate_python_call("torch", "torch.add", args=["x", "y"])
+  assert isinstance(report_res, Ok)
 
   with patch("ml_ecosystem_snapshots.grounding.python_fw.validate_python_call", side_effect=RuntimeError("Err")):
-    assert sm.validate_python_call("torch", "torch.add") is None
+    assert isinstance(sm.validate_python_call("torch", "torch.add"), Err)
 
 
 def test_diff_snapshot_and_changelog() -> None:
-  """Test diff_snapshot_versions and generate_snapshot_changelog on SemanticsManager."""
+  """Test pure `Result[SnapshotDomainError, ...]` `diff_snapshot_versions` and `generate_snapshot_changelog`."""
   from unittest.mock import patch
 
+  from ml_switcheroo_ir import Err, Ok
   from pydantic import JsonValue
 
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -574,70 +595,54 @@ def test_diff_snapshot_and_changelog() -> None:
     "categories": {"math": [{"name": "foo", "api_path": "test.foo"}, {"name": "bar", "api_path": "test.bar"}]}
   }
 
-  diff = sm.diff_snapshot_versions(snap1, snap2)
-  assert diff is not None
-  changelog = sm.generate_snapshot_changelog(diff)
-  assert isinstance(changelog, str)
-  assert "Added" in changelog or "test.bar" in changelog
+  diff_res = sm.diff_snapshot_versions(snap1, snap2)
+  assert isinstance(diff_res, Ok)
+  changelog_res = sm.generate_snapshot_changelog(diff_res.value)
+  assert isinstance(changelog_res, Ok)
+  assert "Added" in changelog_res.value or "test.bar" in changelog_res.value
 
-  # Exception branches
   with patch("ml_ecosystem_snapshots.diff.diff_snapshots", side_effect=RuntimeError("Diff Err")):
-    assert sm.diff_snapshot_versions(snap1, snap2) is None
+    assert isinstance(sm.diff_snapshot_versions(snap1, snap2), Err)
 
-  with patch("ml_ecosystem_snapshots.diff.generate_changelog", side_effect=RuntimeError("Changelog Err")):
-    assert sm.generate_snapshot_changelog(diff) == ""
+  with patch("ml_switcheroo.semantics.manager.DIFF_CHANGELOG_PRETTY") as mock_pretty:
+    mock_pretty.render.side_effect = RuntimeError("Changelog Err")
+    assert isinstance(sm.generate_snapshot_changelog(diff_res.value), Err)
 
 
 def test_extract_framework_isolated() -> None:
-  """Test extract_framework_isolated across v0.0.8 Ok/Err/ProvenSnapshot and fallback branches."""
+  """Test pure `Result[SnapshotDomainError, dict]` `extract_framework_isolated` on `SemanticsManager`."""
   from unittest.mock import patch
 
-  from ml_switcheroo_ir import Err, Ok
+  from ml_ecosystem_snapshots import SnapshotNotFoundFault
+  from ml_ecosystem_snapshots.proofs import prove_envelope_valid
+  from ml_switcheroo_ir import Err, Ok, Valid
   from pydantic import JsonValue
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
-  class _WireStub:
-    """Stub verified snapshot wrapper exposing `to_wire_dict`."""
-
-    def to_wire_dict(self) -> dict[str, JsonValue]:
-      """Return wire dictionary.
-
-      Returns:
-          Mock wire dictionary.
-      """
-      return {"target": "torch", "status": "proven"}
-
   sm = SemanticsManager()
+  assert isinstance(sm.extract_framework_isolated("bad fw!"), Err)
 
-  # v0.0.8 Ok(ProvenSnapshot) branch
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Ok(_WireStub())):
-    assert sm.extract_framework_isolated("torch") == {"target": "torch", "status": "proven"}
+  wire: dict[str, JsonValue] = {
+    "target": "torch",
+    "version": "2.4.0",
+    "schema_version": "2.0.0",
+    "categories": {},
+  }
+  proven = prove_envelope_valid(wire)
+  assert isinstance(proven, Valid)
 
-  # Ok with non-wire payload falls through cleanly
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Ok("non_wire")):
-    assert sm.extract_framework_isolated("torch") == {}
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Ok(proven.value)):
+    res_ok = sm.extract_framework_isolated("torch")
+    assert isinstance(res_ok, Ok)
+    assert res_ok.value["target"] == "torch"
 
-  # v0.0.8 Err(SnapshotError) branch
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Err("failed")):
-    assert sm.extract_framework_isolated("torch") == {}
+  err_fault = SnapshotNotFoundFault(target="torch", searched_paths=())
+  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=Err(err_fault)):
+    assert sm.extract_framework_isolated("torch") == Err(err_fault)
 
-  # Direct WireSerializableSnapshotProtocol branch
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value=_WireStub()):
-    assert sm.extract_framework_isolated("torch") == {"target": "torch", "status": "proven"}
-
-  # Raw dict branch
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value={"status": "ok"}):
-    res = sm.extract_framework_isolated("torch")
-    assert res == {"status": "ok"}
-
-  # Non-dict return
-  with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", return_value="invalid"):
-    assert sm.extract_framework_isolated("torch") == {}
-
-  # Exception branch
   with patch("ml_ecosystem_snapshots.api.extract_snapshot_isolated", side_effect=RuntimeError("Extraction Error")):
-    assert sm.extract_framework_isolated("torch") == {}
+    assert isinstance(sm.extract_framework_isolated("torch"), Err)
 
 
 def test_manager_alias_case_insensitive_variant_and_update_definition(

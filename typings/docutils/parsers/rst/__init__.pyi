@@ -1,18 +1,23 @@
-"""Type stubs for docutils.parsers.rst."""
+"""Strict type stubs for `docutils.parsers.rst`."""
 
-from typing import Mapping, Protocol, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Protocol
 
 from docutils import nodes
 from docutils.statemachine import StringList
 
 class RSTStateProtocol(Protocol):
-  """Structural protocol for Docutils RST parser state objects."""
+  """Structural protocol for Docutils RST parser state handles."""
 
 class RSTStateMachineProtocol(Protocol):
-  """Structural protocol for Docutils RST parser state-machine objects."""
+  """Structural protocol for Docutils RST parser state-machine handles."""
 
 class Directive:
-  """Base class for Docutils reStructuredText directives."""
+  """Base class for Docutils reStructuredText directives.
+
+  Attributes:
+      has_content: Whether the directive accepts body content lines.
+  """
 
   has_content: bool
 
@@ -28,7 +33,29 @@ class Directive:
     state: RSTStateProtocol,
     state_machine: RSTStateMachineProtocol,
   ) -> None:
-    """Initialize Directive."""
+    """Initialize a reStructuredText `Directive` instance.
+
+    Args:
+        name: Directive type name as used in the document.
+        arguments: Positional directive arguments.
+        options: Parsed directive option dictionary.
+        content: Body content lines as a `StringList`.
+        lineno: 1-based source line number of the directive block.
+        content_offset: Line offset of the first content line.
+        block_text: Raw directive block source string.
+        state: Active RST parser state.
+        state_machine: Active RST parser state machine.
+    """
 
   def run(self) -> Sequence[nodes.Node]:
-    """Execute directive and return Docutils nodes."""
+    """Execute the directive and emit generated Docutils nodes.
+
+    Returns:
+        Sequence of Docutils `Node` instances.
+    """
+
+__all__ = [
+  "Directive",
+  "RSTStateMachineProtocol",
+  "RSTStateProtocol",
+]

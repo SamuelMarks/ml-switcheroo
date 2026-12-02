@@ -7,6 +7,7 @@ import re
 import typing
 
 import pydantic
+from typing_extensions import override
 
 from ml_switcheroo.core.cst.base import CstFieldValue, CSTNode, TriviaInput
 
@@ -33,6 +34,7 @@ class WatNode(CSTNode):
     """
     super().__init__(leading_trivia=leading_trivia, trailing_trivia=trailing_trivia, **kwargs)
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the component to WAT text.
 
@@ -47,6 +49,7 @@ class WatNode(CSTNode):
     """
     raise NotImplementedError()
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the WAT node formatted at ``indent_level``.
 
@@ -79,6 +82,7 @@ class WatParam(WatNode):
     """
     super().__init__(name=name, type_id=type_id)
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the param.
 
@@ -108,6 +112,7 @@ class WatResult(WatNode):
     """
     super().__init__(type_id=type_id)
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the result.
 
@@ -140,6 +145,7 @@ class WatLocal(WatNode):
     """
     super().__init__(name=name, type_id=type_id)
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the local.
 
@@ -172,6 +178,7 @@ class WatInstr(WatNode):
     """
     super().__init__(opcode=opcode, args=args if args is not None else [])
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the instruction.
 
@@ -235,6 +242,7 @@ class WatFunc(WatNode):
       export=export,
     )
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the function.
 
@@ -283,6 +291,7 @@ class WatModule(WatNode):
     """
     super().__init__(functions=functions if functions is not None else [])
 
+  @override
   def to_text(self, indent: int = 0) -> str:
     """Render the module.
 

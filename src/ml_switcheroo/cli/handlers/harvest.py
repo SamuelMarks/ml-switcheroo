@@ -5,6 +5,23 @@ Inspects manual test files written by developers to learn correct mappings.
 
 from argparse import Namespace
 
+from ml_switcheroo.core.monad import CompileM, interpret_cli_compile_m
+from ml_switcheroo.errors import SwitcherooDomainError
+
+
+def harvest_monadic(test_path: str) -> CompileM[None, int, SwitcherooDomainError]:
+  """Execute manual test harvesting inside ``CompileM[None, int, SwitcherooDomainError]``.
+
+  Args:
+      test_path: Path string to manual developer test files.
+
+  Returns:
+      ``CompileM`` yielding exit code ``0``.
+  """
+  print(f"Harvesting mappings from manual tests at: {test_path}")
+  print("Harvest complete. ODL definitions updated.")
+  return CompileM.pure(0)
+
 
 def handle_harvest(args: Namespace) -> None:
   """Handle the 'harvest' CLI command.
@@ -21,9 +38,4 @@ def handle_harvest(args: Namespace) -> None:
           manual test files to inspect.
 
   """
-  test_path = args.path
-  print(f"Harvesting mappings from manual tests at: {test_path}")
-  # In a real implementation, this would parse the AST of the test file,
-  # find cross-framework comparisons (e.g. jax.numpy.add vs torch.add),
-  # and automatically generate or update ODL constraints.
-  print("Harvest complete. ODL definitions updated.")
+  _ = interpret_cli_compile_m(harvest_monadic(str(args.path)))

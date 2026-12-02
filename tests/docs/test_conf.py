@@ -106,6 +106,9 @@ def test_linkcode_resolve_unwrap_and_inspect_error(monkeypatch: pytest.MonkeyPat
 
     Args:
         obj: Input `obj` parameter value (`DummyObj`).
+
+    Raises:
+        TypeError: Raised intentionally during `mock_getsourcefile` test execution.
     """
     raise TypeError()
 
@@ -203,6 +206,9 @@ def test_linkcode_resolve_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Returns:
         Resulting `str` from mock relpath.
+
+    Raises:
+        ValueError: Raised intentionally during `mock_relpath` test execution.
     """
     raise ValueError("Paths on different drives")
 

@@ -5,6 +5,7 @@ from NVIDIA SASS assembly into AMD RDNA assembly.
 """
 
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo import convert
 from ml_switcheroo.core.compiler.backends.rdna import RdnaBackend
@@ -19,6 +20,7 @@ class MockHardwareSemantics(SemanticsManager):
     """Initialize empty semantics manager without disk hydration."""
     super().__init__(load_defaults=False)
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]]:
     """Mock get_definition returning kind and metadata.
 
@@ -30,6 +32,7 @@ class MockHardwareSemantics(SemanticsManager):
     """
     return (api_name, {})
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Mock resolve_variant returning Macro API string.
 

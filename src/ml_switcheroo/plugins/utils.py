@@ -308,3 +308,54 @@ def _extract_root_name(node: cst.CSTNode) -> str | None:
   if isinstance(node, cst.Attribute):
     return _extract_root_name(node.value)
   return None
+
+
+def execute_plugin_hook_monadic(
+  plugin_name: str,
+  hook_name: str,
+  hook_fn: typing.Callable[[cst.Call, "HookContext"], cst.CSTNode],
+  node: cst.Call,
+  ctx: "HookContext",
+) -> "CompileM[HookContext, cst.CSTNode, SwitcherooDomainError]":
+  """Execute ``hook_fn(node, ctx)`` inside ``CompileM[HookContext, cst.CSTNode, SwitcherooDomainError]``.
+
+  Args:
+      plugin_name: Registered plugin identifier.
+      hook_name: Hook function name.
+      hook_fn: Pure CST hook callable ``(node, ctx) -> cst.CSTNode``.
+      node: Input ``cst.Call`` node.
+      ctx: Active ``HookContext``.
+
+  Returns:
+      ``CompileM`` yielding transformed ``cst.CSTNode`` or failing with ``PluginExecutionFault``.
+  """
+  from ml_switcheroo_ir import Err, Ok
+
+  from ml_switcheroo.core.monad import DIAGNOSTIC_LOG_MONOID, CompileM, CompileStepResult
+  from ml_switcheroo.errors import PluginExecutionFault
+  from ml_switcheroo.exceptions import MLSwitcherooError
+
+  def _step(active_ctx: "HookContext") -> CompileStepResult[cst.CSTNode, "SwitcherooDomainError"]:
+    """Invoke ``hook_fn`` and wrap failures into ``PluginExecutionFault``.
+
+    Args:
+        active_ctx: Bound ``HookContext``.
+
+    Returns:
+        ``CompileStepResult[cst.CSTNode, SwitcherooDomainError]``.
+    """
+    try:
+      return CompileStepResult(outcome=Ok(hook_fn(node, active_ctx)), log=DIAGNOSTIC_LOG_MONOID.empty())
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, RuntimeError, MLSwitcherooError) as exc:
+      return CompileStepResult(
+        outcome=Err(PluginExecutionFault(plugin_name=plugin_name, hook_name=hook_name, detail=str(exc))),
+        log=DIAGNOSTIC_LOG_MONOID.empty(),
+      )
+
+  return CompileM(_step)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.hooks import HookContext
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError

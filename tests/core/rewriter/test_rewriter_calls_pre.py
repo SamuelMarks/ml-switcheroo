@@ -6,6 +6,7 @@ from unittest.mock import patch
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
 from ml_switcheroo.analysis.symbol_types import TensorSymbolType, UnknownSymbolType
@@ -25,6 +26,7 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 class _NoOpBackend(CompilerBackend):
   """Minimal concrete ``CompilerBackend`` used to verify default ``configure_emission``."""
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Return an empty artifact string.
 

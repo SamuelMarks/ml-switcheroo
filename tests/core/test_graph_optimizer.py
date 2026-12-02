@@ -183,8 +183,8 @@ def test_optimizer_internal_branch_edges_dropped_and_match_failures() -> None:
       LogicalEdge("0", "2"),
     ],
   )
-  proven_in: ProvenGraph[AcyclicSortedPhase] = ProvenGraph(
-    graph=branch_g,
+  proven_in: ProvenGraph[AcyclicSortedPhase] = ProvenGraph.mint(
+    branch_g,
     ordered_nodes=tuple(topological_sort(branch_g)),
   )
   branch_proven, _ = GraphOptimizer(

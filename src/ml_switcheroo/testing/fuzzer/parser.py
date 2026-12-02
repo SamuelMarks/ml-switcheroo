@@ -75,7 +75,7 @@ def get_fallback_base_value(parsed: ParsedTypeExpr, base_shape: tuple[int, ...])
       return generate_symbolic_callable()
     case AnyType() | NoneType() | OptionalType() | UnionType():
       return None
-    case _ as unreachable:  # pragma: no cover
+    case _ as unreachable:
       assert_never(unreachable)
 
 
@@ -323,7 +323,7 @@ def _dispatch_parsed_hint(
       return _generate_primitive_value(parsed_hint, norm_shape, constrs)
     case AnyType():
       return generate_array("float", norm_shape, constrs)
-    case _ as unreachable:  # pragma: no cover
+    case _ as unreachable:
       assert_never(unreachable)
 
 

@@ -3,6 +3,7 @@
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import OpType
@@ -25,6 +26,7 @@ class MockDecoratorSemantics(SemanticsManager):
     self._inject("inference_mode", "torch.inference_mode", None)
     self._inject("compile", "torch.compile", "jax.jit")
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -57,6 +59,7 @@ class MockDecoratorSemantics(SemanticsManager):
     self.data[name] = op_def
     self._reverse_index[s_api] = (name, op_def)
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get_definition.
 
@@ -68,6 +71,7 @@ class MockDecoratorSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve_variant.
 

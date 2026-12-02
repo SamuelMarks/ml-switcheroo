@@ -93,6 +93,9 @@ def test_build_hydrated_forward_graph_and_autodiff_grad(monkeypatch: pytest.Monk
 
     Returns:
         Stubbed module.
+
+    Raises:
+        ImportError: Raised intentionally during `_stub_import` test execution.
     """
     if name == "ml_switcheroo_compiler.backends.ast_to_ir":
       return stub_ast_to_ir

@@ -12,7 +12,10 @@ import dataclasses
 import typing
 from collections.abc import Callable, Sequence
 
-from ml_switcheroo_ir import Err, Monoid, Ok, Result, Semigroup
+import typing_extensions
+from ml_ecosystem_snapshots import SnapshotDomainError
+from ml_switcheroo_compiler.core.errors import CompilerDomainError
+from ml_switcheroo_ir import Err, IrDomainError, Monoid, NonEmpty, Ok, Result, Semigroup, Valid, Validation
 from pydantic import JsonValue
 
 from ml_switcheroo.core.conversion_result import ConversionResult
@@ -20,15 +23,26 @@ from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
 from ml_switcheroo.core.dsl_variants import ImportReq
 from ml_switcheroo.core.runtime_models import RuntimeTraceReport
 from ml_switcheroo.core.tracer import TraceEvent, TraceLogger
+from ml_switcheroo.errors import (
+  SWITCHEROO_DOMAIN_ERROR_PRETTY,
+  BatchDomainFault,
+  CompilerDomainFault,
+  CstSyntaxFault,
+  IrDomainFault,
+  SnapshotDomainFault,
+  SwitcherooDomainError,
+  format_switcheroo_error,
+)
 
 _Env = typing.TypeVar("_Env")
 _T = typing.TypeVar("_T")
 _U = typing.TypeVar("_U")
 _V = typing.TypeVar("_V")
-_E = typing.TypeVar("_E")
+_E = typing_extensions.TypeVar("_E", default=SwitcherooDomainError)
 _F = typing.TypeVar("_F")
+_VErrT = typing.TypeVar("_VErrT")
 _T_co = typing.TypeVar("_T_co", covariant=True)
-_E_co = typing.TypeVar("_E_co", covariant=True)
+_E_co = typing_extensions.TypeVar("_E_co", covariant=True, default=SwitcherooDomainError)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -46,6 +60,26 @@ class DiagnosticLog:
   trace_events: tuple[TraceEvent, ...] = ()
   required_imports: tuple[ImportReq, ...] = ()
   runtime_trace: RuntimeTraceReport | None = None
+
+  @classmethod
+  def of_warning(
+    cls,
+    message: str,
+    *,
+    code: str = "COMPILER_WARNING",
+    severity: DiagnosticSeverity = DiagnosticSeverity.WARNING,
+  ) -> DiagnosticLog:
+    """Construct a single-entry ``DiagnosticLog`` carrying one warning ``Diagnostic``.
+
+    Args:
+        message: Human-readable warning message.
+        code: Diagnostic code tag.
+        severity: Diagnostic severity level (defaults to ``DiagnosticSeverity.WARNING``).
+
+    Returns:
+        ``DiagnosticLog`` containing the single ``Diagnostic``.
+    """
+    return cls(diagnostics=(Diagnostic(code=code, severity=severity, message=message),))
 
   def warning_messages(self) -> list[str]:
     """Render all `WARNING` and `STATIC_SAFETY` diagnostics into formatted strings in emission order.
@@ -431,18 +465,237 @@ def lift_conversion_result(result: ConversionResult) -> CompileM[_Env, str, Comp
   return CompileM[_Env, str, CompileError].lift_result(Ok(result.code), log=log)
 
 
-def step_to_conversion_result(
-  step: CompileStepResult[str, CompileError],
-  tracer: TraceLogger | None = None,
-) -> ConversionResult:
-  """Materialize a `CompileStepResult[str, CompileError]` into a canonical `ConversionResult`.
+def _append_error_diag(
+  base_log: DiagnosticLog | None,
+  code: str,
+  err: SwitcherooDomainError,
+) -> DiagnosticLog:
+  """Append a structured error ``Diagnostic`` for ``err`` onto ``base_log`` via ``DIAGNOSTIC_LOG_MONOID``.
 
   Args:
-      step: Completed monadic step outcome and accumulated `DiagnosticLog`.
-      tracer: Optional active `TraceLogger` whose exported phase events are merged deduplicated by `id`.
+      base_log: Optional initial ``DiagnosticLog``.
+      code: Diagnostic code tag.
+      err: ``SwitcherooDomainError`` instance to format.
 
   Returns:
-      `ConversionResult` preserving all multi-hop warnings, escape-hatch errors, and trace events.
+      Combined ``DiagnosticLog``.
+  """
+  prefix = base_log if base_log is not None else DIAGNOSTIC_LOG_MONOID.empty()
+  diag = Diagnostic(
+    code=code,
+    severity=DiagnosticSeverity.ERROR,
+    message=format_switcheroo_error(err),
+  )
+  return DIAGNOSTIC_LOG_MONOID.combine(prefix, DiagnosticLog(diagnostics=(diag,)))
+
+
+def lift_ir_result(
+  result: Result[IrDomainError, _T],
+  log: DiagnosticLog | None = None,
+) -> CompileM[_Env, _T, SwitcherooDomainError]:
+  """Lift an ``ml_switcheroo_ir`` ``Result[IrDomainError, _T]`` into ``CompileM[Env, _T, SwitcherooDomainError]``.
+
+  Args:
+      result: Upstream IR ``Result``.
+      log: Optional initial ``DiagnosticLog``.
+
+  Returns:
+      ``CompileM`` yielding ``Ok(_T)`` or failing with ``IrDomainFault`` and recorded ``Diagnostic``.
+  """
+  if isinstance(result, Ok):
+    return CompileM[_Env, _T, SwitcherooDomainError].lift_result(Ok(result.value), log=log)
+  fault = IrDomainFault(error=result.error)
+  return CompileM[_Env, _T, SwitcherooDomainError].fail(fault, log=_append_error_diag(log, "IR_DOMAIN_FAULT", fault))
+
+
+def lift_snapshot_result(
+  result: Result[SnapshotDomainError, _T],
+  log: DiagnosticLog | None = None,
+) -> CompileM[_Env, _T, SwitcherooDomainError]:
+  """Lift an ``ml_ecosystem_snapshots`` ``Result[SnapshotDomainError, _T]`` into ``CompileM[Env, _T, SwitcherooDomainError]``.
+
+  Args:
+      result: Upstream snapshot ``Result``.
+      log: Optional initial ``DiagnosticLog``.
+
+  Returns:
+      ``CompileM`` yielding ``Ok(_T)`` or failing with ``SnapshotDomainFault`` and recorded ``Diagnostic``.
+  """
+  if isinstance(result, Ok):
+    return CompileM[_Env, _T, SwitcherooDomainError].lift_result(Ok(result.value), log=log)
+  fault = SnapshotDomainFault(error=result.error)
+  return CompileM[_Env, _T, SwitcherooDomainError].fail(
+    fault, log=_append_error_diag(log, "SNAPSHOT_DOMAIN_FAULT", fault)
+  )
+
+
+def lift_compiler_result(
+  result: Result[CompilerDomainError, _T],
+  log: DiagnosticLog | None = None,
+) -> CompileM[_Env, _T, SwitcherooDomainError]:
+  """Lift an ``ml_switcheroo_compiler`` ``Result[CompilerDomainError, _T]`` into ``CompileM[Env, _T, SwitcherooDomainError]``.
+
+  Args:
+      result: Upstream compiler ``Result``.
+      log: Optional initial ``DiagnosticLog``.
+
+  Returns:
+      ``CompileM`` yielding ``Ok(_T)`` or failing with ``CompilerDomainFault`` and recorded ``Diagnostic``.
+  """
+  if isinstance(result, Ok):
+    return CompileM[_Env, _T, SwitcherooDomainError].lift_result(Ok(result.value), log=log)
+  fault = CompilerDomainFault(error=result.error)
+  return CompileM[_Env, _T, SwitcherooDomainError].fail(
+    fault, log=_append_error_diag(log, "COMPILER_DOMAIN_FAULT", fault)
+  )
+
+
+def lift_validation_nonempty(
+  validation: Validation[NonEmpty[_VErrT], _T],
+  lift_error: Callable[[_VErrT], SwitcherooDomainError],
+  *,
+  code: str = "BATCH_VALIDATION_FAULT",
+  log: DiagnosticLog | None = None,
+) -> CompileM[_Env, _T, SwitcherooDomainError]:
+  """Lift ``Validation[NonEmpty[_VErrT], _T]`` into ``CompileM[Env, _T, SwitcherooDomainError]`` preserving all batch diagnostics.
+
+  Args:
+      validation: Applicative ``Validation`` carrying ``Valid(_T)`` or ``Invalid(NonEmpty[_VErrT])``.
+      lift_error: Pure mapper lifting each ``_VErrT`` element into ``SwitcherooDomainError``.
+      code: Diagnostic code tag attached to each batch ``Diagnostic`` entry.
+      log: Optional initial ``DiagnosticLog`` combined via ``DIAGNOSTIC_LOG_MONOID``.
+
+  Returns:
+      ``CompileM`` yielding ``Ok(_T)`` on ``Valid`` or failing with ``BatchDomainFault`` and all batch diagnostics.
+  """
+  if isinstance(validation, Valid):
+    return CompileM[_Env, _T, SwitcherooDomainError].lift_result(Ok(validation.value), log=log)
+
+  mapped_head = lift_error(validation.errors.head)
+  mapped_tail = tuple(lift_error(item) for item in validation.errors.tail)
+  nonempty_faults: NonEmpty[SwitcherooDomainError] = NonEmpty(head=mapped_head, tail=mapped_tail)
+  batch_diags = tuple(
+    Diagnostic(code=code, severity=DiagnosticSeverity.ERROR, message=format_switcheroo_error(item))
+    for item in nonempty_faults.to_tuple()
+  )
+  prefix = log if log is not None else DIAGNOSTIC_LOG_MONOID.empty()
+  merged_log = DIAGNOSTIC_LOG_MONOID.combine(prefix, DiagnosticLog(diagnostics=batch_diags))
+  return CompileM[_Env, _T, SwitcherooDomainError].fail(BatchDomainFault(errors=nonempty_faults), log=merged_log)
+
+
+def _flatten_domain_error_messages(err: SwitcherooDomainError) -> list[str]:
+  """Render ``err`` (recursively expanding ``BatchDomainFault``) into ``SWITCHEROO_DOMAIN_ERROR_PRETTY`` strings.
+
+  Args:
+      err: ``SwitcherooDomainError`` to flatten.
+
+  Returns:
+      Non-empty list of formatted error strings.
+  """
+  if isinstance(err, BatchDomainFault):
+    out: list[str] = []
+    for item in err.errors.to_tuple():
+      out.extend(_flatten_domain_error_messages(item))
+    return out
+  return [SWITCHEROO_DOMAIN_ERROR_PRETTY.render(err)]
+
+
+def lift_domain_conversion_result(
+  result: ConversionResult,
+  *,
+  source_path: str | None = None,
+) -> CompileM[_Env, str, SwitcherooDomainError]:
+  """Lift a ``ConversionResult`` into ``CompileM[Env, str, SwitcherooDomainError]``.
+
+  Args:
+      result: Completed single-hop ``ConversionResult``.
+      source_path: Optional source file path attached on failure.
+
+  Returns:
+      ``CompileM[Env, str, SwitcherooDomainError]`` preserving warnings, escape hatches, and trace events.
+  """
+  diags: list[Diagnostic] = []
+  if result.success:
+    diags.extend(Diagnostic(code="", severity=DiagnosticSeverity.ESCAPE_HATCH, message=err) for err in result.errors)
+  else:
+    diags.extend(
+      Diagnostic(code="CONVERSION_ERROR", severity=DiagnosticSeverity.ERROR, message=err) for err in result.errors
+    )
+  diags.extend(Diagnostic(code="", severity=DiagnosticSeverity.WARNING, message=warn) for warn in result.warnings)
+
+  parsed_events = tuple(TraceEvent.model_validate(evt) for evt in result.trace_events)
+  log = DiagnosticLog(
+    diagnostics=tuple(diags),
+    trace_events=parsed_events,
+    runtime_trace=result.runtime_trace,
+  )
+  if not result.success:
+    faults = [
+      CstSyntaxFault(source_path=source_path, line=None, column=None, detail=msg)
+      for msg in (result.errors if result.errors else ["Conversion failed"])
+    ]
+    domain_err: SwitcherooDomainError = (
+      faults[0] if len(faults) == 1 else BatchDomainFault(errors=NonEmpty(head=faults[0], tail=tuple(faults[1:])))
+    )
+    return CompileM[_Env, str, SwitcherooDomainError].fail(domain_err, log=log)
+  return CompileM[_Env, str, SwitcherooDomainError].lift_result(Ok(result.code), log=log)
+
+
+def run_unit_compile_m(comp: CompileM[None, _T, _E]) -> CompileStepResult[_T, _E]:
+  """Execute an environment-free ``CompileM[None, _T, _E]`` computation under ``None``.
+
+  Args:
+      comp: ``CompileM`` computation parameterized over unit environment ``None``.
+
+  Returns:
+      ``CompileStepResult[_T, _E]`` containing ``Ok``/``Err`` outcome and ``DiagnosticLog``.
+  """
+  return comp.run(None)
+
+
+def interpret_cli_compile_m(
+  comp: CompileM[None, int, SwitcherooDomainError],
+  *,
+  error_logger: Callable[[str], None] | None = None,
+  warning_logger: Callable[[str], None] | None = None,
+) -> int:
+  """Interpret a ``CompileM[None, int, SwitcherooDomainError]`` computation at the outermost CLI boundary.
+
+  Args:
+      comp: Pure CLI ``CompileM`` computation yielding an integer exit code.
+      error_logger: Optional sink receiving ``SWITCHEROO_DOMAIN_ERROR_PRETTY`` messages on ``Err``.
+      warning_logger: Optional sink receiving accumulated warning messages from ``DiagnosticLog``.
+
+  Returns:
+      Exit code ``0`` (or ``Ok`` code) on success, ``1`` on ``Err(SwitcherooDomainError)``.
+  """
+  step = comp.run(None)
+  if warning_logger is not None:
+    for warn_msg in dict.fromkeys(step.log.warning_messages()):
+      warning_logger(warn_msg)
+  if isinstance(step.outcome, Ok):
+    return step.outcome.value
+  if error_logger is not None:
+    for err_msg in _flatten_domain_error_messages(step.outcome.error):
+      error_logger(err_msg)
+  return 1
+
+
+def step_to_conversion_result(
+  step: CompileStepResult[str, CompileError | SwitcherooDomainError],
+  tracer: TraceLogger | None = None,
+  *,
+  partial_code: str = "",
+) -> ConversionResult:
+  """Materialize a ``CompileStepResult[str, CompileError | SwitcherooDomainError]`` into a ``ConversionResult``.
+
+  Args:
+      step: Completed monadic step outcome and accumulated ``DiagnosticLog``.
+      tracer: Optional active ``TraceLogger`` whose exported phase events are merged deduplicated by ``id``.
+      partial_code: Optional partial code buffer used when ``step.outcome`` is ``Err(SwitcherooDomainError)``.
+
+  Returns:
+      ``ConversionResult`` preserving all multi-hop warnings, escape-hatch errors, and trace events.
   """
   seen_ids: set[str] = set()
   merged_traces: list[dict[str, JsonValue]] = []
@@ -475,10 +728,19 @@ def step_to_conversion_result(
     )
 
   err = step.outcome.error
+  if isinstance(err, CompileError):
+    return ConversionResult(
+      code=err.partial_code,
+      success=False,
+      errors=list(err.errors),
+      warnings=warnings,
+      trace_events=merged_traces,
+      runtime_trace=step.log.runtime_trace,
+    )
   return ConversionResult(
-    code=err.partial_code,
+    code=partial_code,
     success=False,
-    errors=list(err.errors),
+    errors=_flatten_domain_error_messages(err),
     warnings=warnings,
     trace_events=merged_traces,
     runtime_trace=step.log.runtime_trace,
@@ -493,7 +755,14 @@ __all__ = [
   "CompileStepResult",
   "DiagnosticLog",
   "combine_diagnostic_logs",
+  "interpret_cli_compile_m",
   "kleisli_pipeline",
+  "lift_compiler_result",
   "lift_conversion_result",
+  "lift_domain_conversion_result",
+  "lift_ir_result",
+  "lift_snapshot_result",
+  "lift_validation_nonempty",
+  "run_unit_compile_m",
   "step_to_conversion_result",
 ]

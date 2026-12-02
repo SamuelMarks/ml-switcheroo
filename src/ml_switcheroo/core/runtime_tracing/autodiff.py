@@ -10,18 +10,25 @@ import importlib
 import inspect
 import types
 import typing
+from collections.abc import Mapping, Sequence
 
 import libcst as cst
+from ml_switcheroo_compiler.core.errors import AutodiffFault, AutodiffMode, CompilerDomainError
+from ml_switcheroo_compiler.grad.typeclasses import DifferentiableOpDictionary
+from ml_switcheroo_ir import AcyclicSortedPhase, Err, Ok, ProvenGraph, Result
 
 from ml_switcheroo.config import ExecutionBackend, RuntimeConfig
-from ml_switcheroo.core.compiler.compiler_typeclasses import CodeEmitterDictionary
+from ml_switcheroo.core.compiler.compiler_typeclasses import (
+  CodeEmitterDictionary,
+  evaluate_proven_graph_typeclass,
+)
 from ml_switcheroo.core.compiler.ir import LogicalGraph, rehydrate_compiler_subgraphs
 from ml_switcheroo.core.graph import GraphExtractor
-from ml_switcheroo.core.runtime_tensor import OnDeviceTraceTensor, _prod
+from ml_switcheroo.core.runtime_tensor import ON_DEVICE_CORE_EAGER_DICT, OnDeviceTraceTensor, _prod
 from ml_switcheroo.core.runtime_tracing.symbolic_executor import _ForwardSymbolicExecutor
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.exceptions import BackendEmissionError
-from ml_switcheroo.types import PartialProtocol, has_protocol_attrs
+from ml_switcheroo.types import NodeId, OpName, PartialProtocol, has_protocol_attrs, parse_op_name
 
 _NL = chr(10)
 
@@ -499,7 +506,142 @@ def _run_compiler_graph_and_codegen(
   return fwd_kernel, bwd_kernel, ir_inputs_meta, ir_outputs_meta, shape_md
 
 
+def _build_differentiable_op_table() -> dict[str, DifferentiableOpDictionary]:
+  """Construct closed ``DifferentiableOpDictionary`` witnesses for core scalar/tensor ops.
+
+  Returns:
+      Dictionary mapping canonical op names to ``DifferentiableOpDictionary`` instances.
+  """
+  import math
+
+  return {
+    "Add": DifferentiableOpDictionary(
+      op_name="Add",
+      primal_fn=lambda xs: (xs[0] + xs[1],),
+      jvp_fn=lambda _xs, ts: (ts[0] + ts[1],),
+      vjp_fn=lambda _xs, gs: (gs[0], gs[0]),
+    ),
+    "Subtract": DifferentiableOpDictionary(
+      op_name="Subtract",
+      primal_fn=lambda xs: (xs[0] - xs[1],),
+      jvp_fn=lambda _xs, ts: (ts[0] - ts[1],),
+      vjp_fn=lambda _xs, gs: (gs[0], -gs[0]),
+    ),
+    "Multiply": DifferentiableOpDictionary(
+      op_name="Multiply",
+      primal_fn=lambda xs: (xs[0] * xs[1],),
+      jvp_fn=lambda xs, ts: (xs[1] * ts[0] + xs[0] * ts[1],),
+      vjp_fn=lambda xs, gs: (gs[0] * xs[1], gs[0] * xs[0]),
+    ),
+    "Divide": DifferentiableOpDictionary(
+      op_name="Divide",
+      primal_fn=lambda xs: (xs[0] / xs[1],),
+      jvp_fn=lambda xs, ts: ((ts[0] * xs[1] - xs[0] * ts[1]) / (xs[1] * xs[1]),),
+      vjp_fn=lambda xs, gs: (gs[0] / xs[1], -gs[0] * xs[0] / (xs[1] * xs[1])),
+    ),
+    "Exp": DifferentiableOpDictionary(
+      op_name="Exp",
+      primal_fn=lambda xs: (math.exp(xs[0]),),
+      jvp_fn=lambda xs, ts: (math.exp(xs[0]) * ts[0],),
+      vjp_fn=lambda xs, gs: (gs[0] * math.exp(xs[0]),),
+    ),
+    "Tanh": DifferentiableOpDictionary(
+      op_name="Tanh",
+      primal_fn=lambda xs: (math.tanh(xs[0]),),
+      jvp_fn=lambda xs, ts: ((1.0 - math.tanh(xs[0]) ** 2) * ts[0],),
+      vjp_fn=lambda xs, gs: (gs[0] * (1.0 - math.tanh(xs[0]) ** 2),),
+    ),
+    "Relu": DifferentiableOpDictionary(
+      op_name="Relu",
+      primal_fn=lambda xs: (xs[0] if xs[0] > 0.0 else 0.0,),
+      jvp_fn=lambda xs, ts: (ts[0] if xs[0] > 0.0 else 0.0,),
+      vjp_fn=lambda xs, gs: (gs[0] if xs[0] > 0.0 else 0.0,),
+    ),
+    "Sigmoid": DifferentiableOpDictionary(
+      op_name="Sigmoid",
+      primal_fn=lambda xs: (1.0 / (1.0 + math.exp(-xs[0])),),
+      jvp_fn=lambda xs, ts: ((1.0 / (1.0 + math.exp(-xs[0]))) * (1.0 - 1.0 / (1.0 + math.exp(-xs[0]))) * ts[0],),
+      vjp_fn=lambda xs, gs: (gs[0] * (1.0 / (1.0 + math.exp(-xs[0]))) * (1.0 - 1.0 / (1.0 + math.exp(-xs[0]))),),
+    ),
+  }
+
+
+ON_DEVICE_DIFFERENTIABLE_OPS: dict[str, DifferentiableOpDictionary] = _build_differentiable_op_table()
+
+
+def evaluate_autodiff_mode(
+  op_name: str,
+  mode: AutodiffMode,
+  primals: Sequence[float],
+  seeds: Sequence[float] | None = None,
+) -> Result[CompilerDomainError, tuple[float, ...] | tuple[tuple[float, ...], ...]]:
+  """Evaluate ``jvp``, ``vjp``, ``grad``, or ``jacobian`` via ``DifferentiableOpDictionary``.
+
+  Args:
+      op_name: Canonical operation name registered in ``ON_DEVICE_DIFFERENTIABLE_OPS``.
+      mode: Closed ``AutodiffMode`` (``'jvp'``, ``'vjp'``, ``'grad'``, or ``'jacobian'``).
+      primals: Primal scalar input sequence.
+      seeds: Optional tangent (for ``jvp``) or cotangent (for ``vjp``) seed vector.
+
+  Returns:
+      ``Ok(derivatives)`` or ``Err(AutodiffFault)`` wrapped as ``CompilerDomainError``.
+  """
+  op_res = parse_op_name(op_name)
+  op_token: OpName | None = op_res.value if isinstance(op_res, Ok) else None
+  entry = ON_DEVICE_DIFFERENTIABLE_OPS.get(op_name)
+  if entry is None:
+    return Err(
+      AutodiffFault(mode=mode, op_type=op_token, node_id=None, reason=f"Unsupported differentiable op '{op_name}'.")
+    )
+  if not primals:
+    return Err(AutodiffFault(mode=mode, op_type=op_token, node_id=None, reason="Primals must be non-empty."))
+  try:
+    if mode == "jvp":
+      tangents = tuple(seeds) if seeds is not None else tuple(1.0 for _ in primals)
+      return Ok(entry.jvp_fn(primals, tangents))
+    if mode == "vjp":
+      primal_out = entry.primal_fn(primals)
+      cotangents = tuple(seeds) if seeds is not None else tuple(1.0 for _ in primal_out)
+      return Ok(entry.vjp_fn(primals, cotangents))
+    if mode == "grad":
+      primal_out = entry.primal_fn(primals)
+      return Ok(entry.vjp_fn(primals, tuple(1.0 for _ in primal_out)))
+    rows: list[tuple[float, ...]] = []
+    for col_idx in range(len(primals)):
+      basis = tuple(1.0 if j == col_idx else 0.0 for j in range(len(primals)))
+      rows.append(entry.jvp_fn(primals, basis))
+    out_dim = len(rows[0]) if rows else 0
+    jac = tuple(tuple(rows[c][r] for c in range(len(primals))) for r in range(out_dim))
+    return Ok(jac)
+  except (IndexError, ZeroDivisionError, ValueError, TypeError, OverflowError) as exc:
+    return Err(AutodiffFault(mode=mode, op_type=op_token, node_id=None, reason=str(exc)))
+
+
+def evaluate_traced_proven_graph(
+  proven: ProvenGraph[AcyclicSortedPhase],
+  inputs: Mapping[NodeId | str, OnDeviceTraceTensor],
+) -> Result[CompilerDomainError, dict[NodeId, OnDeviceTraceTensor]]:
+  """Evaluate a proven graph over ``OnDeviceTraceTensor`` inputs via ``evaluate_proven_graph_typeclass``.
+
+  Args:
+      proven: Covariant ``ProvenGraph[AcyclicSortedPhase]`` witness.
+      inputs: Mapping from input node IDs to ``OnDeviceTraceTensor`` values.
+
+  Returns:
+      ``Ok(dict[NodeId, OnDeviceTraceTensor])`` or ``Err(CompilerDomainError)``.
+  """
+  from ml_switcheroo.errors import CompilerDomainFault
+
+  res = evaluate_proven_graph_typeclass(proven, inputs, ON_DEVICE_CORE_EAGER_DICT)
+  if isinstance(res, Ok):
+    return res
+  if isinstance(res.error, CompilerDomainFault):
+    return Err(res.error.error)
+  return Err(AutodiffFault(mode="jvp", op_type=None, node_id=None, reason=str(res.error)))
+
+
 __all__ = [
+  "ON_DEVICE_DIFFERENTIABLE_OPS",
   "_AstToIrModuleProtocol",
   "_AutodiffHelperCallableProtocol",
   "_BackwardGraphModuleProtocol",
@@ -513,4 +655,6 @@ __all__ = [
   "_invoke_codegen",
   "_is_codegen_cls",
   "_run_compiler_graph_and_codegen",
+  "evaluate_autodiff_mode",
+  "evaluate_traced_proven_graph",
 ]

@@ -7,15 +7,32 @@ from __future__ import annotations
 
 import importlib
 import typing
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import libcst as cst
+from ml_switcheroo_compiler.contracts.iso import CheckedIso
+from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
 from ml_switcheroo_ir import (
+  AcyclicSortedPhase,
   DType,
+  Err,
   LogicalGraph,
   LogicalNode,
+  Ok,
+  ProvenGraph,
+  Result,
+  ShapeUnificationError,
   TensorSpec,
   topological_sort,
+)
+from ml_switcheroo_ir.shapes import (
+  SymConst,
+  SymExpr,
+  parse_symbolic_expr_result,
+  resolve_symbolic_bounds,
+  substitute_sym_expr,
+  sym_expr_simplify,
 )
 
 from ml_switcheroo.config import ConversionMode, RuntimeConfig
@@ -218,6 +235,16 @@ def _bind_graph_io_and_telemetry(
     input_ids.append(next(iter(graph.nodes.keys())))
   graph.inputs = input_ids
 
+  if observed_shapes:
+    resolved_sym_env = resolve_symbolic_bounds(graph, observed_shapes)
+    if resolved_sym_env:
+      for node in graph.nodes.values():
+        raw_trip = node.attributes.get("loop_trip_expr")
+        if isinstance(raw_trip, str):
+          bound_res = unify_lifted_loop_bound_expr(raw_trip, resolved_sym_env)
+          if isinstance(bound_res, Ok) and isinstance(bound_res.value, SymConst):
+            node.attributes["loop_trip_count"] = bound_res.value.value
+
   for idx, in_id in enumerate(graph.inputs):
     shape_tuple = input_shapes[idx] if idx < len(input_shapes) else in_shape_default
     spec = TensorSpec(shape=tuple(shape_tuple), dtype=ir_dt)
@@ -247,6 +274,39 @@ def _bind_graph_io_and_telemetry(
       graph.nodes[out_id].shape_metadata = tuple(output_shape)
       graph.nodes[out_id].dtype = ir_dt
       graph.nodes[out_id].output_specs = [TensorSpec(shape=tuple(output_shape), dtype=ir_dt)]
+
+
+def unify_lifted_loop_bound_expr(
+  bound_expr: str | int | SymExpr,
+  bindings: Mapping[str, int] | None = None,
+) -> Result[ShapeUnificationError, SymExpr]:
+  """Parse and simplify a dynamic loop-bound expression into a closed `SymExpr`.
+
+  Args:
+      bound_expr: Loop trip-count integer, `SymExpr`, or symbolic string (e.g. `'B * 2'`).
+      bindings: Optional concrete dimension variable bindings.
+
+  Returns:
+      `Ok(SymExpr)` simplified bound expression or `Err(ShapeUnificationError)`.
+  """
+  from ml_switcheroo_ir import Err
+  from ml_switcheroo_ir.shapes import is_sym_expr
+
+  if isinstance(bound_expr, bool):
+    return Err(ShapeUnificationError(lhs="bool", rhs="int", reason="Loop bound cannot be boolean."))
+  if isinstance(bound_expr, int):
+    expr: SymExpr = SymConst(bound_expr)
+  elif is_sym_expr(bound_expr):
+    expr = bound_expr
+  else:
+    parsed = parse_symbolic_expr_result(str(bound_expr).strip())
+    if isinstance(parsed, Err):
+      return Err(ShapeUnificationError(lhs=str(bound_expr), rhs="SymExpr", reason=str(parsed.error)))
+    expr = parsed.value
+  simplified = sym_expr_simplify(substitute_sym_expr(expr, dict(bindings or {})))
+  if isinstance(simplified, SymConst) and simplified.value < 0:
+    return Err(ShapeUnificationError(lhs=simplified.value, rhs=0, reason="Loop bound cannot be negative."))
+  return Ok(simplified)
 
 
 @dataclass(frozen=True)
@@ -314,10 +374,69 @@ def build_hydrated_forward_graph(
   return canonicalize_compiler_graph(graph), executed_passes
 
 
+def build_cst_proven_graph_iso(
+  framework: str = "torch",
+  semantics: SemanticsManager | None = None,
+) -> CheckedIso[cst.Module, ProvenGraph[AcyclicSortedPhase]]:
+  """Construct a ``CheckedIso[cst.Module, ProvenGraph[AcyclicSortedPhase]]`` lifting/lowering bridge.
+
+  Args:
+      framework: Python dialect key for CST lowering (default: ``'torch'``).
+      semantics: Optional ``SemanticsManager`` catalog.
+
+  Returns:
+      Bidirectional ``CheckedIso[cst.Module, ProvenGraph[AcyclicSortedPhase]]`` witness.
+  """
+
+  def _to_proven(module: cst.Module) -> Result[CompilerDomainError, ProvenGraph[AcyclicSortedPhase]]:
+    """Lift a Python ``cst.Module`` into ``ProvenGraph[AcyclicSortedPhase]``.
+
+    Args:
+        module: Source LibCST ``Module``.
+
+    Returns:
+        ``Ok(ProvenGraph[AcyclicSortedPhase])`` or ``Err(FrontendLiftFault)``.
+    """
+    from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
+    from ml_switcheroo.core.compiler.proven_pipeline import prove_graph_acyclic
+
+    try:
+      raw_graph = canonicalize_compiler_graph(PythonFrontend(module.code).parse_to_graph())
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, KeyError, MLSwitcherooError) as exc:
+      return Err(FrontendLiftFault(source_span=None, node_type=framework, reason=str(exc)))
+    acyc = prove_graph_acyclic(raw_graph)
+    if isinstance(acyc, Err):
+      return Err(FrontendLiftFault(source_span=None, node_type=framework, reason=str(acyc.error)))
+    return acyc
+
+  def _from_proven(proven: ProvenGraph[AcyclicSortedPhase]) -> Result[CompilerDomainError, cst.Module]:
+    """Lower ``ProvenGraph[AcyclicSortedPhase]`` back into a parsed ``cst.Module``.
+
+    Args:
+        proven: Acyclic ``ProvenGraph`` witness.
+
+    Returns:
+        ``Ok(cst.Module)`` or ``Err(BackendEmitFault)``.
+    """
+    try:
+      code = PythonBackend(framework=framework, semantics=semantics).compile_proven(proven)
+      return Ok(cst.parse_module(code))
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, KeyError, MLSwitcherooError) as exc:
+      return Err(BackendEmitFault(backend=framework, node_id=None, op_type=None, reason=str(exc)))
+
+  return CheckedIso(to_target=_to_proven, from_target=_from_proven)
+
+
+CST_PROVEN_GRAPH_ISO: CheckedIso[cst.Module, ProvenGraph[AcyclicSortedPhase]] = build_cst_proven_graph_iso()
+
+
 __all__ = [
+  "CST_PROVEN_GRAPH_ISO",
   "_NON_PYTHON_SOURCE_DIALECTS",
   "ForwardGraphBuildRequest",
   "_AstToIrModuleProtocol",
   "_lift_non_python_source_for_trace",
+  "build_cst_proven_graph_iso",
   "build_hydrated_forward_graph",
+  "unify_lifted_loop_bound_expr",
 ]

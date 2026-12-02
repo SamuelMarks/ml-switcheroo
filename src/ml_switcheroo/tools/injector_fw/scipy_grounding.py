@@ -9,6 +9,7 @@ AST transpilation.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 import re
 import typing
@@ -18,6 +19,37 @@ from pydantic import JsonValue
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.paths import resolve_snapshots_dir
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ScipyEndpointRecord:
+  """Immutable verified SciPy symbol entry indexed from a static snapshot.
+
+  Attributes:
+      api_path: Fully-qualified SciPy endpoint path (e.g. ``'scipy.special.erf'``).
+      short_name: Terminal symbol name (e.g. ``'erf'``).
+  """
+
+  api_path: str
+  short_name: str
+
+
+def load_scipy_endpoint_records(snapshot_path: Path | None = None) -> dict[str, ScipyEndpointRecord]:
+  """Load verified SciPy endpoints as frozen ``ScipyEndpointRecord`` entries.
+
+  Args:
+      snapshot_path: Optional path to the SciPy snapshot JSON file.
+
+  Returns:
+      Dictionary mapping qualified paths and short names to ``ScipyEndpointRecord``.
+  """
+  raw_index = load_scipy_snapshot(snapshot_path=snapshot_path)
+  out: dict[str, ScipyEndpointRecord] = {}
+  for key, item in raw_index.items():
+    api_raw = item.get("api_path") or item.get("name") or key
+    api_str = str(api_raw)
+    out[key] = ScipyEndpointRecord(api_path=api_str, short_name=api_str.split(".")[-1])
+  return out
 
 
 def load_scipy_snapshot(snapshot_path: Path | None = None) -> dict[str, dict[str, JsonValue]]:
@@ -101,13 +133,13 @@ def extract_scipy_endpoints_from_macro(macro: str) -> set[str]:
 
 def validate_scipy_api(
   api_path: str,
-  snapshot: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
+  snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
 ) -> bool:
   """Validate whether a given SciPy API endpoint is grounded in the snapshot.
 
   Args:
       api_path: Fully qualified API string (e.g. 'scipy.special.i0').
-      snapshot: Optional pre-loaded snapshot index. If None, loads default snapshot.
+      snapshot: Optional pre-loaded snapshot index. If None, loads default snapshot records.
 
   Returns:
       bool: True if the endpoint exists in the grounded snapshot.
@@ -115,18 +147,19 @@ def validate_scipy_api(
   Raises:
       ValueError: If the endpoint is ungrounded or absent in the snapshot.
   """
-  if snapshot is None:
-    snapshot = load_scipy_snapshot()
+  active_snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]] = (
+    load_scipy_endpoint_records() if snapshot is None else snapshot
+  )
 
   normalized = api_path
   if normalized.startswith("jax.scipy."):
     normalized = normalized.replace("jax.scipy.", "scipy.", 1)
 
-  if normalized in snapshot:
+  if normalized in active_snapshot:
     return True
 
   name_only = normalized.split(".")[-1]
-  if name_only in snapshot:
+  if name_only in active_snapshot:
     return True
 
   raise ValueError(f"Ungrounded SciPy endpoint detected: '{api_path}'. Not present in snapshot.")
@@ -134,7 +167,7 @@ def validate_scipy_api(
 
 def validate_scipy_macro(
   macro_template: str,
-  snapshot: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
+  snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
 ) -> bool:
   """Validate all SciPy calls within a fallback macro template against the snapshot.
 
@@ -148,18 +181,19 @@ def validate_scipy_macro(
   Raises:
       ValueError: If any detected SciPy endpoint in the macro is ungrounded.
   """
-  if snapshot is None:
-    snapshot = load_scipy_snapshot()
+  active_snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]] = (
+    load_scipy_endpoint_records() if snapshot is None else snapshot
+  )
 
   endpoints = extract_scipy_endpoints_from_macro(macro_template)
   for ep in endpoints:
-    validate_scipy_api(ep, snapshot)
+    validate_scipy_api(ep, active_snapshot)
   return True
 
 
 def audit_injected_scipy_fallbacks(
   variants: typing.Mapping[str, RuntimeTensorOrValue],
-  snapshot: typing.Mapping[str, typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
+  snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]] | None = None,
 ) -> list[str]:
   """Audit all framework variants for ungrounded SciPy APIs and imports.
 
@@ -170,30 +204,31 @@ def audit_injected_scipy_fallbacks(
   Returns:
       List[str]: List of error messages for any unverified endpoints.
   """
+  active_snapshot: typing.Mapping[str, ScipyEndpointRecord | typing.Mapping[str, RuntimeTensorOrValue]]
   if snapshot is None:
     try:
-      snapshot = load_scipy_snapshot()
-    except (OSError, ValueError, TypeError, KeyError, ImportError, RuntimeError) as e:
+      active_snapshot = load_scipy_endpoint_records()
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as e:
       return [f"Failed to load SciPy snapshot for audit: {e}"]
+  else:
+    active_snapshot = snapshot
 
   errors: list[str] = []
   for var_name, var_def in variants.items():
     if not isinstance(var_def, dict):
       continue
 
-    # 1. Audit explicit API
     api = var_def.get("api")
     if isinstance(api, str) and ("scipy." in api):
       try:
-        validate_scipy_api(api, snapshot)
+        validate_scipy_api(api, active_snapshot)
       except ValueError as err:
         errors.append(f"[{var_name}] {err}")
 
-    # 2. Audit macro template
     macro = var_def.get("macro_template")
     if isinstance(macro, str) and ("scipy." in macro):
       try:
-        validate_scipy_macro(macro, snapshot)
+        validate_scipy_macro(macro, active_snapshot)
       except ValueError as err:
         errors.append(f"[{var_name}] {err}")
 

@@ -1,19 +1,27 @@
-"""Audit functionality to determine coverage gaps for a source codebase.
+"""Coverage Audit Analysis via `Monoid` Witnesses and Pure `Result` Outcomes.
 
-This module provides the :class:`CoverageScanner`, a static analysis visitor
-that inspects source code to identify API usage (calls and attributes) relative
-to specific frameworks (e.g., PyTorch, JAX). It resolves import aliases to
-fully qualified names (FQNs) and checks them against the :class:`SemanticsManager`
-to determine if they are currently supported by the transpiler.
+Inspects LibCST source modules to resolve framework API usages and verify semantic
+coverage via `AUDIT_RESULTS_MONOID`, projecting boundary faults via `SwitcherooDomainError`
+without raising `MLSwitcherooError` subclasses inside pure analysis logic.
 """
 
+from __future__ import annotations
+
 import dataclasses
+from collections.abc import Iterable
 
 import libcst as cst
+from ml_ecosystem_snapshots import GroundingBatchFault
+from ml_switcheroo_ir import Err, Monoid, NonEmpty, Ok, Result
+from ml_switcheroo_ir.typeclasses import dict_monoid, last_semigroup
+from typing_extensions import override
 
 from ml_switcheroo.core.scanners import get_full_name
-from ml_switcheroo.exceptions import SnapshotGroundingError
+from ml_switcheroo.errors import SnapshotDomainFault, SwitcherooDomainError
+from ml_switcheroo.exceptions import raise_switcheroo_boundary
 from ml_switcheroo.semantics.manager import SemanticsManager
+
+AUDIT_RESULTS_MONOID: Monoid[dict[str, tuple[bool, str]]] = dict_monoid(last_semigroup())
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -43,39 +51,45 @@ class AuditReport:
 
 
 class CoverageScanner(cst.CSTVisitor):
-  """Scan a file to identify API calls and checks if they exist in the Semantics Manager.
+  """Scan a CST module to identify API calls and verify support in `SemanticsManager`.
 
-  It tracks import aliases to correctly resolve calls like `jnp.sum` back to
-  `jax.numpy.sum` before querying the knowledge base.
+  Attributes:
+      semantics: Knowledge base manager used to verify support.
+      allowed_roots: Frozenset of framework root strings to inspect.
+      results: Dictionary mapping Fully Qualified Names (FQN) to `(is_supported, framework_key)`.
   """
 
+  semantics: SemanticsManager
+  allowed_roots: frozenset[str]
   results: dict[str, tuple[bool, str]]
-  """Dictionary mapping Fully Qualified Names (FQN) to a tuple of (is_supported, framework_key)."""
 
-  def __init__(self, semantics: SemanticsManager, allowed_roots: set[str]):
+  def __init__(
+    self,
+    semantics: SemanticsManager,
+    allowed_roots: Iterable[str],
+    *,
+    raise_on_fault: bool = True,
+  ) -> None:
     """Initialize the scanner.
 
     Args:
-        semantics: The knowledge base manager used to verify support.
-        allowed_roots: A set of framework root strings to consider (e.g. `{'torch', 'jax'}`).
-            APIs not starting with these roots are ignored.
-
+        semantics: Knowledge base manager used to verify support.
+        allowed_roots: Framework root strings to consider (e.g. `{'torch', 'jax'}`).
+        raise_on_fault: Whether `_check_node` projects domain faults into exceptions immediately.
     """
     self.semantics = semantics
-    self.allowed_roots = allowed_roots
-
-    # Maps local alias -> Full Path (e.g., 'jnp' -> 'jax.numpy')
+    self.allowed_roots = frozenset(allowed_roots)
     self._alias_map: dict[str, str] = {}
+    self.results = AUDIT_RESULTS_MONOID.empty()
+    self._fault: SwitcherooDomainError | None = None
+    self._raise_on_fault: bool = raise_on_fault
 
-    # Results: Map FQN -> (IsSupported, FrameworkKey)
-    self.results = {}
-
+  @override
   def visit_Import(self, node: cst.Import) -> None:
-    """Visit `import ...` statements to populate the alias map.
+    """Visit `import ...` statements to populate `self._alias_map`.
 
     Args:
-        node: The CST import node.
-
+        node: Import CST node.
     """
     for alias in node.names:
       full_name = get_full_name(alias.name)
@@ -86,139 +100,165 @@ class CoverageScanner(cst.CSTVisitor):
       )
       self._alias_map[local_name] = full_name
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
-    """Visit `from ... import ...` statements to populate the alias map.
+    """Visit `from ... import ...` statements to populate `self._alias_map`.
 
     Args:
-        node: The CST import-from node.
-
+        node: ImportFrom CST node.
     """
-    if not node.module:
+    if not node.module or isinstance(node.names, cst.ImportStar):
       return
     module_name = get_full_name(node.module)
-
-    if isinstance(node.names, cst.ImportStar):
-      return
-
     for alias in node.names:
       import_name = alias.name.value if isinstance(alias.name, cst.Name) else ""
       local_name = (
         (alias.asname.name.value if isinstance(alias.asname.name, cst.Name) else "") if alias.asname else import_name
       )
-      full_path = f"{module_name}.{import_name}"
-      self._alias_map[local_name] = full_path
+      self._alias_map[local_name] = f"{module_name}.{import_name}"
 
+  @override
   def visit_Call(self, node: cst.Call) -> None:
-    """Visit function call nodes to check the invoked function.
+    """Visit function call nodes to inspect the invoked target.
 
     Args:
-        node: The CST call node.
-
+        node: Call CST node.
     """
     self._check_node(node.func)
 
+  @override
   def visit_Attribute(self, node: cst.Attribute) -> None:
-    """Visit attributes to check for framework constants.
-
-    This allows detecting usage like `torch.float32` which are not calls
-    but still require support. Checks are idempotent via the results dictionary.
+    """Visit attributes to check framework constants and qualified references.
 
     Args:
-        node: The CST attribute node.
-
+        node: Attribute CST node.
     """
     self._check_node(node)
 
   def _check_node(self, node: cst.CSTNode) -> None:
-    """Resolve the FQN of a node and record its support status.
+    """Check `node` and optionally project any `SwitcherooDomainError` at the visitor boundary.
 
     Args:
-        node: The AST node to inspect (Name or Attribute).
+        node: CST node to inspect.
+    """
+    res = self._check_node_pure(node)
+    if isinstance(res, Err):
+      if self._fault is None:
+        self._fault = res.error
+      if self._raise_on_fault:
+        raise_switcheroo_boundary(res)
 
-    Raises:
-        SnapshotGroundingError: If a matched definition's ``variants`` entry is not a dictionary.
+  def _check_node_pure(self, node: cst.CSTNode) -> Result[SwitcherooDomainError, None]:
+    """Resolve the FQN of `node` and fold its support status via `AUDIT_RESULTS_MONOID`.
+
+    Args:
+        node: Expression CST node (`Name` or `Attribute`).
+
+    Returns:
+        `Ok(None)` or `Err(SnapshotDomainFault)` if semantic `variants` is malformed.
     """
     fqn = self._resolve_fqn(node)
     if not fqn:
-      return
+      return Ok(None)
 
-    # Check Root filtering
     root = fqn.split(".")[0]
     if root not in self.allowed_roots:
-      return
+      return Ok(None)
 
-    # Identify Status
     definition = self.semantics.get_definition(fqn)
     is_supported = definition is not None
-
-    # Identify Framework
-    # If supported, use the variant info from Semantics to get exact framework Key.
-    # Else guess from root.
     framework = root
 
     if definition:
-      # definition is (abstract_id, details_dict)
       _, details = definition
       variants = details.get("variants", {})
       if not isinstance(variants, dict):
-        raise SnapshotGroundingError(f"Expected dict for 'variants' on '{fqn}', got {type(variants).__name__}.")
+        return Err(
+          SnapshotDomainFault(
+            error=GroundingBatchFault(
+              ungrounded_ops=NonEmpty(head=f"Expected dict for 'variants' on '{fqn}', got {type(variants).__name__}.")
+            )
+          )
+        )
       for fw_key, vari in variants.items():
         if isinstance(vari, dict) and vari.get("api") == fqn:
           framework = fw_key
           break
 
-    self.results[fqn] = (is_supported, framework)
+    self.results = AUDIT_RESULTS_MONOID.combine(self.results, {fqn: (is_supported, framework)})
+    return Ok(None)
 
   def _resolve_fqn(self, node: cst.CSTNode) -> str:
-    """Resolve a CST node to its Fully Qualified Name string.
-
-    Applies alias rewriting (e.g. `jnp.abs` -> `jax.numpy.abs`) based on
-    imports found earlier in the file.
+    """Resolve a CST node to its alias-expanded Fully Qualified Name string.
 
     Args:
-        node: The node to resolve.
+        node: CST node to resolve.
 
     Returns:
-        The resolved fully qualified name, or empty string if unresolvable.
-
+        Resolved FQN string or empty string if unresolvable.
     """
-    # 1. Flatten CST to string
     raw_name = get_full_name(node) if isinstance(node, cst.BaseExpression) else ""
     if not raw_name:
       return ""
-
-    # 2. Resolve Alias
     parts = raw_name.split(".")
     root = parts[0]
-
     if root in self._alias_map:
       resolved_root = self._alias_map[root]
       if len(parts) > 1:
         return f"{resolved_root}.{'.'.join(parts[1:])}"
       return resolved_root
-
     return raw_name
+
+
+def analyze_coverage_result(
+  module: cst.Module,
+  semantics: SemanticsManager,
+  allowed_roots: Iterable[str],
+) -> Result[SwitcherooDomainError, AuditReport]:
+  """Pure coverage audit returning `Result[SwitcherooDomainError, AuditReport]`.
+
+  Args:
+      module: Parsed LibCST `Module` to audit.
+      semantics: `SemanticsManager` catalog used to check API support.
+      allowed_roots: Framework root package names to inspect.
+
+  Returns:
+      `Ok(AuditReport)` or `Err(SwitcherooDomainError)`.
+  """
+  scanner = CoverageScanner(semantics=semantics, allowed_roots=allowed_roots, raise_on_fault=False)
+  module.visit(scanner)
+  if scanner._fault is not None:
+    return Err(scanner._fault)
+  findings = tuple(
+    AuditFinding(fqn=fqn, is_supported=supported, framework=fw)
+    for fqn, (supported, fw) in sorted(scanner.results.items())
+  )
+  return Ok(AuditReport(findings=findings))
 
 
 def analyze_coverage(
   module: cst.Module,
   semantics: SemanticsManager,
-  allowed_roots: set[str],
+  allowed_roots: Iterable[str],
 ) -> AuditReport:
-  """Pure functional coverage audit returning an immutable `AuditReport`.
+  """Coverage audit returning an immutable `AuditReport` (projecting faults at boundary).
 
   Args:
       module: Parsed LibCST `Module` to audit.
       semantics: `SemanticsManager` catalog used to check API support.
-      allowed_roots: Set of framework root package names to inspect.
+      allowed_roots: Framework root package names to inspect.
 
   Returns:
       Frozen `AuditReport` sorted deterministically by `fqn`.
   """
-  scanner = CoverageScanner(semantics=semantics, allowed_roots=set(allowed_roots))
-  module.visit(scanner)
-  findings = tuple(
-    AuditFinding(fqn=fqn, is_supported=supported, framework=fw)
-    for fqn, (supported, fw) in sorted(scanner.results.items())
-  )
-  return AuditReport(findings=findings)
+  return raise_switcheroo_boundary(analyze_coverage_result(module, semantics, allowed_roots))
+
+
+__all__ = [
+  "AUDIT_RESULTS_MONOID",
+  "AuditFinding",
+  "AuditReport",
+  "CoverageScanner",
+  "analyze_coverage",
+  "analyze_coverage_result",
+]

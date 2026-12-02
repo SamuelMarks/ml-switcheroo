@@ -4,7 +4,11 @@ import typing
 
 
 class NumpyAdamProtocol(typing.Protocol):
-  """Protocol for NumpyAdam."""
+  """Protocol for NumpyAdam.
+
+  Attributes:
+      lr: Configured `float` attribute on `NumpyAdamProtocol`.
+  """
 
   lr: float
 

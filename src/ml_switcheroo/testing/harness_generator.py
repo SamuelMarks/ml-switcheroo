@@ -13,6 +13,7 @@ from pathlib import Path
 
 import libcst as cst
 import pydantic
+from typing_extensions import override
 
 # Imports needed for bundling the fuzzer logic
 import ml_switcheroo.testing.fuzzer.generators
@@ -153,6 +154,7 @@ class HarnessInjector(cst.CSTTransformer):
     self.target_framework = config.target_framework
     self.hints_json = config.hints_json
 
+  @override
   def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
     """Inject imports, fuzzer, and helpers at the module level.
 
@@ -181,6 +183,7 @@ class HarnessInjector(cst.CSTTransformer):
     new_body = list(updated_node.body[:insert_idx]) + nodes + list(updated_node.body[insert_idx:])
     return updated_node.with_changes(body=new_body)
 
+  @override
   def leave_FunctionDef(
     self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
@@ -206,6 +209,7 @@ class HarnessInjector(cst.CSTTransformer):
       return updated_node.with_changes(body=updated_node.body.with_changes(body=new_body))
     return updated_node
 
+  @override
   def leave_If(
     self, original_node: cst.If, updated_node: cst.If
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
@@ -230,6 +234,7 @@ class HarnessInjector(cst.CSTTransformer):
         return updated_node.with_changes(body=updated_node.body.with_changes(body=parsed))
     return updated_node
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Modify the run_verification arguments to use dynamic paths and frameworks.
 
@@ -355,6 +360,7 @@ class HarnessGenerator:
     deps.append("import numpy.typing as npt")
     deps.append("import typing")
     deps.append("from typing_extensions import assert_never")
+    deps.append("from ml_switcheroo_ir import RecursiveFold")
     deps.append("NumpyScalar = np.number | np.bool_")
     deps.append("LiveRuntimeValue = object")
     deps.append("RuntimeTensorOrValue = object")

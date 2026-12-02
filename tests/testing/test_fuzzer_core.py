@@ -23,6 +23,9 @@ def test_fuzzer_core_coverage() -> None:
 
       Returns:
           Transpiled source code string or rewritten CST module.
+
+      Raises:
+          ValueError: Raised intentionally during `convert` test execution.
       """
       raise ValueError("fail")
 

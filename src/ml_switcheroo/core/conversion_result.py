@@ -18,6 +18,7 @@ import dataclasses
 import typing
 from collections.abc import Callable, Mapping, Sequence
 
+import typing_extensions
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 from typing_extensions import assert_never
 
@@ -115,7 +116,7 @@ def fold_conversion_outcome(
       return on_degraded(outcome)
     case FailedConversion():
       return on_failed(outcome)
-    case _ as unreachable:  # pragma: no cover
+    case _ as unreachable:
       assert_never(unreachable)
 
 
@@ -180,7 +181,7 @@ def _build_diagnostics(
       built.extend(
         Diagnostic(code="COMPILE_ERROR", severity=DiagnosticSeverity.ERROR, message=msg) for msg in (primary, *extra)
       )
-    case _ as unreachable:  # pragma: no cover
+    case _ as unreachable:
       assert_never(unreachable)
 
   built.extend(Diagnostic(code="WARNING", severity=DiagnosticSeverity.WARNING, message=warn) for warn in warnings)
@@ -334,6 +335,30 @@ class ConversionResult(BaseModel):
         ``True`` if one or more warnings are present.
     """
     return len(self.warnings) > 0
+
+  def to_compile_m(
+    self,
+    *,
+    source_path: str | None = None,
+  ) -> "CompileM[_EnvT, str, SwitcherooDomainError]":
+    """Lift this ``ConversionResult`` into ``CompileM[_EnvT, str, SwitcherooDomainError]``.
+
+    Args:
+        source_path: Optional source path metadata attached on failure.
+
+    Returns:
+        ``CompileM[_EnvT, str, SwitcherooDomainError]`` preserving warnings, escape hatches, and trace events.
+    """
+    from ml_switcheroo.core.monad import lift_domain_conversion_result
+
+    return lift_domain_conversion_result(self, source_path=source_path)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
+
+_EnvT = typing_extensions.TypeVar("_EnvT", default=None)
 
 
 __all__ = [

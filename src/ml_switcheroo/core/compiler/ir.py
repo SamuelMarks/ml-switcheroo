@@ -1,4 +1,4 @@
-"""Canonical re-exports and typed v0.0.8 projection helpers for ``ml_switcheroo_ir``."""
+"""Canonical re-exports and typed v0.0.9 projection helpers for ``ml_switcheroo_ir``."""
 
 from __future__ import annotations
 
@@ -7,11 +7,20 @@ import typing
 from collections.abc import Mapping, Sequence
 
 from ml_switcheroo_ir import (
+  ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE as ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE,
+)
+from ml_switcheroo_ir import (
   CANONICAL_OPTIMIZE_PIPELINE as CANONICAL_OPTIMIZE_PIPELINE,
 )
 from ml_switcheroo_ir import CSE_PASS as CSE_PASS
 from ml_switcheroo_ir import DCE_PASS as DCE_PASS
+from ml_switcheroo_ir import FROZEN_LOGICAL_GRAPH_EQ as FROZEN_LOGICAL_GRAPH_EQ
+from ml_switcheroo_ir import FROZEN_LOGICAL_GRAPH_HASH as FROZEN_LOGICAL_GRAPH_HASH
+from ml_switcheroo_ir import IR_DOMAIN_ERROR_EQ as IR_DOMAIN_ERROR_EQ
+from ml_switcheroo_ir import IR_DOMAIN_ERROR_PRETTY as IR_DOMAIN_ERROR_PRETTY
 from ml_switcheroo_ir import SHAPE_CONSTANT_PROP_PASS as SHAPE_CONSTANT_PROP_PASS
+from ml_switcheroo_ir import AcyclicAndSchemaPhase as AcyclicAndSchemaPhase
+from ml_switcheroo_ir import AcyclicSchemaShardingPhase as AcyclicSchemaShardingPhase
 from ml_switcheroo_ir import AcyclicSortedPhase as AcyclicSortedPhase
 from ml_switcheroo_ir import AttributeValue as AttributeValue
 from ml_switcheroo_ir import AttrTerm as AttrTerm
@@ -29,11 +38,20 @@ from ml_switcheroo_ir import Endo as Endo
 from ml_switcheroo_ir import EndoRewrite as EndoRewrite
 from ml_switcheroo_ir import Eq as Eq
 from ml_switcheroo_ir import Err as Err
+from ml_switcheroo_ir import FrozenLogicalEdge as FrozenLogicalEdge
+from ml_switcheroo_ir import FrozenLogicalGraph as FrozenLogicalGraph
+from ml_switcheroo_ir import FrozenLogicalNode as FrozenLogicalNode
+from ml_switcheroo_ir import FullyVerifiedPhase as FullyVerifiedPhase
+from ml_switcheroo_ir import GraphCycleDiagnosticError as GraphCycleDiagnosticError
 from ml_switcheroo_ir import GraphFrontend as GraphFrontend
 from ml_switcheroo_ir import GraphTransformPass as GraphTransformPass
 from ml_switcheroo_ir import GroundedPhase as GroundedPhase
+from ml_switcheroo_ir import GroundingAuditBatchError as GroundingAuditBatchError
 from ml_switcheroo_ir import HashableWitness as HashableWitness
+from ml_switcheroo_ir import IdentifierParseError as IdentifierParseError
 from ml_switcheroo_ir import Invalid as Invalid
+from ml_switcheroo_ir import IrCodecDecodeError as IrCodecDecodeError
+from ml_switcheroo_ir import IrDomainError as IrDomainError
 from ml_switcheroo_ir import LogicalAxis as LogicalAxis
 from ml_switcheroo_ir import LogicalEdge as LogicalEdge
 from ml_switcheroo_ir import LogicalGraph as LogicalGraph
@@ -44,36 +62,60 @@ from ml_switcheroo_ir import MeshLikeProtocol as MeshLikeProtocol
 from ml_switcheroo_ir import Monoid as Monoid
 from ml_switcheroo_ir import NodeDict as NodeDict
 from ml_switcheroo_ir import NodeId as NodeId
+from ml_switcheroo_ir import NonEmpty as NonEmpty
 from ml_switcheroo_ir import Ok as Ok
 from ml_switcheroo_ir import OpName as OpName
 from ml_switcheroo_ir import Ord as Ord
 from ml_switcheroo_ir import Ordering as Ordering
 from ml_switcheroo_ir import PartitionSpec as PartitionSpec
+from ml_switcheroo_ir import Polynomial as Polynomial
 from ml_switcheroo_ir import PortRef as PortRef
 from ml_switcheroo_ir import Pretty as Pretty
 from ml_switcheroo_ir import ProvenGraph as ProvenGraph
 from ml_switcheroo_ir import Result as Result
+from ml_switcheroo_ir import SchemaValidationBatchError as SchemaValidationBatchError
 from ml_switcheroo_ir import SchemaValidPhase as SchemaValidPhase
 from ml_switcheroo_ir import Semigroup as Semigroup
+from ml_switcheroo_ir import ShapeUnificationError as ShapeUnificationError
+from ml_switcheroo_ir import ShardingValidationBatchError as ShardingValidationBatchError
 from ml_switcheroo_ir import ShardingValidPhase as ShardingValidPhase
+from ml_switcheroo_ir import SymBinaryOp as SymBinaryOp
+from ml_switcheroo_ir import SymbolicConstraintTracker as SymbolicConstraintTracker
 from ml_switcheroo_ir import SymbolicDimProtocol as SymbolicDimProtocol
 from ml_switcheroo_ir import SymbolicIntWrapperProtocol as SymbolicIntWrapperProtocol
 from ml_switcheroo_ir import SymbolicNodeProtocol as SymbolicNodeProtocol
+from ml_switcheroo_ir import SymbolicSolver as SymbolicSolver
+from ml_switcheroo_ir import SymCondition as SymCondition
+from ml_switcheroo_ir import SymConst as SymConst
+from ml_switcheroo_ir import SymExpr as SymExpr
 from ml_switcheroo_ir import SymInt as SymInt
 from ml_switcheroo_ir import SymNode as SymNode
+from ml_switcheroo_ir import SymPiecewise as SymPiecewise
+from ml_switcheroo_ir import SymUnaryOp as SymUnaryOp
+from ml_switcheroo_ir import SymVar as SymVar
 from ml_switcheroo_ir import TensorShape as TensorShape
 from ml_switcheroo_ir import TensorSpec as TensorSpec
+from ml_switcheroo_ir import TranslationIsoError as TranslationIsoError
 from ml_switcheroo_ir import Valid as Valid
 from ml_switcheroo_ir import Validation as Validation
 from ml_switcheroo_ir import compose_passes as compose_passes
 from ml_switcheroo_ir import fixpoint_graph_pass as fixpoint_graph_pass
+from ml_switcheroo_ir import format_ir_domain_error as format_ir_domain_error
+from ml_switcheroo_ir import freeze_graph as freeze_graph
 from ml_switcheroo_ir import is_non_bool_int as is_non_bool_int
 from ml_switcheroo_ir import project_attribute_value as project_attribute_value
 from ml_switcheroo_ir import prove_acyclic_sorted as prove_acyclic_sorted
+from ml_switcheroo_ir import prove_fully_verified as prove_fully_verified
 from ml_switcheroo_ir import prove_grounded as prove_grounded
 from ml_switcheroo_ir import prove_schema_valid as prove_schema_valid
 from ml_switcheroo_ir import prove_sharding_valid as prove_sharding_valid
+from ml_switcheroo_ir import thaw_graph as thaw_graph
 from ml_switcheroo_ir import topological_sort as _ir_topological_sort
+from ml_switcheroo_ir import upgrade_to_fully_verified as upgrade_to_fully_verified
+from ml_switcheroo_ir import upgrade_to_schema_valid as upgrade_to_schema_valid
+from ml_switcheroo_ir import upgrade_to_sharding_valid as upgrade_to_sharding_valid
+from ml_switcheroo_ir.shapes import POLYNOMIAL_RING as POLYNOMIAL_RING
+from ml_switcheroo_ir.shapes import POLYNOMIAL_SEMIRING as POLYNOMIAL_SEMIRING
 from ml_switcheroo_ir.typeclasses import endo_monoid as endo_monoid
 from ml_switcheroo_ir.types import (
   AttrBool,
@@ -98,7 +140,8 @@ from ml_switcheroo_ir.types import normalize_dtype as normalize_dtype
 from ml_switcheroo_ir.validation import ValidationError as ValidationError
 from pydantic import JsonValue
 
-from ml_switcheroo.exceptions import MLSwitcherooError, TopologicalSortError
+from ml_switcheroo.errors import IrDomainFault
+from ml_switcheroo.exceptions import MLSwitcherooError, to_switcheroo_exception
 
 
 def topological_sort(graph: LogicalGraph) -> list[LogicalNode]:
@@ -115,8 +158,10 @@ def topological_sort(graph: LogicalGraph) -> list[LogicalNode]:
   """
   try:
     return _ir_topological_sort(graph)
-  except ValueError as exc:
-    raise TopologicalSortError(str(exc)) from exc
+  except (CyclicGraphError, ValueError) as exc:
+    cycle_ids = tuple(NodeId(nid) for nid in graph.nodes)
+    fault = IrDomainFault(GraphCycleDiagnosticError(cycle_nodes=cycle_ids, message=str(exc)))
+    raise to_switcheroo_exception(fault) from exc
 
 
 @typing.runtime_checkable
@@ -589,6 +634,36 @@ COMPILER_GRAPH_BOUNDARY_CODEC: Codec[LogicalGraph, LogicalGraph] = Codec(
 )
 
 
+def freeze_canonical_graph(graph: LogicalGraph | FrozenLogicalGraph) -> FrozenLogicalGraph:
+  """Canonicalize and freeze ``graph`` into a hashable, ``Eq``-comparable ``FrozenLogicalGraph``.
+
+  Args:
+      graph: Mutable ``LogicalGraph`` or already-frozen ``FrozenLogicalGraph``.
+
+  Returns:
+      Deeply immutable ``FrozenLogicalGraph`` snapshot.
+  """
+  if isinstance(graph, FrozenLogicalGraph):
+    return graph
+  return freeze_graph(canonicalize_compiler_graph(graph))
+
+
+def frozen_graphs_equal(
+  lhs: LogicalGraph | FrozenLogicalGraph,
+  rhs: LogicalGraph | FrozenLogicalGraph,
+) -> bool:
+  """Compare two mutable or frozen graphs using ``FROZEN_LOGICAL_GRAPH_EQ``.
+
+  Args:
+      lhs: Left mutable or frozen graph.
+      rhs: Right mutable or frozen graph.
+
+  Returns:
+      ``True`` when canonical ``FrozenLogicalGraph`` snapshots are equal.
+  """
+  return FROZEN_LOGICAL_GRAPH_EQ.eq(freeze_canonical_graph(lhs), freeze_canonical_graph(rhs))
+
+
 def run_proven_graph_pass(
   graph: ProvenGraph[_PhaseT],
   pass_fn: GraphTransformPass,
@@ -600,26 +675,36 @@ def run_proven_graph_pass(
       pass_fn: Pure ``GraphTransformPass`` endomorphism from ``ml_switcheroo_ir``.
 
   Returns:
-      ``Ok(ProvenGraph[_PhaseT])`` preserving topological node ordering, or ``Err(PassExecutionError)``.
+      ``Ok(ProvenGraph[_PhaseT])`` preserving cumulative phase witness and topological ordering,
+      or ``Err(PassExecutionError)``.
   """
   try:
-    isolated_in = canonicalize_compiler_graph(graph.graph)
+    isolated_in = canonicalize_compiler_graph(graph.thaw())
     transformed = pass_fn(isolated_in)
     isolated_out = canonicalize_compiler_graph(transformed)
     ordered = tuple(_ir_topological_sort(isolated_out, strict=True))
-    return Ok(ProvenGraph(graph=isolated_out, ordered_nodes=ordered))
+    return Ok(ProvenGraph.mint(isolated_out, ordered_nodes=ordered))
   except (CyclicGraphError, ValueError, TypeError, KeyError, IndexError, RuntimeError, MLSwitcherooError) as exc:
     return Err(PassExecutionError(f"Graph pass execution failed: {exc}"))
 
 
 __all__ = [
+  "ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE",
   "CANONICAL_OPTIMIZE_PIPELINE",
   "COMPILER_GRAPH_BOUNDARY_CODEC",
   "COMPILER_TO_IR_NORMAL_FORM_ENDO",
   "CSE_PASS",
   "DCE_PASS",
+  "FROZEN_LOGICAL_GRAPH_EQ",
+  "FROZEN_LOGICAL_GRAPH_HASH",
+  "IR_DOMAIN_ERROR_EQ",
+  "IR_DOMAIN_ERROR_PRETTY",
   "IR_TO_COMPILER_SUBGRAPH_ENDO",
+  "POLYNOMIAL_RING",
+  "POLYNOMIAL_SEMIRING",
   "SHAPE_CONSTANT_PROP_PASS",
+  "AcyclicAndSchemaPhase",
+  "AcyclicSchemaShardingPhase",
   "AcyclicSortedPhase",
   "AttrTerm",
   "AttributeValue",
@@ -636,12 +721,21 @@ __all__ = [
   "EndoRewrite",
   "Eq",
   "Err",
+  "FrozenLogicalEdge",
+  "FrozenLogicalGraph",
+  "FrozenLogicalNode",
+  "FullyVerifiedPhase",
+  "GraphCycleDiagnosticError",
   "GraphFrontend",
   "GraphTransformPass",
   "GroundedPhase",
+  "GroundingAuditBatchError",
   "HashableWitness",
+  "IdentifierParseError",
   "Invalid",
+  "IrCodecDecodeError",
   "IrCompilerBackend",
+  "IrDomainError",
   "LogicalAxis",
   "LogicalEdge",
   "LogicalGraph",
@@ -652,27 +746,42 @@ __all__ = [
   "Monoid",
   "NodeDict",
   "NodeId",
+  "NonEmpty",
   "Ok",
   "OpName",
   "Ord",
   "Ordering",
   "PartitionSpec",
   "PassExecutionError",
+  "Polynomial",
   "PortRef",
   "Pretty",
   "ProvenGraph",
   "Result",
   "SchemaValidPhase",
+  "SchemaValidationBatchError",
   "Semigroup",
+  "ShapeUnificationError",
   "ShardingValidPhase",
+  "ShardingValidationBatchError",
+  "SymBinaryOp",
+  "SymCondition",
+  "SymConst",
+  "SymExpr",
   "SymInt",
   "SymNode",
+  "SymPiecewise",
+  "SymUnaryOp",
+  "SymVar",
+  "SymbolicConstraintTracker",
   "SymbolicDimProtocol",
   "SymbolicIntWrapperProtocol",
   "SymbolicNodeProtocol",
+  "SymbolicSolver",
   "TensorShape",
   "TensorSpec",
   "ToListProtocol",
+  "TranslationIsoError",
   "Valid",
   "Validation",
   "ValidationError",
@@ -686,16 +795,25 @@ __all__ = [
   "extract_mesh_shape",
   "extract_partition_spec",
   "fixpoint_graph_pass",
+  "format_ir_domain_error",
   "format_symbolic_dimension",
+  "freeze_canonical_graph",
+  "freeze_graph",
+  "frozen_graphs_equal",
   "is_non_bool_int",
   "normalize_dtype",
   "project_attribute_value",
   "project_json_attributes",
   "prove_acyclic_sorted",
+  "prove_fully_verified",
   "prove_grounded",
   "prove_schema_valid",
   "prove_sharding_valid",
   "rehydrate_compiler_subgraphs",
   "run_proven_graph_pass",
+  "thaw_graph",
   "topological_sort",
+  "upgrade_to_fully_verified",
+  "upgrade_to_schema_valid",
+  "upgrade_to_sharding_valid",
 ]

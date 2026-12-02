@@ -193,134 +193,164 @@ class MockApp:
     self.srcdir = srcdir
 
 
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer")
-def test_generate_op_docs(
-  mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
-) -> None:
+def test_generate_op_docs(tmp_path: pathlib.Path) -> None:
   """Generates op documentation.
 
   Args:
-      mock_renderer_cls (mock.MagicMock): Mock argument.
-      mock_builder_cls (mock.MagicMock): Mock argument.
-      mock_manager_cls (mock.MagicMock): Mock argument.
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
-  mock_manager = mock.Mock()
-  mock_manager_cls.return_value = mock_manager
-  mock_manager.get_known_apis.return_value = {
-    "ValidOp": {"variants": {"jax": {}, "torch": {}}},
-    "SkipMeOp": {"variants": {"jax": {}}},
-    "validop": {"variants": {"jax": {}, "torch": {}}},
-    "INDEX": {"variants": {"jax": {}, "torch": {}}},
-    "Op/With!Special": {"variants": {"jax": {}, "torch": {}}},
-  }
-  mock_builder = mock.Mock()
-  mock_builder_cls.return_value = mock_builder
-  mock_builder.build.return_value = "mock_context"
-  mock_renderer = mock.Mock()
-  mock_renderer_cls.return_value = mock_renderer
-  mock_renderer.render_rst.return_value = "mock_rst_content"
-  srcdir = tmp_path / "docs"
-  srcdir.mkdir()
-  out_dir = srcdir / "ops"
-  out_dir.mkdir()
-  (out_dir / "stale.rst").write_text("stale")
-  app = MockApp(str(srcdir))
-  generate_op_docs(app)
-  assert not (out_dir / "stale.rst").exists()
-  assert (out_dir / "ValidOp.rst").exists()
-  assert not (out_dir / "SkipMeOp.rst").exists()
-  index_content = (out_dir / "index.rst").read_text()
-  assert "   ValidOp" in index_content
-  assert "   validop" not in index_content
-  assert (out_dir / "index_op.rst").exists()
-  assert (out_dir / "OpWithSpecial.rst").exists()
-  assert (srcdir / "operations.yaml").exists()
+
+  def _impl(
+    mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
+  ) -> None:
+    """Generates op documentation.
+
+    Args:
+        mock_renderer_cls (mock.MagicMock): Mock argument.
+        mock_builder_cls (mock.MagicMock): Mock argument.
+        mock_manager_cls (mock.MagicMock): Mock argument.
+        tmp_path (Path): Tmp path pytest fixture.
+    """
+    mock_manager = mock.Mock()
+    mock_manager_cls.return_value = mock_manager
+    mock_manager.get_known_apis.return_value = {
+      "ValidOp": {"variants": {"jax": {}, "torch": {}}},
+      "SkipMeOp": {"variants": {"jax": {}}},
+      "validop": {"variants": {"jax": {}, "torch": {}}},
+      "INDEX": {"variants": {"jax": {}, "torch": {}}},
+      "Op/With!Special": {"variants": {"jax": {}, "torch": {}}},
+    }
+    mock_builder = mock.Mock()
+    mock_builder_cls.return_value = mock_builder
+    mock_builder.build.return_value = "mock_context"
+    mock_renderer = mock.Mock()
+    mock_renderer_cls.return_value = mock_renderer
+    mock_renderer.render_rst.return_value = "mock_rst_content"
+    srcdir = tmp_path / "docs"
+    srcdir.mkdir()
+    out_dir = srcdir / "ops"
+    out_dir.mkdir()
+    (out_dir / "stale.rst").write_text("stale")
+    app = MockApp(str(srcdir))
+    generate_op_docs(app)
+    assert not (out_dir / "stale.rst").exists()
+    assert (out_dir / "ValidOp.rst").exists()
+    assert not (out_dir / "SkipMeOp.rst").exists()
+    index_content = (out_dir / "index.rst").read_text()
+    assert "   ValidOp" in index_content
+    assert "   validop" not in index_content
+    assert (out_dir / "index_op.rst").exists()
+    assert (out_dir / "OpWithSpecial.rst").exists()
+    assert (srcdir / "operations.yaml").exists()
+
+  (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager"))(
+    (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder"))(
+      (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer"))(_impl)
+    )
+  )(tmp_path=tmp_path)
 
 
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer")
-def test_generate_op_docs_ioerror(
-  mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
-) -> None:
+def test_generate_op_docs_ioerror(tmp_path: pathlib.Path) -> None:
   """Generates op documentation ioerror.
 
   Args:
-      mock_renderer_cls (mock.MagicMock): Mock argument.
-      mock_builder_cls (mock.MagicMock): Mock argument.
-      mock_manager_cls (mock.MagicMock): Mock argument.
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
-  mock_manager = mock.Mock()
-  mock_manager_cls.return_value = mock_manager
-  mock_manager.get_known_apis.return_value = {"ValidOp": {"variants": {"jax": {}, "torch": {}}}}
-  mock_builder = mock.Mock()
-  mock_builder_cls.return_value = mock_builder
-  mock_renderer = mock.Mock()
-  mock_renderer_cls.return_value = mock_renderer
-  srcdir = tmp_path / "docs"
-  srcdir.mkdir()
-  app = MockApp(str(srcdir))
-  original_open = open
 
-  def mock_open(
-    path: str | pathlib.Path,
-    mode: str = "r",
-    buffering: int = -1,
-    encoding: str | None = None,
-  ) -> typing.IO[str]:
-    """Provides a mock open for testing.
+  def _impl(
+    mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
+  ) -> None:
+    """Generates op documentation ioerror.
 
     Args:
-        path: Path to mock.
-        mode: Open mode string.
-        buffering: Buffering policy integer.
-        encoding: Optional text encoding name.
-
-    Raises:
-        IOError: Mock error.
-
-    Returns:
-        Value returned by open.
+        mock_renderer_cls (mock.MagicMock): Mock argument.
+        mock_builder_cls (mock.MagicMock): Mock argument.
+        mock_manager_cls (mock.MagicMock): Mock argument.
+        tmp_path (Path): Tmp path pytest fixture.
     """
-    if "ValidOp.rst" in str(path):
-      raise IOError("mock error")
-    if "r" in mode:
-      return original_open(path, mode="r", buffering=buffering, encoding=encoding)
-    return original_open(path, mode="w", buffering=buffering, encoding=encoding)
+    mock_manager = mock.Mock()
+    mock_manager_cls.return_value = mock_manager
+    mock_manager.get_known_apis.return_value = {"ValidOp": {"variants": {"jax": {}, "torch": {}}}}
+    mock_builder = mock.Mock()
+    mock_builder_cls.return_value = mock_builder
+    mock_renderer = mock.Mock()
+    mock_renderer_cls.return_value = mock_renderer
+    srcdir = tmp_path / "docs"
+    srcdir.mkdir()
+    app = MockApp(str(srcdir))
+    original_open = open
 
-  with mock.patch("builtins.open", mock_open):
-    generate_op_docs(app)
-  out_dir = srcdir / "ops"
-  assert not (out_dir / "ValidOp.rst").exists()
+    def mock_open(
+      path: str | pathlib.Path,
+      mode: str = "r",
+      buffering: int = -1,
+      encoding: str | None = None,
+    ) -> typing.IO[str]:
+      """Provides a mock open for testing.
+
+      Args:
+          path: Path to mock.
+          mode: Open mode string.
+          buffering: Buffering policy integer.
+          encoding: Optional text encoding name.
+
+      Raises:
+          IOError: Mock error.
+
+      Returns:
+          Value returned by open.
+      """
+      if "ValidOp.rst" in str(path):
+        raise IOError("mock error")
+      if "r" in mode:
+        return original_open(path, mode="r", buffering=buffering, encoding=encoding)
+      return original_open(path, mode="w", buffering=buffering, encoding=encoding)
+
+    with mock.patch("builtins.open", mock_open):
+      generate_op_docs(app)
+    out_dir = srcdir / "ops"
+    assert not (out_dir / "ValidOp.rst").exists()
+
+  (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager"))(
+    (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder"))(
+      (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer"))(_impl)
+    )
+  )(tmp_path=tmp_path)
 
 
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder")
-@mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer")
-def test_generate_op_docs_empty(
-  mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
-) -> None:
+def test_generate_op_docs_empty(tmp_path: pathlib.Path) -> None:
   """Generates op documentation empty.
 
   Args:
-      mock_renderer_cls (mock.MagicMock): Mock argument.
-      mock_builder_cls (mock.MagicMock): Mock argument.
-      mock_manager_cls (mock.MagicMock): Mock argument.
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
-  mock_manager = mock.Mock()
-  mock_manager_cls.return_value = mock_manager
-  mock_manager.get_known_apis.return_value = {}
-  srcdir = tmp_path / "docs"
-  srcdir.mkdir()
-  app = MockApp(str(srcdir))
-  generate_op_docs(app)
-  out_dir = srcdir / "ops"
-  assert (out_dir / "index.rst").exists()
+
+  def _impl(
+    mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
+  ) -> None:
+    """Generates op documentation empty.
+
+    Args:
+        mock_renderer_cls (mock.MagicMock): Mock argument.
+        mock_builder_cls (mock.MagicMock): Mock argument.
+        mock_manager_cls (mock.MagicMock): Mock argument.
+        tmp_path (Path): Tmp path pytest fixture.
+    """
+    mock_manager = mock.Mock()
+    mock_manager_cls.return_value = mock_manager
+    mock_manager.get_known_apis.return_value = {}
+    srcdir = tmp_path / "docs"
+    srcdir.mkdir()
+    app = MockApp(str(srcdir))
+    generate_op_docs(app)
+    out_dir = srcdir / "ops"
+    assert (out_dir / "index.rst").exists()
+
+  (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager"))(
+    (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.DocContextBuilder"))(
+      (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.OpPageRenderer"))(_impl)
+    )
+  )(tmp_path=tmp_path)
 
 
 def test_autogen_ops_variant_with_enum() -> None:

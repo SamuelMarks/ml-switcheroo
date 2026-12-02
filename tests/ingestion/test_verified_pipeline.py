@@ -60,17 +60,21 @@ def test_verified_pipeline_griffe_available(monkeypatch: pytest.MonkeyPatch) -> 
   assert res.value.griffe_note is None
 
 
-@patch("ml_switcheroo.ingestion.verified_pipeline.ast.parse")
-def test_verified_pipeline_ast_syntax_error(mock_ast_parse: MagicMock) -> None:
-  """Verify `SyntaxError` in `ast.parse` returns `Err(VerifiedIngestionError)`.
+def test_verified_pipeline_ast_syntax_error() -> None:
+  """Verify `SyntaxError` in `ast.parse` returns `Err(VerifiedIngestionError)`."""
 
-  Args:
-      mock_ast_parse: Mocked `ast.parse` function.
-  """
-  mock_ast_parse.side_effect = SyntaxError("test syntax error")
-  res = verified_pipeline.run_verified_pipeline("invalid code")
-  assert isinstance(res, Err)
-  assert res.error == VerifiedIngestionError(kind="syntax_error", message="test syntax error")
+  def _impl(mock_ast_parse: MagicMock) -> None:
+    """Verify `SyntaxError` in `ast.parse` returns `Err(VerifiedIngestionError)`.
+
+    Args:
+        mock_ast_parse: Mocked `ast.parse` function.
+    """
+    mock_ast_parse.side_effect = SyntaxError("test syntax error")
+    res = verified_pipeline.run_verified_pipeline("invalid code")
+    assert isinstance(res, Err)
+    assert res.error == VerifiedIngestionError(kind="syntax_error", message="test syntax error")
+
+  (patch("ml_switcheroo.ingestion.verified_pipeline.ast.parse"))(_impl)()
 
 
 def test_verified_pipeline_griffe_error(monkeypatch: pytest.MonkeyPatch) -> None:

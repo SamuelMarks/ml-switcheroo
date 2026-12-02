@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine
@@ -29,6 +30,7 @@ class MockSemantics(SemanticsManager):
     self._inject("good_op", "torch.good", "jax.good")
     self._inject("bad_op", "torch.bad", "jax.bad")
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -48,6 +50,7 @@ class MockSemantics(SemanticsManager):
     self.data[name] = {"variants": {"torch": {"api": s_api}, "jax": {"api": t_api}}, "std_args": ["x"]}
     self._reverse_index[s_api] = (name, self.data[name])
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 
@@ -59,6 +62,7 @@ class MockSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -70,6 +74,7 @@ class MockSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get_definition.
 
@@ -81,6 +86,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve_variant.
 
@@ -98,6 +104,7 @@ class MockSemantics(SemanticsManager):
         return res
     return None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock is_verified using loaded validation status.
 

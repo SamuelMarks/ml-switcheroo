@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import libcst as _cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -31,6 +32,7 @@ class MockSemantics(SemanticsManager):
       "torch.inference_mode": ("InfMode", inf_def),
     }
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -42,6 +44,7 @@ class MockSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def get_framework_config(self, fw: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -203,6 +206,9 @@ def test_loop_error_bubbling(run_pass: typing.Callable[[str], str]) -> None:
 
     Returns:
         Resulting `cst.CSTNode` from crash hook.
+
+    Raises:
+        ValueError: Raised intentionally during `crash_hook` test execution.
     """
     raise ValueError("Hook Crash")
 
@@ -347,136 +353,158 @@ def test_auxiliary_leave_decorator_name_none_or_not_found(monkeypatch: pytest.Mo
   assert p.leave_Decorator(dec, dec) is dec
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_static_hook(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop static hook as expected.
+def test_auxiliary_for_loop_static_hook() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop static hook as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(
-    target=cst.Name("i"),
-    iter=cst.Name("range"),
-    body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
-  )
-
-  def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
-    """Mocks the hook.
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop static hook as expected.
 
     Args:
-        node: CST or AST node under inspection or transformation.
-        hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
-
-    Returns:
-        Resulting `cst.CSTNode` from hook mock.
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
     """
-    if hook_ctx is ctx.hook_context:
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(
+      target=cst.Name("i"),
+      iter=cst.Name("range"),
+      body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
+    )
+
+    def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
+      """Mocks the hook.
+
+      Args:
+          node: CST or AST node under inspection or transformation.
+          hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
+
+      Returns:
+          Resulting `cst.CSTNode` from hook mock.
+      """
+      if hook_ctx is ctx.hook_context:
+        return cst.Pass()
+      return node
+
+    mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
+    res = p.leave_For(loop, loop)
+    assert isinstance(res, cst.Pass)
+    assert cst.Module([]).code_for_node(res).strip() == "pass"
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
+
+
+def test_auxiliary_for_loop_static_hook_exception() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop static hook exception as expected."""
+
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop static hook exception as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(
+      target=cst.Name("i"),
+      iter=cst.Name("range"),
+      body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
+    )
+
+    def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
+      """Mocks the hook.
+
+      Args:
+          node: CST or AST node under inspection or transformation.
+          hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
+
+      Returns:
+          Resulting `cst.CSTNode` from hook mock.
+
+      Raises:
+          ValueError: Raised intentionally during `hook_mock` test execution.
+      """
+      raise ValueError("static error")
+
+    mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
+    res = p.leave_For(loop, loop)
+    assert res is loop
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
+
+
+def test_auxiliary_for_loop_hook() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop hook as expected."""
+
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop hook as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(
+      target=cst.Name("i"),
+      iter=cst.Name("range"),
+      body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
+    )
+
+    def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
+      """Mocks the hook.
+
+      Args:
+          node: CST or AST node under inspection or transformation.
+          hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
+
+      Returns:
+          Resulting `cst.CSTNode` from hook mock.
+      """
       return cst.Pass()
-    return node
 
-  mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
-  res = p.leave_For(loop, loop)
-  assert isinstance(res, cst.Pass)
-  assert cst.Module([]).code_for_node(res).strip() == "pass"
+    mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop" else None
+    res = p.leave_For(loop, loop)
+    assert isinstance(res, cst.Pass)
+    assert cst.Module([]).code_for_node(res).strip() == "pass"
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_static_hook_exception(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop static hook exception as expected.
+def test_auxiliary_for_loop_hook_exception() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop hook exception as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(
-    target=cst.Name("i"),
-    iter=cst.Name("range"),
-    body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
-  )
-
-  def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
-    """Mocks the hook.
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop hook exception as expected.
 
     Args:
-        node: CST or AST node under inspection or transformation.
-        hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
-
-    Returns:
-        Resulting `cst.CSTNode` from hook mock.
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
     """
-    raise ValueError("static error")
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(
+      target=cst.Name("i"),
+      iter=cst.Name("range"),
+      body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
+    )
 
-  mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+    def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
+      """Mocks the hook.
 
+      Args:
+          node: CST or AST node under inspection or transformation.
+          hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_hook(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop hook as expected.
+      Returns:
+          Resulting `cst.CSTNode` from hook mock.
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(
-    target=cst.Name("i"),
-    iter=cst.Name("range"),
-    body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
-  )
+      Raises:
+          ValueError: Raised intentionally during `hook_mock` test execution.
+      """
+      raise ValueError("loop error")
 
-  def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
-    """Mocks the hook.
+    mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop" else None
+    res = p.leave_For(loop, loop)
+    assert not isinstance(res, cst.For)
 
-    Args:
-        node: CST or AST node under inspection or transformation.
-        hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
-
-    Returns:
-        Resulting `cst.CSTNode` from hook mock.
-    """
-    return cst.Pass()
-
-  mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop" else None
-  res = p.leave_For(loop, loop)
-  assert isinstance(res, cst.Pass)
-  assert cst.Module([]).code_for_node(res).strip() == "pass"
-
-
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_hook_exception(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop hook exception as expected.
-
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(
-    target=cst.Name("i"),
-    iter=cst.Name("range"),
-    body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
-  )
-
-  def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
-    """Mocks the hook.
-
-    Args:
-        node: CST or AST node under inspection or transformation.
-        hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
-
-    Returns:
-        Resulting `cst.CSTNode` from hook mock.
-    """
-    raise ValueError("loop error")
-
-  mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop" else None
-  res = p.leave_For(loop, loop)
-  assert not isinstance(res, cst.For)
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
 def test_auxiliary_traits_with_traits(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -522,37 +550,41 @@ def test_auxiliary_leave_decorator_rename_noncall2(monkeypatch: pytest.MonkeyPat
   assert cst.Module([]).code_for_node(res).strip() == "@new_dec"
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_static_hook_new_node(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop static hook new node as expected.
+def test_auxiliary_for_loop_static_hook_new_node() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop static hook new node as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(
-    target=cst.Name("i"),
-    iter=cst.Name("range"),
-    body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
-  )
-
-  def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
-    """Mocks the hook.
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop static hook new node as expected.
 
     Args:
-        node: CST or AST node under inspection or transformation.
-        hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
-
-    Returns:
-        Resulting `cst.CSTNode` from hook mock.
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
     """
-    return cst.Pass()
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(
+      target=cst.Name("i"),
+      iter=cst.Name("range"),
+      body=cst.IndentedBlock(body=[cst.SimpleStatementLine(body=[cst.Pass()])]),
+    )
 
-  mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
-  res = p.leave_For(loop, loop)
-  assert isinstance(res, cst.Pass)
-  assert cst.Module([]).code_for_node(res).strip() == "pass"
+    def hook_mock(node: cst.CSTNode, hook_ctx: HookContext) -> cst.CSTNode:
+      """Mocks the hook.
+
+      Args:
+          node: CST or AST node under inspection or transformation.
+          hook_ctx: Input `hook_ctx` parameter value (`HookContext`).
+
+      Returns:
+          Resulting `cst.CSTNode` from hook mock.
+      """
+      return cst.Pass()
+
+    mock_get_hook.side_effect = lambda name: hook_mock if name == "transform_for_loop_static" else None
+    res = p.leave_For(loop, loop)
+    assert isinstance(res, cst.Pass)
+    assert cst.Module([]).code_for_node(res).strip() == "pass"
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
 def test_auxiliary_leave_decorator_rename_call(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -575,34 +607,42 @@ def test_auxiliary_leave_decorator_rename_call(monkeypatch: pytest.MonkeyPatch) 
   assert cst.Module([]).code_for_node(res).strip() == "@new_dec()"
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_static_hook_same2(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop static hook same2 as expected.
+def test_auxiliary_for_loop_static_hook_same2() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop static hook same2 as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
-  mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop_static" else None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop static hook same2 as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
+    mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop_static" else None
+    res = p.leave_For(loop, loop)
+    assert res is loop
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_hook_same2(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop hook same2 as expected.
+def test_auxiliary_for_loop_hook_same2() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop hook same2 as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
-  mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop" else None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop hook same2 as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
+    mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop" else None
+    res = p.leave_For(loop, loop)
+    assert res is loop
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
 def test_cst_to_string_none_base() -> None:
@@ -644,49 +684,61 @@ def test_auxiliary_leave_decorator_rename_noncall3(monkeypatch: pytest.MonkeyPat
   assert res is dec
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_static_hook_same(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop static hook same as expected.
+def test_auxiliary_for_loop_static_hook_same() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop static hook same as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
-  mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop_static" else None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop static hook same as expected.
 
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
+    mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop_static" else None
+    res = p.leave_For(loop, loop)
+    assert res is loop
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_hook_same(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop hook same as expected.
-
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
-  mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop" else None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
-@patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook")
-def test_auxiliary_for_loop_hook_none(mock_get_hook: MagicMock) -> None:
-  """Verify `setup_ctx` handles auxiliary for loop hook none as expected.
+def test_auxiliary_for_loop_hook_same() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop hook same as expected."""
 
-  Args:
-      mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
-  """
-  ctx = setup_ctx()
-  p = AuxiliaryTransformer(ctx)
-  loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
-  mock_get_hook.return_value = None
-  res = p.leave_For(loop, loop)
-  assert res is loop
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop hook same as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
+    mock_get_hook.side_effect = lambda name: (lambda n, c: n) if name == "transform_for_loop" else None
+    res = p.leave_For(loop, loop)
+    assert res is loop
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
+
+
+def test_auxiliary_for_loop_hook_none() -> None:
+  """Verify `setup_ctx` handles auxiliary for loop hook none as expected."""
+
+  def _impl(mock_get_hook: MagicMock) -> None:
+    """Verify `setup_ctx` handles auxiliary for loop hook none as expected.
+
+    Args:
+        mock_get_hook: Input `mock_get_hook` parameter value (`MagicMock`).
+    """
+    ctx = setup_ctx()
+    p = AuxiliaryTransformer(ctx)
+    loop = cst.For(target=cst.Name("i"), iter=cst.Name("range"), body=cst.IndentedBlock(body=[]))
+    mock_get_hook.return_value = None
+    res = p.leave_For(loop, loop)
+    assert res is loop
+
+  (patch("ml_switcheroo.core.rewriter.passes.auxiliary.get_hook"))(_impl)()
 
 
 def test_auxiliary_decorator_complex_callee_and_missing_target_variant() -> None:
@@ -719,6 +771,9 @@ def test_auxiliary_decorator_complex_callee_and_missing_target_variant() -> None
 
     Returns:
         Never returns; raises `ValueError`.
+
+    Raises:
+        ValueError: Raised intentionally during `_failing_loop_hook` test execution.
     """
     raise ValueError("loop failure")
 

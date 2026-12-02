@@ -2,6 +2,7 @@
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -35,6 +36,7 @@ class MockConvNetSemantics(SemanticsManager):
     self._add("flatten", "torch.flatten", "flax.nnx.Flatten", ["x", "start_dim"])
     self._add("Module", "torch.nn.Module", "flax.nnx.Module", [])
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -43,6 +45,7 @@ class MockConvNetSemantics(SemanticsManager):
     """
     return set()
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -54,6 +57,7 @@ class MockConvNetSemantics(SemanticsManager):
     """
     return self.framework_configs.get(framework, {})
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 
@@ -65,6 +69,7 @@ class MockConvNetSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get_definition.
 
@@ -76,6 +81,7 @@ class MockConvNetSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 
@@ -92,6 +98,7 @@ class MockConvNetSemantics(SemanticsManager):
     variant = variants.get(fw)
     return variant if isinstance(variant, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock is_verified.
 

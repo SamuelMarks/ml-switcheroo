@@ -10,6 +10,7 @@ import pkgutil
 import typing
 
 import numpy as np
+import numpy.typing as npt
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -245,10 +246,8 @@ class EquivalenceRunner:
     strat_dict = self.fuzzer.build_strategies(params, hints, constraints)
 
     # State to track failure messages from inside the hypothesis loop
-    failure_msg = []
+    failure_msg: list[str] = []
 
-    @settings(max_examples=20, deadline=None)
-    @given(st.fixed_dictionaries(strat_dict))
     def run_check(inputs: dict[str, LiveRuntimeValue]) -> None:
       """Execute a single property-based test iteration using generated inputs.
 
@@ -315,7 +314,7 @@ class EquivalenceRunner:
       self._compare_results(results, rtol, atol, failure_msg)
 
     try:
-      run_check()
+      settings(max_examples=20, deadline=None)(given(st.fixed_dictionaries(strat_dict))(run_check))()
       if failure_msg:
         # Return the LAST failure (often most relevant)
         return False, f"Failures Detected: {failure_msg[-1]}"
@@ -433,3 +432,64 @@ class EquivalenceRunner:
       except (TypeError, ValueError):
         return False
     return bool(a == b)
+
+  def align_dialect_tensor(
+    self,
+    source_framework: str,
+    target_framework: str,
+    arr: npt.NDArray[np.float32],
+    *,
+    adapt_spatial_layout: bool = True,
+  ) -> npt.NDArray[np.float32]:
+    """Convert a NumPy-backed tensor between `source_framework` and `target_framework` `FrontendDialectContract`s.
+
+    Args:
+        source_framework: Source dialect key.
+        target_framework: Target dialect key.
+        arr: Input NumPy ndarray.
+        adapt_spatial_layout: Whether 4D tensors are transposed across `NCHW <-> NHWC`.
+
+    Returns:
+        Converted NumPy ndarray in `target_framework` layout.
+    """
+    from ml_switcheroo_ir import Ok
+
+    from ml_switcheroo.frameworks.dialect_contracts import (
+      DialectTensor,
+      convert_tensor_between_dialects,
+      resolve_dialect_contract,
+    )
+
+    src_c = resolve_dialect_contract(source_framework)
+    dst_c = resolve_dialect_contract(target_framework)
+    if src_c is None or dst_c is None:
+      return arr
+    src_dt = DialectTensor(
+      dialect=src_c.dialect_name,
+      shape=tuple(int(d) for d in arr.shape),
+      data=tuple(float(v) for v in arr.reshape(-1)),
+    )
+    converted = convert_tensor_between_dialects(src_c, dst_c, src_dt, adapt_spatial_layout=adapt_spatial_layout)
+    if isinstance(converted, Ok):
+      return np.asarray(converted.value.data, dtype=np.float32).reshape(converted.value.shape)
+    return arr
+
+  def align_dialect_seed(self, source_framework: str, target_framework: str, seed: int) -> int:
+    """Convert a canonical PRNG seed across `FrontendDialectContract`s.
+
+    Args:
+        source_framework: Source dialect key.
+        target_framework: Target dialect key.
+        seed: Integer PRNG seed.
+
+    Returns:
+        Converted integer PRNG seed for `target_framework`.
+    """
+    from ml_switcheroo_ir import Ok
+
+    from ml_switcheroo.cli.handlers.convert_weights import convert_rng_between_dialects
+
+    converted = convert_rng_between_dialects(source_framework, target_framework, seed)
+    if isinstance(converted, Ok):
+      return converted.value.seed
+    return seed

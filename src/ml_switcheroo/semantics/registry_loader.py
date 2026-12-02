@@ -5,6 +5,7 @@ from registered Framework Adapters and Plugin Hooks. This enables "Code-First"
 definitions alongside "Config-First" JSONs.
 """
 
+import dataclasses
 import functools
 import logging
 import typing
@@ -53,6 +54,53 @@ from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
 hooks = _hooks_registry
 
 logger = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ProviderNamespaceRecord:
+  """Immutable namespace provider entry registered for a framework semantic tier.
+
+  Attributes:
+      root: Root package path.
+      sub: Optional submodule segment when ``alias`` matches terminal segment.
+      alias: Optional recommended import alias.
+  """
+
+  root: str | None
+  sub: str | None
+  alias: str | None
+
+  def to_provider_dict(self) -> dict[str, str | None]:
+    """Project this frozen record into ``_providers`` dictionary representation.
+
+    Returns:
+        Dictionary with ``'root'``, ``'sub'``, and ``'alias'`` keys.
+    """
+    return {"root": self.root, "sub": self.sub, "alias": self.alias}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class DynamicWiringRecord:
+  """Immutable snapshot overlay record produced by ``SnapshotWirable.apply_wiring``.
+
+  Attributes:
+      framework: Target framework identifier.
+      entries: Immutable tuple of ``(section_key, section_mapping)`` pairs.
+  """
+
+  framework: str
+  entries: tuple[tuple[str, dict[str, JsonValue]], ...]
+
+  def to_overlay_payload(self) -> dict[str, OdlSpecValue]:
+    """Project this frozen record into an overlay payload dictionary.
+
+    Returns:
+        Dictionary keyed by ``'__framework__'`` and wired overlay sections.
+    """
+    out: dict[str, OdlSpecValue] = {"__framework__": self.framework}
+    for key, section in self.entries:
+      out[key] = dict(section)
+    return out
 
 
 @typing.runtime_checkable
@@ -628,12 +676,8 @@ class RegistryLoader:
             root = parts[0]
             sub = parts[1]
 
-        provider_entry: dict[str, str | None] = {
-          "root": root,
-          "sub": sub,
-          "alias": alias,
-        }
-        self.mgr._providers[fw_name][tier] = provider_entry
+        provider_rec = ProviderNamespaceRecord(root=root, sub=sub, alias=alias)
+        self.mgr._providers[fw_name][tier] = provider_rec.to_provider_dict()
 
         # 2. Register SOURCE identification
         self.mgr._source_registry[path] = (fw_name, tier)
@@ -652,16 +696,19 @@ class RegistryLoader:
     wirable = caps.wiring if caps.wiring is not None else (adapter if isinstance(adapter, SnapshotWirable) else None)
     if wirable is None:
       return
-    dummy_snap: dict[str, dict[str, JsonValue]] = {}
+    wired_entries: dict[str, dict[str, JsonValue]] = {}
     try:
-      wirable.apply_wiring(dummy_snap)
-      overlay_snap: dict[str, JsonValue] = {"__framework__": fw_name, **dummy_snap}
+      wirable.apply_wiring(wired_entries)
+      wiring_record = DynamicWiringRecord(
+        framework=fw_name,
+        entries=tuple((str(k), dict(v)) for k, v in wired_entries.items()),
+      )
       merge_overlay_data(
         data=self.mgr.data,
         key_origins=self.mgr._key_origins,
         framework_configs=self.mgr.framework_configs,
         test_templates=self.mgr.test_templates,
-        content=overlay_snap,
+        content=wiring_record.to_overlay_payload(),
         filename=f"{fw_name}_dynamic_wiring",
         typed_store=self._typed_store(),
       )
@@ -677,7 +724,7 @@ class RegistryLoader:
     plugin_metadata = hooks.get_all_hook_metadata()
     store = self._typed_store()
     for spec in plugin_metadata.values():
-      ops_dict: dict[str, JsonValue] = spec.ops or {}
+      ops_dict: typing.Mapping[str, OdlSpecValue] = spec.ops or {}
       for op_name, op_details in ops_dict.items():
         if store is not None:
           merge_tier_with_models(

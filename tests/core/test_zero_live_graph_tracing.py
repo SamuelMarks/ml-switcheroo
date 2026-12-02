@@ -222,6 +222,9 @@ def test_evaluate_shared_backward_graph_live_and_fallback(monkeypatch: pytest.Mo
 
     Returns:
         Stubbed module.
+
+    Raises:
+        ImportError: Raised intentionally during `_stub_import` test execution.
     """
     if name == "ml_switcheroo_compiler.interpreter.evaluator":
       return eval_mod

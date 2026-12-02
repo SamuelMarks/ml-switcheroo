@@ -11,6 +11,7 @@ Feature 086: Auto-Wire Dictionary injection.
 from pathlib import Path
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.core.dsl import LogicOp as LogicOp
 from ml_switcheroo.core.dsl import PluginScaffoldDef as PluginScaffoldDef
@@ -89,6 +90,7 @@ class BodyExtractor(cst.CSTVisitor):
     self.body_node: cst.BaseSuite | None = None
     self.found = False
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Visit function definitions to find the target hook.
 

@@ -27,3 +27,5 @@ def rnn_loop(cell: tf.Tensor, x: tf.Tensor, init_state: tf.Tensor) -> tf.Tensor:
     """
     _out, next_state = cell(inputs, carry)
     return next_state
+
+  return tf.scan(scan_fn, x, initializer=init_state)

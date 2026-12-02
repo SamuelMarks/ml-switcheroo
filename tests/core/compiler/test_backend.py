@@ -3,6 +3,7 @@
 import inspect
 
 import pytest
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend, coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.ir import (
@@ -17,6 +18,7 @@ from ml_switcheroo.core.compiler.ir import (
 class NoOpBackend(CompilerBackend):
   """Stub `CompilerBackend` subclass implementing `compile_proven` for backend tests."""
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Execute `compile_proven` on `NoOpBackend` for backend tests.
 
@@ -65,6 +67,7 @@ def test_compiler_backend_super_call() -> None:
   class ConcreteBackend(CompilerBackend):
     """Concrete backend for testing base method."""
 
+    @override
     def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
       """Compile proven graph method.
 

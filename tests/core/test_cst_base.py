@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.cst.base import CSTNode, Trivia, TriviaInput
 
@@ -87,6 +88,7 @@ def test_cst_base_str() -> None:
   class MockStr(MockCST):
     """Stub `MockCST` subclass implementing `to_text` for CST base tests."""
 
+    @override
     def to_text(self) -> str:
       """Execute `to_text` on `MockStr` for CST base tests.
 
@@ -138,6 +140,7 @@ def test_cst_visitor_generic() -> None:
       super().__init__()
       self.generic_visited = False
 
+    @override
     def generic_visit(self, node: CSTNode) -> None:
       """Execute `generic_visit` on `MockVisitor` for CST base tests.
 
@@ -159,7 +162,13 @@ def test_cst_visitor_generic_fields() -> None:
   from ml_switcheroo.core.cst.base import CSTVisitor
 
   class NodeA(CSTNode):
-    """Stub `CSTNode` subclass implementing `_get_name`, `_get_fields` for CST base tests."""
+    """Stub `CSTNode` subclass implementing `_get_name`, `_get_fields` for CST base tests.
+
+    Attributes:
+        child: Configured `CSTNode | None` attribute on `NodeA`.
+        children: Configured `list[CSTNode | str]` attribute on `NodeA`.
+        other: Configured `int` attribute on `NodeA`.
+    """
 
     child: CSTNode | None = None
     children: list[CSTNode | str] = pydantic.Field(default_factory=list)
@@ -191,6 +200,7 @@ def test_cst_visitor_generic_fields() -> None:
       super().__init__()
       self.visited_count = 0
 
+    @override
     def generic_visit(self, node: CSTNode) -> None:
       """Execute `generic_visit` on `MockVisitor` for CST base tests.
 
@@ -213,7 +223,13 @@ def test_cst_transformer_generic_fields() -> None:
   from ml_switcheroo.core.cst.base import CSTTransformer
 
   class NodeA(CSTNode):
-    """Stub `CSTNode` subclass implementing `_get_name`, `_get_fields` for CST base tests."""
+    """Stub `CSTNode` subclass implementing `_get_name`, `_get_fields` for CST base tests.
+
+    Attributes:
+        child: Configured `CSTNode | None` attribute on `NodeA`.
+        children: Configured `list[CSTNode | str]` attribute on `NodeA`.
+        other: Configured `int` attribute on `NodeA`.
+    """
 
     child: CSTNode | None = None
     children: list[CSTNode | str] = pydantic.Field(default_factory=list)

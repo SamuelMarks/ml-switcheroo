@@ -71,12 +71,13 @@ extensions = [
   "ml_switcheroo.sphinx_ext",
 ]
 
-if os.environ.get("BUILD_ALL_DOCS") == "1":
-  extensions.append("autoapi.extension")
-
 # -- Warning Suppression -----------------------------------------------------
 # Silence autoapi import resolution warnings (static analysis noise)
 suppress_warnings = ["autoapi.python_import_resolution"]
+if os.environ.get("BUILD_ALL_DOCS") == "1":
+  extensions.append("autoapi.extension")
+else:
+  suppress_warnings.extend(["toc.not_readable", "search.index"])
 
 # -- AutoAPI Configuration ---------------------------------------------------
 autoapi_dirs = ["../src"]
@@ -140,6 +141,19 @@ html_sidebars = {"**": ["logo-text.html", "globaltoc.html", "localtoc.html", "se
 html_static_path = ["_static"]
 templates_path = ["_templates"]
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
+if os.environ.get("BUILD_ALL_DOCS") != "1":
+  exclude_patterns.extend(
+    [
+      "ARCHITECTURE.md",
+      "EXTENDING.md",
+      "EXTENDING_WITH_DSL.md",
+      "IDEAS.md",
+      "INTERNALS.md",
+      "MAINTENANCE.md",
+      "README.md",
+      "STATIC_ANALYSIS_LIMITS.md",
+    ]
+  )
 
 
 # -- Linkcode Resolution Logic -----------------------------------------------

@@ -6,6 +6,7 @@ from unittest.mock import patch
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.rdna.synthesizer import MAX_SGPR, RdnaBackend, RdnaSynthesizer
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
@@ -28,6 +29,7 @@ class MockSemanticsManager(SemanticsManager):
     """Initialize empty semantics manager without disk hydration."""
     super().__init__(load_defaults=False)
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Execute `get_definition` on `MockSemanticsManager` for RDNA backend synthesizer tests.
 
@@ -45,6 +47,7 @@ class MockSemanticsManager(SemanticsManager):
       return ("some.relu", {})
     return None
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Execute `resolve_variant` on `MockSemanticsManager` for RDNA backend synthesizer tests.
 
@@ -152,10 +155,15 @@ def test_synthesizer_to_python() -> None:
   inst4 = RdnaInstruction(opcode="s_cbranch_vccnz", operands=[RdnaLabel(name="L1")])
 
   class CustomRdnaOperand(RdnaNode):
-    """Custom RDNA operand node for testing."""
+    """Custom RDNA operand node for testing.
+
+    Attributes:
+        raw: Configured `str` attribute on `CustomRdnaOperand`.
+    """
 
     raw: str = ""
 
+    @override
     def to_text(self) -> str:
       """Return raw string representation.
 
@@ -218,6 +226,7 @@ class DummySemantics(SemanticsManager):
     """Initialize empty semantics manager without disk hydration."""
     super().__init__(load_defaults=False)
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Execute `resolve_variant` on `DummySemantics` for RDNA backend synthesizer tests.
 
@@ -230,6 +239,7 @@ class DummySemantics(SemanticsManager):
     """
     return None
 
+  @override
   def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Execute `get_definition` on `DummySemantics` for RDNA backend synthesizer tests.
 

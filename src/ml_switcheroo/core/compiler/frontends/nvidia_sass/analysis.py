@@ -9,6 +9,7 @@ import typing
 
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import NvidiaSassImmediate
 from ml_switcheroo.core.compiler.isa.analysis import IsaAnalyzer
+from ml_switcheroo.core.compiler.isa.cst import IsaImmediate
 
 
 class NvidiaSassAnalyzer(IsaAnalyzer):
@@ -16,12 +17,12 @@ class NvidiaSassAnalyzer(IsaAnalyzer):
 
   Attributes:
       CMP_OPCODE: The cmp opcode (`str`).
-      IMMEDIATE_TYPE: The immediate type (`type[NvidiaSassImmediate]`).
+      IMMEDIATE_TYPE: The immediate type (`type[IsaImmediate]`).
       LOOP_PARAMETER_RULES: The loop parameter rules (`typing.Mapping[str, tuple[str, str]]`).
   """
 
   CMP_OPCODE: str = "ISETP.LT.AND"
-  IMMEDIATE_TYPE: type[NvidiaSassImmediate] = NvidiaSassImmediate
+  IMMEDIATE_TYPE: type[IsaImmediate] = NvidiaSassImmediate
   LOOP_PARAMETER_RULES: typing.Mapping[str, tuple[str, str]] = {
     "Conv1d": ("kernel_size", "arg_2"),
     "Conv2d": ("kernel_size", "arg_2"),

@@ -103,3 +103,54 @@ def test_parse_partition_spec_variants() -> None:
   )
   assert pass_._parse_partition_spec("PartitionSpec('data', [1, 2])") == PartitionSpec(axes=("data", None))
   assert pass_._parse_partition_spec("PartitionSpec(unsupported_var)") == PartitionSpec(axes=(None,))
+
+
+def test_symbolic_mesh_partition_solving_and_memory_estimation() -> None:
+  """Verify `solve_mesh_partition_dims`, `verify_extracted_partition`, and symbolic `estimate_tensor_memory`."""
+  from ml_switcheroo_ir import Err, LogicalMesh, Ok, SymBinaryOp, SymConst, SymInt, SymVar
+
+  from ml_switcheroo.core.compiler.sharding import estimate_tensor_memory, solve_mesh_partition_dims
+
+  mesh = LogicalMesh(shape={"data": 4, "tensor": 2})
+  pass_ = ShardingExtractionPass()
+
+  # Symbolic polynomial divisibility: `(8 * B, 16)` sharded across `(('data', 'tensor'), None)` -> `('B', 16)`
+  ok_sym = pass_.verify_extracted_partition(
+    ("8 * B", 16),
+    "PartitionSpec(('data', 'tensor'), None)",
+    mesh,
+  )
+  assert isinstance(ok_sym, Ok)
+  assert ok_sym.value == ("B", 16)
+
+  ok_symnode = solve_mesh_partition_dims(
+    (SymBinaryOp("*", SymConst(4), SymVar("B")), 8),
+    PartitionSpec(axes=("data", "tensor")),
+    mesh,
+  )
+  assert isinstance(ok_symnode, Ok)
+  assert ok_symnode.value == (SymVar("B"), 4)
+
+  ok_bound = solve_mesh_partition_dims(("B", 8), PartitionSpec(axes=("data",)), mesh, bindings={"B": 12})
+  assert isinstance(ok_bound, Ok)
+  assert ok_bound.value == (3, 8)
+
+  # Error branches: unparseable spec, rank overflow, bad binding, unknown axis, None dim, non-poly dim, indivisible
+  assert isinstance(pass_.verify_extracted_partition((8,), "InvalidCall()", mesh), Err)
+  assert isinstance(solve_mesh_partition_dims((8,), PartitionSpec(axes=("data", "tensor")), mesh), Err)
+  assert isinstance(solve_mesh_partition_dims((8,), PartitionSpec(axes=("data",)), mesh, bindings={"B": -1}), Err)
+  assert isinstance(solve_mesh_partition_dims((8,), PartitionSpec(axes=("missing",)), mesh), Err)
+  assert isinstance(solve_mesh_partition_dims(("?",), PartitionSpec(axes=("data",)), mesh), Err)
+  assert isinstance(
+    solve_mesh_partition_dims((SymBinaryOp("//", SymVar("B"), SymConst(2)),), PartitionSpec(axes=("data",)), mesh),
+    Err,
+  )
+  assert isinstance(solve_mesh_partition_dims(("3 * B",), PartitionSpec(axes=("data",)), mesh), Err)
+
+  # Symbolic memory estimation (`SymExpr`, `SymInt`, float, None, negative/zero, division by zero)
+  mem_sym = estimate_tensor_memory(["2 * B", SymVar("H"), SymInt(SymConst(4)), 2.0, None], "float32", {"B": 3, "H": 5})
+  assert mem_sym == float(6 * 5 * 4 * 2 * 1 * 4)
+  mem_div_zero = estimate_tensor_memory(
+    [SymBinaryOp("//", SymVar("B"), SymConst(0)), -3], "float32", default_symbolic_dim=2
+  )
+  assert mem_div_zero == float(2 * 2 * 4)

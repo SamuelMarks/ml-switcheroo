@@ -8,6 +8,8 @@ and generating a compileable TikZ abstract syntax tree.
 import typing
 from collections import defaultdict, deque
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalEdge, LogicalGraph, LogicalNode, ProvenGraph
@@ -54,6 +56,7 @@ class TikzBackend(CompilerBackend):
     self.y_spacing = y_spacing
     self.x_spacing = x_spacing
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` to TikZ LaTeX code.
 

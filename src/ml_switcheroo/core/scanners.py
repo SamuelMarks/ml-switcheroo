@@ -13,6 +13,7 @@ These scanners are critical for the ``ImportFixer`` logic:
 """
 
 import libcst as cst
+from typing_extensions import override
 
 
 def get_full_name(node: cst.Name | cst.Attribute | cst.BaseExpression) -> str:
@@ -54,6 +55,7 @@ class SimpleNameScanner(cst.CSTVisitor):
     self.found = False
     self._in_import = False
 
+  @override
   def visit_Import(self, node: cst.Import) -> None:
     """Flag entry into an ``import ...`` statement.
 
@@ -65,6 +67,7 @@ class SimpleNameScanner(cst.CSTVisitor):
     """
     self._in_import = True
 
+  @override
   def leave_Import(self, node: cst.Import) -> None:
     """Flag exit from an ``import ...`` statement.
 
@@ -74,6 +77,7 @@ class SimpleNameScanner(cst.CSTVisitor):
     """
     self._in_import = False
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
     """Flag entry into a ``from ... import ...`` statement.
 
@@ -83,6 +87,7 @@ class SimpleNameScanner(cst.CSTVisitor):
     """
     self._in_import = True
 
+  @override
   def leave_ImportFrom(self, node: cst.ImportFrom) -> None:
     """Flag exit from a ``from ... import ...`` statement.
 
@@ -92,6 +97,7 @@ class SimpleNameScanner(cst.CSTVisitor):
     """
     self._in_import = False
 
+  @override
   def visit_Name(self, node: cst.Name) -> None:
     """Check if the visited name matches the target.
 
@@ -131,6 +137,7 @@ class GlobalUsageScanner(cst.CSTVisitor):
     self.used_names: set[str] = set()
     self._in_import = False
 
+  @override
   def visit_Import(self, node: cst.Import) -> None:
     """Flag entry into an ``import ...`` statement.
 
@@ -139,6 +146,7 @@ class GlobalUsageScanner(cst.CSTVisitor):
     """
     self._in_import = True
 
+  @override
   def leave_Import(self, node: cst.Import) -> None:
     """Exit import scope.
 
@@ -147,6 +155,7 @@ class GlobalUsageScanner(cst.CSTVisitor):
     """
     self._in_import = False
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
     """Flag entry into a ``from ... import ...`` statement.
 
@@ -155,6 +164,7 @@ class GlobalUsageScanner(cst.CSTVisitor):
     """
     self._in_import = True
 
+  @override
   def leave_ImportFrom(self, node: cst.ImportFrom) -> None:
     """Exit import-from scope.
 
@@ -163,6 +173,7 @@ class GlobalUsageScanner(cst.CSTVisitor):
     """
     self._in_import = False
 
+  @override
   def visit_Name(self, node: cst.Name) -> None:
     """Record any name used outside of an import block.
 

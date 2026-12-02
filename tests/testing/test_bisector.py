@@ -107,6 +107,9 @@ def test_bisector_runner_exception(monkeypatch: pytest.MonkeyPatch) -> None:
 
       Returns:
           Resulting `tuple[bool, str]` from verify.
+
+      Raises:
+          ValueError: Raised intentionally during `verify` test execution.
       """
       raise ValueError("Runner died")
 
@@ -217,6 +220,9 @@ def test_bisector_exception(monkeypatch: pytest.MonkeyPatch) -> None:
 
       Returns:
           Resulting `tuple[bool, str]` from verify.
+
+      Raises:
+          RuntimeError: Raised intentionally during `verify` test execution.
       """
       raise RuntimeError("fail")
 

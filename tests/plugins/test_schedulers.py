@@ -1,6 +1,7 @@
 """Test suite for the Schedulers module."""
 
 import libcst as cst
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import FrameworkVariant
@@ -37,6 +38,7 @@ class DummyContext(HookContext):
     self._variant: FrameworkVariant | None = FrameworkVariant(args=variant_args if variant_args is not None else {})
 
   @property
+  @override
   def current_variant(self) -> FrameworkVariant | None:
     """Return the active framework variant configured for this test context.
 
@@ -45,15 +47,7 @@ class DummyContext(HookContext):
     """
     return self._variant
 
-  @current_variant.setter
-  def current_variant(self, value: FrameworkVariant | None) -> None:
-    """Set the active framework variant for test scenarios.
-
-    Args:
-        value: Replacement `FrameworkVariant` instance or `None`.
-    """
-    self._variant = value
-
+  @override
   def lookup_api(self, op_name: str) -> str | None:
     """Return the configured target API string for the requested operation.
 
@@ -83,7 +77,7 @@ def test_create_dotted_name() -> None:
 def test_get_target_arg_name() -> None:
   """Gets target argument name."""
   ctx1: DummyContext = DummyContext("op", "api")
-  ctx1.current_variant = None
+  ctx1._variant = None
   assert (
     _get_target_arg_name(
       ctx1,

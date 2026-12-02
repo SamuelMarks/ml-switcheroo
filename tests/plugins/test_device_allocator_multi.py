@@ -67,85 +67,133 @@ def setup_hooks() -> None:
   hooks.set_plugins_loaded(True)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_jax_output(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_jax_output(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `jax.devices('gpu')[0]` for JAX output.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: JaxCoreAdapter() if n == "jax" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "jax")
-  res: str = rewrite_code(rw, "d = torch.device('cuda')")
-  assert "jax.devices('gpu')[0]" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `jax.devices('gpu')[0]` for JAX output.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: JaxCoreAdapter() if n == "jax" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "jax")
+    res: str = rewrite_code(rw, "d = torch.device('cuda')")
+    assert "jax.devices('gpu')[0]" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_mlx_output_gpu(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_mlx_output_gpu(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `mx.Device(mx.gpu)` for MLX output gpu.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
-  res: str = rewrite_code(rw, "d = torch.device('cuda')")
-  assert "mx.Device(mx.gpu)" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `mx.Device(mx.gpu)` for MLX output gpu.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
+    res: str = rewrite_code(rw, "d = torch.device('cuda')")
+    assert "mx.Device(mx.gpu)" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_mlx_output_cpu(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_mlx_output_cpu(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `mx.Device(mx.cpu)` for MLX output cpu.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
-  res: str = rewrite_code(rw, "d = torch.device('cpu')")
-  assert "mx.Device(mx.cpu)" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `mx.Device(mx.cpu)` for MLX output cpu.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
+    res: str = rewrite_code(rw, "d = torch.device('cpu')")
+    assert "mx.Device(mx.cpu)" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_mlx_output_index(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_mlx_output_index(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `mx.Device(mx.gpu, 1)` for MLX output index.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
-  res: str = rewrite_code(rw, "d = torch.device('cuda:1')")
-  assert "mx.Device(mx.gpu, 1)" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `mx.Device(mx.gpu, 1)` for MLX output index.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: MLXAdapter() if n == "mlx" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "mlx")
+    res: str = rewrite_code(rw, "d = torch.device('cuda:1')")
+    assert "mx.Device(mx.gpu, 1)" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_tf_output_gpu(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_tf_output_gpu(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `tf.device('GPU:0')` for TensorFlow output gpu.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "tensorflow")
-  res: str = rewrite_code(rw, "d = torch.device('cuda')")
-  assert "tf.device('GPU:0')" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `tf.device('GPU:0')` for TensorFlow output gpu.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "tensorflow")
+    res: str = rewrite_code(rw, "d = torch.device('cuda')")
+    assert "tf.device('GPU:0')" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)
 
 
-@patch("ml_switcheroo.plugins.device_allocator.get_adapter")
-def test_tf_output_index(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+def test_tf_output_index(base_semantics: MagicMock) -> None:
   """Verify `get_rewriter` emits `tf.device('GPU:2')` for TensorFlow output index.
 
   Args:
-      mock_get: Mock object for get.
       base_semantics: Input `base_semantics` parameter value (`MagicMock`).
   """
-  mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
-  rw: PivotRewriter = get_rewriter(base_semantics, "tensorflow")
-  res: str = rewrite_code(rw, "d = torch.device('cuda:2')")
-  assert "tf.device('GPU:2')" in res
+
+  def _impl(mock_get: MagicMock, base_semantics: MagicMock) -> None:
+    """Verify `get_rewriter` emits `tf.device('GPU:2')` for TensorFlow output index.
+
+    Args:
+        mock_get: Mock object for get.
+        base_semantics: Input `base_semantics` parameter value (`MagicMock`).
+    """
+    mock_get.side_effect = lambda n: TensorFlowAdapter() if n == "tensorflow" else None
+    rw: PivotRewriter = get_rewriter(base_semantics, "tensorflow")
+    res: str = rewrite_code(rw, "d = torch.device('cuda:2')")
+    assert "tf.device('GPU:2')" in res
+
+  (patch("ml_switcheroo.plugins.device_allocator.get_adapter"))(_impl)(base_semantics=base_semantics)

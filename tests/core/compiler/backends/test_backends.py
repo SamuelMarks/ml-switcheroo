@@ -3,6 +3,7 @@
 import libcst as _cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backends.python import ClassBodyReplacer, PythonBackend
 from ml_switcheroo.core.compiler.backends.python_snippet import PythonSnippetEmitter
@@ -349,6 +350,7 @@ def test_rdna_synthesizer_misc() -> None:
       """Initialize test helper instance."""
       super().__init__(load_defaults=False)
 
+    @override
     def resolve_variant(self, node_id: str, tgt: str) -> dict[str, JsonValue] | None:
       """Mock implementation of resolve variant.
 
@@ -361,6 +363,7 @@ def test_rdna_synthesizer_misc() -> None:
       """
       return {"api": "v_add_f32"}
 
+    @override
     def get_definition(self, kind: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Mock implementation of get definition.
 
@@ -421,6 +424,7 @@ def test_nvidia_sass_synthesizer_gaps() -> None:
       """Initialize test helper instance."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, kind: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Mock implementation of get definition.
 
@@ -432,6 +436,7 @@ def test_nvidia_sass_synthesizer_gaps() -> None:
       """
       return None
 
+    @override
     def resolve_variant(self, abstract_id: str, tgt: str) -> dict[str, JsonValue] | None:
       """Mock implementation of resolve variant.
 

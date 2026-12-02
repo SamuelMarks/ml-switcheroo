@@ -7,6 +7,7 @@ into a Docutils node.
 
 from docutils import nodes
 from docutils.parsers.rst import Directive
+from typing_extensions import override
 
 from ml_switcheroo.sphinx_ext.registry import scan_registry
 from ml_switcheroo.sphinx_ext.rendering import render_demo_html
@@ -24,6 +25,7 @@ class SwitcherooDemo(Directive):
 
   has_content: bool = True
 
+  @override
   def run(self) -> list[nodes.raw]:
     """Execute execution entry point for the directive.
 

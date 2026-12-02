@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import normalizations
+from typing_extensions import override
 
 
 class GNModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class GNModel(base_layer.BaseLayer):
   num_groups = 1
   num_channels = 1
 
+  @override
   def setup(self) -> None:
     """Instantiate Praxis ``GroupNorm`` child layer."""
     self.create_child(

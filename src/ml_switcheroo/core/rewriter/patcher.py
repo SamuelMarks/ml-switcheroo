@@ -13,6 +13,7 @@ import typing
 
 import libcst as cst
 import pydantic
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.ir import LogicalNode
 from ml_switcheroo.exceptions import DialectLoweringError
@@ -178,6 +179,7 @@ class GraphPatcher(cst.CSTTransformer):
 
   # --- Statement Level Hooks ---
 
+  @override
   def leave_Assign(
     self, original_node: cst.Assign, updated_node: cst.Assign
   ) -> cst.BaseSmallStatement | cst.FlattenSentinel[cst.BaseSmallStatement] | cst.RemovalSentinel:
@@ -195,6 +197,7 @@ class GraphPatcher(cst.CSTTransformer):
       return res
     return updated_node
 
+  @override
   def leave_Expr(
     self, original_node: cst.Expr, updated_node: cst.Expr
   ) -> cst.BaseSmallStatement | cst.FlattenSentinel[cst.BaseSmallStatement] | cst.RemovalSentinel:
@@ -212,6 +215,7 @@ class GraphPatcher(cst.CSTTransformer):
       return res
     return updated_node
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Intercept Call expressions to apply expression-level graph replacements.
 
@@ -227,6 +231,7 @@ class GraphPatcher(cst.CSTTransformer):
       return res
     return updated_node
 
+  @override
   def leave_SimpleStatementLine(
     self, original_node: cst.SimpleStatementLine, updated_node: cst.SimpleStatementLine
   ) -> cst.SimpleStatementLine | cst.RemovalSentinel:

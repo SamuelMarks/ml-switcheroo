@@ -15,6 +15,7 @@ import pytest
 from ml_switcheroo_ir import DType
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.analysis.audit import CoverageScanner
 from ml_switcheroo.analysis.symbol_table import SymbolTableAnalyzer
@@ -160,6 +161,7 @@ def test_compiler_parsers_and_topological_sort_domain_exceptions() -> None:
   class BadCppTransformer(CppCSTTransformer):
     """Test C++ transformer returning ``CppModule`` for ``Identifier``."""
 
+    @override
     def visit_Identifier(self, node: Identifier) -> CppModule:
       """Return mismatched ``CppModule`` to trigger ``DialectLoweringError``.
 
@@ -245,6 +247,7 @@ def test_isa_synthesizer_and_cst_base_validation_errors() -> None:
   class NodeA(CSTNode):
     """First test CST node."""
 
+    @override
     def to_text(self) -> str:
       """Render ``NodeA`` text.
 
@@ -256,6 +259,7 @@ def test_isa_synthesizer_and_cst_base_validation_errors() -> None:
   class NodeB(CSTNode):
     """Second test CST node."""
 
+    @override
     def to_text(self) -> str:
       """Render ``NodeB`` text.
 
@@ -277,6 +281,7 @@ def test_isa_synthesizer_and_cst_base_validation_errors() -> None:
   class OtherMarkupNode(MarkupNode):
     """Distinct ``MarkupNode`` subclass for testing ``MarkupVisitor`` validation."""
 
+    @override
     def emit(self, indent_level: int = 0) -> str:
       """Emit placeholder markup string.
 
@@ -346,7 +351,12 @@ def test_engine_ghost_ingestion_and_ir_bridge_edges() -> None:
     _eval_proxy_ast_expr(ast.Constant(value=1), {})
 
   class IncompleteTracingModule(types.ModuleType):
-    """Stub module exposing ``global_tracing_state = None`` and ``ProxyTensor = None``."""
+    """Stub module exposing ``global_tracing_state = None`` and ``ProxyTensor = None``.
+
+    Attributes:
+        global_tracing_state: Configured `None` attribute on `IncompleteTracingModule`.
+        ProxyTensor: Configured `None` attribute on `IncompleteTracingModule`.
+    """
 
     global_tracing_state: None = None
     ProxyTensor: None = None
@@ -484,7 +494,13 @@ def test_rewriter_dispatch_strategy_patcher_and_tracer_guards() -> None:
     return n
 
   class ContextlessRewriter:
-    """Minimal ``StrategyRewriterProtocol`` without ``context`` to test ``PluginExecutionError``."""
+    """Minimal ``StrategyRewriterProtocol`` without ``context`` to test ``PluginExecutionError``.
+
+    Attributes:
+        source_framework: Configured `str` attribute on `ContextlessRewriter`.
+        target_framework: Configured `str` attribute on `ContextlessRewriter`.
+        strict_mode: Configured `bool` attribute on `ContextlessRewriter`.
+    """
 
     source_framework: str = "torch"
     target_framework: str = "jax"
@@ -737,3 +753,342 @@ def test_semantics_plugins_importers_testing_and_utils_exceptions(tmp_path: Path
   m_gen.stack.clear()
   assign_node = cst.Assign(targets=[cst.AssignTarget(target=cst.Name("x"))], value=cst.Integer("1"))
   m_gen.leave_Assign(assign_node)
+
+
+def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> None:
+  """Verify all 12 `SwitcherooDomainError` variants, 8 `IrDomainError`s, 11 `SnapshotDomainError`s, and 11 `CompilerDomainError`s."""
+  from ml_ecosystem_snapshots import (
+    CExtensionParseFault,
+    ComplianceThresholdFault,
+    DeterminismLeakFault,
+    GroundingBatchFault,
+    HydrationBatchFault,
+    IdentifierValidationFault,
+    IntrospectionFault,
+    OfflineNetworkFault,
+    SnapshotDomainError,
+    SnapshotEnvelopeFault,
+    SnapshotNotFoundFault,
+    UpstreamIrFault,
+  )
+  from ml_switcheroo_compiler.core.errors import (
+    ArchiveCodecFault,
+    AutodiffFault,
+    BackendCapabilityFault,
+    BackendEmitFault,
+    CapabilityKind,
+    CompilerDomainError,
+    DistributedTopologyFault,
+    FrontendLiftFault,
+    InterpreterEvalFault,
+    InvariantViolationFault,
+    IrUpstreamFault,
+    PassExecutionFault,
+    ShapeDTypeFault,
+  )
+  from ml_switcheroo_ir import (
+    CodecError,
+    Err,
+    GraphCycleDiagnosticError,
+    GroundingAuditBatchError,
+    GroundingDiagnostic,
+    IdentifierKind,
+    IdentifierParseError,
+    IrCodecDecodeError,
+    IrDomainError,
+    NodeId,
+    NonEmpty,
+    Ok,
+    OpName,
+    SchemaValidationBatchError,
+    ShapeUnificationError,
+    ShardingValidationBatchError,
+    TranslationIsoError,
+  )
+  from ml_switcheroo_ir.validation.core import ValidationError
+
+  from ml_switcheroo.errors import (
+    SWITCHEROO_DOMAIN_ERROR_EQ,
+    SWITCHEROO_DOMAIN_ERROR_PRETTY,
+    BatchDomainFault,
+    CliConfigurationFault,
+    CompilerDomainFault,
+    CstSyntaxFault,
+    DialectCapabilityFault,
+    IrDomainFault,
+    OnnxIngestionFault,
+    PluginExecutionFault,
+    SemanticLookupFault,
+    SnapshotDomainFault,
+    SwitcherooDomainError,
+    VerificationDivergenceFault,
+    WeightConversionFault,
+    fold_switcheroo_error,
+    format_switcheroo_error,
+  )
+  from ml_switcheroo.exceptions import (
+    BackendEmissionError,
+    CompilerCodecError,
+    CompilerPassError,
+    ConfigurationError,
+    DialectLoweringError,
+    FrontendError,
+    IngestionParseError,
+    PluginExecutionError,
+    SemanticsResolutionError,
+    SnapshotGroundingError,
+    SnapshotLoadError,
+    SyntaxParseError,
+    TopologicalSortError,
+    TranslationError,
+    UnsupportedCapabilityError,
+    VerificationExecutionError,
+    raise_switcheroo_boundary,
+    to_switcheroo_exception,
+  )
+
+  tag = "kind"
+  val_err = ValidationError(node_id="n0", attribute=tag, message="bad schema")
+  ground_diag = GroundingDiagnostic(
+    field="torch.Foo",
+    node_id="n0",
+    message="missing Foo",
+  )
+
+  ir_variants: tuple[tuple[IrDomainError, type[Exception]], ...] = (
+    (
+      IdentifierParseError(kind=IdentifierKind.NODE_ID, raw_value="", reason="blank"),
+      ConfigurationError,
+    ),
+    (
+      GraphCycleDiagnosticError(cycle_nodes=(NodeId("a"), NodeId("b")), message="cycle"),
+      TopologicalSortError,
+    ),
+    (
+      SchemaValidationBatchError(diagnostics=NonEmpty(head=val_err)),
+      FrontendError,
+    ),
+    (
+      ShardingValidationBatchError(diagnostics=NonEmpty(head=val_err)),
+      CompilerPassError,
+    ),
+    (
+      GroundingAuditBatchError(diagnostics=NonEmpty(head=ground_diag)),
+      SnapshotGroundingError,
+    ),
+    (
+      TranslationIsoError(op_name="Conv", direction="forward", parameter="kernel", reason="rank"),
+      DialectLoweringError,
+    ),
+    (
+      IrCodecDecodeError(
+        codec_error=CodecError(path=("$",), expected="object", actual_description="str", message="bad json")
+      ),
+      CompilerCodecError,
+    ),
+    (
+      ShapeUnificationError(lhs=2, rhs=4, reason="2 != 4"),
+      CompilerPassError,
+    ),
+  )
+
+  assert BaseException not in IrDomainFault.mro()
+  for ir_err, expected_exc in ir_variants:
+    wrapped = IrDomainFault(error=ir_err)
+    assert SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped, IrDomainFault(error=ir_err))
+    assert not SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped, CliConfigurationFault(field_name="x", detail="y"))
+    rendered = SWITCHEROO_DOMAIN_ERROR_PRETTY.render(wrapped)
+    assert rendered == format_switcheroo_error(wrapped)
+    exc = to_switcheroo_exception(wrapped)
+    assert isinstance(exc, expected_exc)
+    assert exc.domain_error == wrapped
+
+  snap_variants: tuple[tuple[SnapshotDomainError, type[Exception]], ...] = (
+    (
+      SnapshotNotFoundFault(target="torch", version="2.0", searched_paths=("/tmp",)),
+      SnapshotLoadError,
+    ),
+    (
+      SnapshotEnvelopeFault(reason="bad envelope", schema_version="0.0", details=("d1",)),
+      SnapshotLoadError,
+    ),
+    (
+      IdentifierValidationFault(field="framework_id", raw_value="!", reason="invalid"),
+      SnapshotLoadError,
+    ),
+    (
+      HydrationBatchFault(category="neural", reasons=NonEmpty(head="bad param")),
+      SnapshotLoadError,
+    ),
+    (
+      DeterminismLeakFault(leaked_addresses=("0x1234",), stub_syntax_errors=()),
+      SnapshotLoadError,
+    ),
+    (
+      IntrospectionFault(module_path="torch.nn", symbol_name="Linear", reason="import failed"),
+      SnapshotLoadError,
+    ),
+    (
+      CExtensionParseFault(signature_text="foo(", offset=3, reason="unclosed"),
+      SnapshotLoadError,
+    ),
+    (
+      ComplianceThresholdFault(actual_score=0.5, required_score=1.0, missing_symbols=("foo",)),
+      SnapshotGroundingError,
+    ),
+    (
+      GroundingBatchFault(ungrounded_ops=NonEmpty(head="torch.missing")),
+      SnapshotGroundingError,
+    ),
+    (
+      OfflineNetworkFault(url="https://example.com", operation="fetch"),
+      SnapshotLoadError,
+    ),
+    (
+      UpstreamIrFault(ir_error=ir_variants[1][0]),
+      TopologicalSortError,
+    ),
+  )
+
+  for snap_err, expected_exc in snap_variants:
+    wrapped_snap = SnapshotDomainFault(error=snap_err)
+    assert SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped_snap, SnapshotDomainFault(error=snap_err))
+    assert not SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped_snap, CliConfigurationFault(field_name="x", detail="y"))
+    exc = to_switcheroo_exception(wrapped_snap)
+    assert isinstance(exc, expected_exc)
+    assert exc.domain_error == wrapped_snap
+
+  comp_variants: tuple[tuple[CompilerDomainError, type[Exception]], ...] = (
+    (
+      IrUpstreamFault(ir_error=ir_variants[2][0]),
+      FrontendError,
+    ),
+    (
+      FrontendLiftFault(source_span=(1, 2), node_type="Call", reason="unsupported"),
+      FrontendError,
+    ),
+    (
+      PassExecutionFault(pass_name="cse", node_id=NodeId("n0"), op_type=OpName("Add"), reason="boom"),
+      CompilerPassError,
+    ),
+    (
+      ShapeDTypeFault(
+        node_id=NodeId("n0"), op_type=OpName("MatMul"), expected="(2,4)", actual="(3,4)", reason="mismatch"
+      ),
+      CompilerPassError,
+    ),
+    (
+      AutodiffFault(mode="vjp", op_type=OpName("Custom"), node_id=NodeId("n0"), reason="no rule"),
+      CompilerPassError,
+    ),
+    (
+      BackendCapabilityFault(
+        backend="webgpu",
+        missing_capability=CapabilityKind.AOT_COMPILE,
+        op_type=OpName("FFT"),
+        reason="no aot",
+      ),
+      UnsupportedCapabilityError,
+    ),
+    (
+      BackendEmitFault(backend="webgpu", node_id=NodeId("n0"), op_type=OpName("Add"), reason="wgsl error"),
+      BackendEmissionError,
+    ),
+    (
+      InterpreterEvalFault(node_id=NodeId("n0"), op_type=OpName("Div"), reason="nan"),
+      CompilerPassError,
+    ),
+    (
+      DistributedTopologyFault(mesh_axes=("dp", "tp"), reason="mesh size mismatch"),
+      CompilerPassError,
+    ),
+    (
+      ArchiveCodecFault(
+        codec_error=CodecError(path=("archive",), expected="header", actual_description="eof", message="corrupt archive")
+      ),
+      CompilerCodecError,
+    ),
+    (
+      InvariantViolationFault(subsystem="tracer", invariant="non_empty_stack", context="pop"),
+      CompilerPassError,
+    ),
+  )
+
+  for comp_err, expected_exc in comp_variants:
+    wrapped_comp = CompilerDomainFault(error=comp_err)
+    assert SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped_comp, CompilerDomainFault(error=comp_err))
+    assert not SWITCHEROO_DOMAIN_ERROR_EQ.eq(wrapped_comp, CliConfigurationFault(field_name="x", detail="y"))
+    exc = to_switcheroo_exception(wrapped_comp)
+    assert isinstance(exc, expected_exc)
+    assert exc.domain_error == wrapped_comp
+
+  native_variants: tuple[tuple[SwitcherooDomainError, type[Exception]], ...] = (
+    (CstSyntaxFault(source_path="a.py", line=3, column=5, detail="bad token"), SyntaxParseError),
+    (CstSyntaxFault(source_path="b.py", line=4, column=None, detail="line only"), SyntaxParseError),
+    (CstSyntaxFault(source_path=None, line=None, column=None, detail="memory"), SyntaxParseError),
+    (SemanticLookupFault(op_or_api="Foo", framework="jax", detail="missing"), SemanticsResolutionError),
+    (SemanticLookupFault(op_or_api="Bar", framework=None, detail="missing op"), SemanticsResolutionError),
+    (
+      DialectCapabilityFault(framework="rdna", required_capability="fp64", detail="unsupported"),
+      UnsupportedCapabilityError,
+    ),
+    (PluginExecutionFault(plugin_name="topk", hook_name="transform", detail="boom"), PluginExecutionError),
+    (
+      WeightConversionFault(source_framework="torch", target_framework="jax", parameter_key="w", detail="shape"),
+      TranslationError,
+    ),
+    (
+      WeightConversionFault(source_framework="torch", target_framework="jax", parameter_key=None, detail="archive"),
+      TranslationError,
+    ),
+    (OnnxIngestionFault(node_name="conv_0", op_type="Conv", detail="attr"), IngestionParseError),
+    (VerificationDivergenceFault(op_name="Exp", max_abs_diff=0.25, detail="diverged"), VerificationExecutionError),
+    (VerificationDivergenceFault(op_name="Exp", max_abs_diff=None, detail="nan"), VerificationExecutionError),
+    (CliConfigurationFault(field_name="opt_level", detail="unknown O9"), ConfigurationError),
+  )
+
+  for nat_err, expected_exc in native_variants:
+    assert SWITCHEROO_DOMAIN_ERROR_EQ.eq(nat_err, nat_err)
+    exc = to_switcheroo_exception(nat_err)
+    assert isinstance(exc, expected_exc)
+    assert exc.domain_error == nat_err
+
+  batch = BatchDomainFault(
+    errors=NonEmpty(
+      head=CliConfigurationFault(field_name="source", detail="missing"),
+      tail=(SemanticLookupFault(op_or_api="Add", framework="jax", detail="missing"),),
+    )
+  )
+  assert SWITCHEROO_DOMAIN_ERROR_EQ.eq(batch, batch)
+  assert not SWITCHEROO_DOMAIN_ERROR_EQ.eq(batch, CliConfigurationFault(field_name="source", detail="missing"))
+  assert not SWITCHEROO_DOMAIN_ERROR_EQ.eq(
+    batch,
+    BatchDomainFault(errors=NonEmpty(head=CliConfigurationFault(field_name="source", detail="missing"))),
+  )
+  batch_exc = to_switcheroo_exception(batch)
+  assert isinstance(batch_exc, ConfigurationError)
+  assert batch_exc.domain_error == batch
+  assert "Batch (2 errors)" in str(batch_exc)
+
+  tag = fold_switcheroo_error(
+    batch,
+    on_ir=lambda _: "ir",
+    on_snapshot=lambda _: "snap",
+    on_compiler=lambda _: "comp",
+    on_cst_syntax=lambda _: "cst",
+    on_semantic_lookup=lambda _: "sem",
+    on_dialect_capability=lambda _: "cap",
+    on_plugin_execution=lambda _: "plug",
+    on_weight_conversion=lambda _: "weight",
+    on_onnx_ingestion=lambda _: "onnx",
+    on_verification_divergence=lambda _: "ver",
+    on_cli_configuration=lambda _: "cfg",
+    on_batch=lambda _: "batch",
+  )
+  assert tag == "batch"
+
+  ok_res: Ok[int] = Ok(42)
+  assert raise_switcheroo_boundary(ok_res) == 42
+  err_res: Err[SwitcherooDomainError] = Err(CliConfigurationFault(field_name="mode", detail="bad"))
+  with pytest.raises(ConfigurationError, match="bad"):
+    raise_switcheroo_boundary(err_res)

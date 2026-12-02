@@ -2,6 +2,7 @@
 
 import libcst as cst
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.rewriter.calls.dispatch import (
   _check_rule_condition,
@@ -207,12 +208,14 @@ def test_node_to_literal_valueerror() -> None:
   class HackyInt(cst.Integer):
     """Stub `cst.Integer` subclass implementing `_validate` for rewriter calls dispatch tests."""
 
+    @override
     def _validate(self) -> None:
       """Execute `_validate` on `HackyInt` for rewriter calls dispatch tests."""
 
   class HackyFloat(cst.Float):
     """Stub `cst.Float` subclass implementing `_validate` for rewriter calls dispatch tests."""
 
+    @override
     def _validate(self) -> None:
       """Execute `_validate` on `HackyFloat` for rewriter calls dispatch tests."""
 

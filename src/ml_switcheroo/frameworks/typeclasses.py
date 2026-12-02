@@ -18,6 +18,21 @@ from pydantic import BaseModel, Field, JsonValue
 
 from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.enums import LiveRuntimeValue
+from ml_switcheroo.frameworks.dialect_contracts import (
+  ExecutableDialectContract as ExecutableDialectContract,
+)
+from ml_switcheroo.frameworks.dialect_contracts import (
+  FrontendDialectContract as FrontendDialectContract,
+)
+from ml_switcheroo.frameworks.dialect_contracts import (
+  SpatialLayout as SpatialLayout,
+)
+from ml_switcheroo.frameworks.dialect_contracts import (
+  StateParadigm as StateParadigm,
+)
+from ml_switcheroo.frameworks.dialect_contracts import (
+  resolve_dialect_contract as resolve_dialect_contract,
+)
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
 from ml_switcheroo.types import has_protocol_attrs
 
@@ -433,6 +448,20 @@ class CustomSyntaxDialect(typing.Protocol):
     ...
 
 
+@typing.runtime_checkable
+class DialectContractBearing(typing.Protocol):
+  """Protocol for executable tensor dialects providing a `v0.0.4` `FrontendDialectContract`."""
+
+  @property
+  def dialect_contract(self) -> ExecutableDialectContract:
+    """Return the algebraic `FrontendDialectContract` for this dialect.
+
+    Returns:
+        `ExecutableDialectContract` witness.
+    """
+    ...
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class DialectCapabilities:
   """Immutable dictionary of optional typeclass witnesses supported by a dialect.
@@ -446,6 +475,7 @@ class DialectCapabilities:
       harness: Witness for equivalence test harness generation/execution, if supported.
       wiring: Witness for dynamic snapshot wiring hooks, if supported.
       custom_syntax: Witness for custom non-Python DSL parsing, if supported.
+      dialect_contract: Algebraic `FrontendDialectContract` witness, if supported.
   """
 
   python_imports: PythonImportable | None = None
@@ -456,6 +486,7 @@ class DialectCapabilities:
   harness: HarnessExecutable | None = None
   wiring: SnapshotWirable | None = None
   custom_syntax: CustomSyntaxDialect | None = None
+  dialect_contract: ExecutableDialectContract | None = None
 
 
 @typing.runtime_checkable
@@ -481,6 +512,7 @@ class FullRuntimeFrameworkAdapter(
   Checkpointable,
   HarnessExecutable,
   SnapshotWirable,
+  DialectContractBearing,
   typing.Protocol,
 ):
   """Composite protocol satisfied by full-featured Python ML runtime adapters."""
@@ -561,6 +593,11 @@ def resolve_dialect_capabilities(
     custom_syntax=(
       adapter if has_protocol_attrs(adapter, "create_parser") and isinstance(adapter, CustomSyntaxDialect) else None
     ),
+    dialect_contract=(
+      adapter.dialect_contract
+      if has_protocol_attrs(adapter, "dialect_contract") and isinstance(adapter, DialectContractBearing)
+      else None
+    ),
   )
 
 
@@ -571,9 +608,12 @@ __all__ = [
   "CustomSyntaxDialect",
   "DevicePlaceable",
   "DialectCapabilities",
+  "DialectContractBearing",
   "DialectIdentity",
   "DisplayNameBearing",
+  "ExecutableDialectContract",
   "ExplicitRng",
+  "FrontendDialectContract",
   "FullRuntimeFrameworkAdapter",
   "HarnessExecutable",
   "ImportConfig",
@@ -585,6 +625,9 @@ __all__ = [
   "SemanticSpecProvider",
   "SerializationCapable",
   "SnapshotWirable",
+  "SpatialLayout",
+  "StateParadigm",
   "SupportedTiersBearing",
   "resolve_dialect_capabilities",
+  "resolve_dialect_contract",
 ]

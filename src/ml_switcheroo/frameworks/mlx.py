@@ -17,6 +17,7 @@ from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
@@ -96,6 +97,7 @@ class MLXAdapter(MlxIOMixin):
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   @property
@@ -439,6 +441,7 @@ class Qwen3VLPatchEmbed(nn.Module):
     """
     return "pass"
 
+  @override
   def get_serialization_imports(self) -> list[str]:
     """Return imports for serialization.
 

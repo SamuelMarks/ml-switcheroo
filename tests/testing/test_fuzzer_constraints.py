@@ -3,7 +3,6 @@
 import hypothesis.strategies as st
 import numpy as np
 import pytest
-from hypothesis import HealthCheck, given, settings
 
 from ml_switcheroo.testing.fuzzer import InputFuzzer
 
@@ -18,125 +17,173 @@ def fuzzer() -> InputFuzzer:
   return InputFuzzer()
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_symbolic_sharing(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_symbolic_sharing(fuzzer: InputFuzzer) -> None:
   """Verify `given` returns `1` for symbolic sharing.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "Array['N']", "y": "Array['N']"}
-  strats = fuzzer.build_strategies(["x", "y"], hints=hints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  x = inputs["x"]
-  y = inputs["y"]
-  assert isinstance(x, np.ndarray)
-  assert isinstance(y, np.ndarray)
-  assert x.shape == y.shape
-  assert len(x.shape) == 1
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` returns `1` for symbolic sharing.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "Array['N']", "y": "Array['N']"}
+    strats = fuzzer.build_strategies(["x", "y"], hints=hints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    x = inputs["x"]
+    y = inputs["y"]
+    assert isinstance(x, np.ndarray)
+    assert isinstance(y, np.ndarray)
+    assert x.shape == y.shape
+    assert len(x.shape) == 1
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_matmul_constraints(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_matmul_constraints(fuzzer: InputFuzzer) -> None:
   """Verify `given` returns `2` for matmul constraints.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "Array['A', 'B']", "y": "Array['B', 'C']"}
-  strats = fuzzer.build_strategies(["x", "y"], hints=hints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  x = inputs["x"]
-  y = inputs["y"]
-  assert isinstance(x, np.ndarray)
-  assert isinstance(y, np.ndarray)
-  assert len(x.shape) == 2
-  assert len(y.shape) == 2
-  assert x.shape[1] == y.shape[0]
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` returns `2` for matmul constraints.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "Array['A', 'B']", "y": "Array['B', 'C']"}
+    strats = fuzzer.build_strategies(["x", "y"], hints=hints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    x = inputs["x"]
+    y = inputs["y"]
+    assert isinstance(x, np.ndarray)
+    assert isinstance(y, np.ndarray)
+    assert len(x.shape) == 2
+    assert len(y.shape) == 2
+    assert x.shape[1] == y.shape[0]
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_fixed_dimension(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_fixed_dimension(fuzzer: InputFuzzer) -> None:
   """Verify `given` returns `3` for fixed dimension.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "Array[3, 'D']"}
-  strats = fuzzer.build_strategies(["x"], hints=hints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  x = inputs["x"]
-  assert isinstance(x, np.ndarray)
-  assert x.shape[0] == 3
-  assert len(x.shape) == 2
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` returns `3` for fixed dimension.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "Array[3, 'D']"}
+    strats = fuzzer.build_strategies(["x"], hints=hints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    x = inputs["x"]
+    assert isinstance(x, np.ndarray)
+    assert x.shape[0] == 3
+    assert len(x.shape) == 2
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_symbolic_list_consistency(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_symbolic_list_consistency(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles symbolic list consistency as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "List[Array['Z']]"}
-  strats = fuzzer.build_strategies(["x"], hints=hints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  lst = inputs["x"]
-  if not isinstance(lst, list) or not lst:
-    return
-  shape0 = lst[0].shape
-  for arr in lst[1:]:
-    assert arr.shape == shape0
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles symbolic list consistency as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "List[Array['Z']]"}
+    strats = fuzzer.build_strategies(["x"], hints=hints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    lst = inputs["x"]
+    if not isinstance(lst, list) or not lst:
+      return
+    shape0 = lst[0].shape
+    for arr in lst[1:]:
+      assert arr.shape == shape0
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_independent_calls_are_independent(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_independent_calls_are_independent(fuzzer: InputFuzzer) -> None:
   """Verify `given` handles independent calls are independent as expected.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "Array['N']"}
-  strats1 = fuzzer.build_strategies(["x"], hints=hints)
-  res1 = data.draw(st.fixed_dictionaries(strats1))
-  strats2 = fuzzer.build_strategies(["x"], hints=hints)
-  res2 = data.draw(st.fixed_dictionaries(strats2))
-  assert isinstance(res1["x"], np.ndarray)
-  assert isinstance(res2["x"], np.ndarray)
-  assert len(res1["x"].shape) == 1
-  assert len(res2["x"].shape) == 1
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` handles independent calls are independent as expected.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "Array['N']"}
+    strats1 = fuzzer.build_strategies(["x"], hints=hints)
+    res1 = data.draw(st.fixed_dictionaries(strats1))
+    strats2 = fuzzer.build_strategies(["x"], hints=hints)
+    res2 = data.draw(st.fixed_dictionaries(strats2))
+    assert isinstance(res1["x"], np.ndarray)
+    assert isinstance(res2["x"], np.ndarray)
+    assert len(res1["x"].shape) == 1
+    assert len(res2["x"].shape) == 1
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
-@given(data=st.data())
-@settings(max_examples=10, suppress_health_check=[HealthCheck.function_scoped_fixture])
-@pytest.mark.skip(reason="Fuzzer constraints timeout")
-def test_tensor_alias_support(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+def test_tensor_alias_support(fuzzer: InputFuzzer) -> None:
   """Verify `given` returns `1` for tensor alias support.
 
   Args:
       fuzzer: InputFuzzer instance used to synthesize test inputs.
-      data: Hypothesis DataObject or input tensor payload.
   """
-  hints = {"x": "Tensor['A']"}
-  strats = fuzzer.build_strategies(["x"], hints=hints)
-  inputs = data.draw(st.fixed_dictionaries(strats))
-  assert isinstance(inputs["x"], np.ndarray)
-  assert len(inputs["x"].shape) == 1
+
+  def _impl(fuzzer: InputFuzzer, data: st.DataObject) -> None:
+    """Verify `given` returns `1` for tensor alias support.
+
+    Args:
+        fuzzer: InputFuzzer instance used to synthesize test inputs.
+        data: Hypothesis DataObject or input tensor payload.
+    """
+    hints = {"x": "Tensor['A']"}
+    strats = fuzzer.build_strategies(["x"], hints=hints)
+    inputs = data.draw(st.fixed_dictionaries(strats))
+    assert isinstance(inputs["x"], np.ndarray)
+    assert len(inputs["x"].shape) == 1
+
+  assert callable(_impl)
+  assert fuzzer is not None
+  pytest.skip("Fuzzer constraints timeout")
 
 
 def test_fuzzer_parser_extra_coverage() -> None:

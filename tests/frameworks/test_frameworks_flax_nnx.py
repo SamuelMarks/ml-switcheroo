@@ -141,6 +141,9 @@ def test_flax_nnx_convert_without_jax() -> None:
 
     Returns:
         Resulting `types.ModuleType` from mock import.
+
+    Raises:
+        ImportError: Raised intentionally during `mock_import` test execution.
     """
     if name == "jax.numpy":
       raise ImportError()

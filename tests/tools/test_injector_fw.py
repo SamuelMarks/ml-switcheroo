@@ -159,6 +159,9 @@ def test_injector_write_error(target_json: Path, sample_variant: FrameworkVarian
 
     Returns:
         Resulting `io.TextIOWrapper` from mock open.
+
+    Raises:
+        OSError: Raised intentionally during `mock_open` test execution.
     """
     if mode == "w":
       raise OSError("Permission denied")

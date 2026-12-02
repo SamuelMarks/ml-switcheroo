@@ -17,9 +17,11 @@ from collections.abc import Callable, Mapping
 
 import libcst as cst
 from ml_switcheroo_ir import (
+  ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE,
   CSE_PASS,
   DCE_PASS,
   SHAPE_CONSTANT_PROP_PASS,
+  AcyclicSortedPhase,
   Endo,
   GraphTransformPass,
   LogicalGraph,
@@ -30,6 +32,7 @@ from ml_switcheroo_ir import (
   fixpoint_graph_pass,
 )
 from ml_switcheroo_ir.typeclasses import endo_monoid
+from typing_extensions import override
 
 from ml_switcheroo.config import OptimizationLevel
 from ml_switcheroo.core.bootstrap import ensure_compiler_and_zero_on_path as ensure_compiler_and_zero_on_path
@@ -38,14 +41,14 @@ from ml_switcheroo.core.compiler.compiler_typeclasses import (
   lift_endo_to_conformed_pass,
 )
 from ml_switcheroo.core.compiler.ir import (
-  PassExecutionError,
   canonicalize_compiler_graph,
   rehydrate_compiler_subgraphs,
   run_proven_graph_pass,
 )
 from ml_switcheroo.core.compiler.sharding import ShardingInferencePass, estimate_tensor_memory
 from ml_switcheroo.core.tracer import TraceLogger
-from ml_switcheroo.types import PassName, make_pass_name
+from ml_switcheroo.errors import SwitcherooDomainError
+from ml_switcheroo.types import PassName, parse_pass_name
 
 _PhaseT = typing.TypeVar("_PhaseT")
 
@@ -110,6 +113,27 @@ def build_optimization_endo(
   return graph_endo.mconcat(reversed(ordered))
 
 
+def run_acyclic_canonical_optimize_pipeline(
+  proven: ProvenGraph[AcyclicSortedPhase],
+) -> ProvenGraph[AcyclicSortedPhase]:
+  """Run `ml_switcheroo_ir`'s `ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE` over `ProvenGraph[AcyclicSortedPhase]`.
+
+  When `proven.graph.outputs` is empty, applies shape/constant propagation + CSE without
+  pruning output-less intermediate nodes; otherwise delegates directly to
+  `ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE`.
+
+  Args:
+      proven: Acyclic proven graph witness (or any covariant cumulative subtype).
+
+  Returns:
+      Optimized `ProvenGraph[AcyclicSortedPhase]` in canonical normal form.
+  """
+  if proven.frozen_graph.outputs:
+    return ACYCLIC_CANONICAL_OPTIMIZE_PIPELINE(proven)
+  res = run_proven_graph_pass(proven, compose_passes(SHAPE_CONSTANT_PROP_PASS, CSE_PASS))
+  return res.value if isinstance(res, Ok) else proven
+
+
 def _sync_graph_with_pure_pass(graph: LogicalGraph, pass_fn: GraphTransformPass) -> None:
   """Execute `pass_fn` via `run_proven_graph_pass` (or pure invocation on cyclic graphs) and sync onto `graph`.
 
@@ -118,9 +142,9 @@ def _sync_graph_with_pure_pass(graph: LogicalGraph, pass_fn: GraphTransformPass)
       pass_fn: Pure `GraphTransformPass` witness.
   """
   canon_in = canonicalize_compiler_graph(graph)
-  proven_in: ProvenGraph[str] = ProvenGraph(graph=canon_in, ordered_nodes=tuple(canon_in.nodes.values()))
+  proven_in: ProvenGraph[str] = ProvenGraph.mint(canon_in, ordered_nodes=tuple(canon_in.nodes.values()))
   res = run_proven_graph_pass(proven_in, pass_fn)
-  updated = res.value.graph if isinstance(res, Ok) else canonicalize_compiler_graph(pass_fn(canon_in))
+  updated = res.value.thaw() if isinstance(res, Ok) else canonicalize_compiler_graph(pass_fn(canon_in))
   graph.replace_nodes(updated.nodes)
   graph.inputs = list(updated.inputs)
   graph.outputs = list(updated.outputs)
@@ -582,7 +606,8 @@ def lift_compiler_pass_endo(pass_name: PassName | str) -> Endo[LogicalGraph]:
   Returns:
       Pure `Endo[LogicalGraph]` suitable for `endo_monoid()` and `conformed_fixpoint_endo_pass`.
   """
-  valid_name = make_pass_name(str(pass_name))
+  parsed = parse_pass_name(str(pass_name))
+  valid_name = parsed.value if isinstance(parsed, Ok) else PassName("anonymous_pass")
 
   def _apply(graph: LogicalGraph) -> LogicalGraph:
     """Apply `valid_name` purely to an isolated rehydrated clone of `graph`.
@@ -612,16 +637,17 @@ def lift_compiler_pass_endo(pass_name: PassName | str) -> Endo[LogicalGraph]:
 
 def lift_compiler_pass_typed(
   pass_name: PassName | str,
-) -> ConformedTypedPass[_PhaseT, _PhaseT, PassExecutionError]:
+) -> ConformedTypedPass[_PhaseT, _PhaseT, SwitcherooDomainError]:
   """Lift a named `ml_switcheroo_compiler.transforms.passes` pass into a phase-preserving `ConformedTypedPass`.
 
   Args:
       pass_name: Validated `PassName` or string identifier of the compiler pass.
 
   Returns:
-      `ConformedTypedPass[_PhaseT, _PhaseT, PassExecutionError]` composable via `.and_then()` and `.to_compile_m()`.
+      `ConformedTypedPass[_PhaseT, _PhaseT, SwitcherooDomainError]` composable via `.and_then()` and `.to_compile_m()`.
   """
-  valid_name = make_pass_name(str(pass_name))
+  parsed = parse_pass_name(str(pass_name))
+  valid_name = parsed.value if isinstance(parsed, Ok) else PassName("anonymous_pass")
   return lift_endo_to_conformed_pass(valid_name, lift_compiler_pass_endo(valid_name))
 
 
@@ -903,6 +929,7 @@ class CSTConstantFolder(cst.CSTTransformer):
       return cst.UnaryOperation(operator=cst.Minus(), expression=cst.Float(str(abs(val))))
     return cst.Float(str(val))
 
+  @override
   def leave_BinaryOperation(
     self,
     original_node: cst.BinaryOperation,
@@ -950,6 +977,7 @@ __all__ = [
   "estimate_graph_telemetry",
   "lift_compiler_pass_endo",
   "lift_compiler_pass_typed",
+  "run_acyclic_canonical_optimize_pipeline",
   "run_algebraic_simplification_passes",
   "run_canonicalization_passes",
   "run_fusion_and_scheduling_passes",

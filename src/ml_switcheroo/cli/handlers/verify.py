@@ -8,6 +8,8 @@ from pathlib import Path
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import load_plugins
+from ml_switcheroo.core.monad import CompileM, interpret_cli_compile_m
+from ml_switcheroo.errors import CliConfigurationFault, SwitcherooDomainError
 from ml_switcheroo.exceptions import MLSwitcherooError
 from ml_switcheroo.semantics.manager import SemanticsManager
 from ml_switcheroo.testing.batch_runner import BatchValidator
@@ -16,18 +18,22 @@ from ml_switcheroo.utils.console import log_error, log_info, log_success, log_wa
 from ml_switcheroo.utils.readme_editor import ReadmeEditor
 
 
-def handle_ci(update_readme: bool, readme_path: Path, json_report: Path | None, repair: bool = False) -> int:
-  """Handle 'ci' command.
+def ci_monadic(
+  update_readme: bool,
+  readme_path: Path,
+  json_report: Path | None,
+  repair: bool = False,
+) -> CompileM[None, int, SwitcherooDomainError]:
+  """Execute CI verification suite inside ``CompileM[None, int, SwitcherooDomainError]``.
 
   Args:
-      update_readme: If True, updates the compatibility matrix in the README.
+      update_readme: If True, updates the compatibility matrix in ``readme_path``.
       readme_path: Path to the README file.
       json_report: Optional path to dump results JSON.
       repair: If True, attempts to automatically relax tolerances for failing tests via bisection.
 
   Returns:
-      int: Exit code (0 on success, 1 on error).
-
+      ``CompileM`` yielding exit code ``0`` or failing with ``CliConfigurationFault``.
   """
   try:
     config = RuntimeConfig.load()
@@ -47,7 +53,6 @@ def handle_ci(update_readme: bool, readme_path: Path, json_report: Path | None, 
 
   results = validator.run_all(verbose=True, manual_test_dir=manual_tests_dir)
 
-  # --- Auto-Repair Logic ---
   if repair:
     log_info("Starting Auto-Repair Bisection for failing operations...")
     bisector = SemanticsBisector(validator.runner)
@@ -88,6 +93,24 @@ def handle_ci(update_readme: bool, readme_path: Path, json_report: Path | None, 
         json.dump(results, f, indent=2, sort_keys=True)
       log_success(f"Verification report saved to [path]{json_report}[/path]")
     except (OSError, TypeError, ValueError, RuntimeError) as e:
-      log_error(f"Failed to save report: {e}")
-      return 1
-  return 0
+      return CompileM.fail(CliConfigurationFault(field_name="json_report", detail=f"Failed to save report: {e}"))
+  return CompileM.pure(0)
+
+
+def handle_ci(update_readme: bool, readme_path: Path, json_report: Path | None, repair: bool = False) -> int:
+  """Handle 'ci' command.
+
+  Args:
+      update_readme: If True, updates the compatibility matrix in the README.
+      readme_path: Path to the README file.
+      json_report: Optional path to dump results JSON.
+      repair: If True, attempts to automatically relax tolerances for failing tests via bisection.
+
+  Returns:
+      int: Exit code (0 on success, 1 on error).
+
+  """
+  return interpret_cli_compile_m(
+    ci_monadic(update_readme=update_readme, readme_path=readme_path, json_report=json_report, repair=repair),
+    error_logger=log_error,
+  )

@@ -4,6 +4,7 @@ import libcst as cst
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.enums import RuntimeTensorOrValue
@@ -34,6 +35,7 @@ class MockStateSemantics(SemanticsManager):
     assert isinstance(linear_variants, dict)
     linear_variants["mlx"] = {"api": "custom.Layer"}
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -65,6 +67,7 @@ class MockStateSemantics(SemanticsManager):
     self._reverse_index[s_api] = (name, op_def)
     self._key_origins[name] = tier.value
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get definition.
 
@@ -76,6 +79,7 @@ class MockStateSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 
@@ -95,6 +99,7 @@ class MockStateSemantics(SemanticsManager):
     target = variants.get(fw)
     return target if isinstance(target, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock is_verified.
 

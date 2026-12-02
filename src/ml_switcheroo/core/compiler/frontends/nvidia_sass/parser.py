@@ -6,8 +6,9 @@ infrastructure to convert NVIDIA SASS assembly text into a Concrete Syntax Tree.
 
 import typing
 
-from lark import Transformer, Tree, v_args
-from lark.lexer import Token
+from lark import Token, Transformer, Tree
+from lark.lexer import Lexer
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -153,6 +154,7 @@ class NvidiaSassLexer(IsaLexer[NvidiaSassToken]):
 
   SPEC: typing.ClassVar[IsaDialectSpec] = NVIDIA_SASS_SPEC
 
+  @override
   def _make_token(self, kind: str, value: str, leading: list[Trivia]) -> NvidiaSassToken:
     """Create a ``NvidiaSassToken`` with attached ``leading`` trivia.
 
@@ -192,6 +194,7 @@ class NvidiaSassTransformer(
   STRIP_COMMENT_TEXT: typing.ClassVar[bool] = True
   HOIST_FIRST_STMT_TRIVIA: typing.ClassVar[bool] = True
 
+  @override
   def _is_statement_node(self, value: IsaChild) -> typing.TypeGuard[NvidiaSassNode]:
     """Check whether ``value`` is a ``NvidiaSassNode``.
 
@@ -203,6 +206,7 @@ class NvidiaSassTransformer(
     """
     return isinstance(value, NvidiaSassNode)
 
+  @override
   def _is_operand_node(self, value: IsaChild) -> typing.TypeGuard[NvidiaSassOperand]:
     """Check whether ``value`` is a ``NvidiaSassOperand``.
 
@@ -214,6 +218,7 @@ class NvidiaSassTransformer(
     """
     return isinstance(value, NvidiaSassOperand)
 
+  @override
   def _create_module(self, statements: list[NvidiaSassNode], leading: list[Trivia]) -> NvidiaSassModule:
     """Construct ``NvidiaSassModule`` with ``statements`` and ``leading`` trivia.
 
@@ -226,6 +231,7 @@ class NvidiaSassTransformer(
     """
     return NvidiaSassModule(statements=statements, leading_trivia=leading)
 
+  @override
   def _create_comment(self, text: str, leading: list[Trivia]) -> NvidiaSassComment:
     """Construct ``NvidiaSassComment`` with ``text`` and ``leading`` trivia.
 
@@ -238,6 +244,7 @@ class NvidiaSassTransformer(
     """
     return NvidiaSassComment(text=text, leading_trivia=leading)
 
+  @override
   def _create_directive(self, name: str, params: list[str], leading: list[Trivia]) -> NvidiaSassDirective:
     """Construct ``NvidiaSassDirective`` with ``name``, ``params``, and ``leading`` trivia.
 
@@ -251,6 +258,7 @@ class NvidiaSassTransformer(
     """
     return NvidiaSassDirective(name=name, params=params, leading_trivia=leading)
 
+  @override
   def _create_label(self, name: str, leading: list[Trivia]) -> NvidiaSassLabel:
     """Construct ``NvidiaSassLabel`` with ``name`` and ``leading`` trivia.
 
@@ -263,6 +271,7 @@ class NvidiaSassTransformer(
     """
     return NvidiaSassLabel(name=name, leading_trivia=leading)
 
+  @override
   def _create_immediate(self, value: int | float, is_hex: bool, leading: list[Trivia]) -> NvidiaSassImmediate:
     """Construct ``NvidiaSassImmediate`` with ``value``, ``is_hex``, and ``leading`` trivia.
 
@@ -276,7 +285,6 @@ class NvidiaSassTransformer(
     """
     return NvidiaSassImmediate(value=value, is_hex=is_hex, leading_trivia=leading)
 
-  @v_args(inline=False)
   def empty_statement(self, children: typing.Sequence[SassChild]) -> None:
     """Discard standalone semicolon empty statements.
 
@@ -288,7 +296,6 @@ class NvidiaSassTransformer(
     """
     return
 
-  @v_args(inline=False)
   def at_string(self, children: list[SassChild]) -> list[SassChild]:
     """Pass through ``@"..."`` directive parameter tokens.
 
@@ -300,7 +307,6 @@ class NvidiaSassTransformer(
     """
     return children
 
-  @v_args(inline=False)
   def instruction(self, children: typing.Sequence[SassChild]) -> NvidiaSassInstruction:
     """Transform an instruction line into a ``NvidiaSassInstruction``.
 
@@ -335,7 +341,6 @@ class NvidiaSassTransformer(
 
     return NvidiaSassInstruction(opcode=opcode, operands=operands, predicate=predicate, leading_trivia=leading)
 
-  @v_args(inline=False)
   def predicate(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform an ``@P0`` / ``@!P0`` instruction guard predicate.
 
@@ -355,7 +360,6 @@ class NvidiaSassTransformer(
         name = str(c.value)
     return NvidiaSassPredicate(name=name, negated=negated, is_guard=True, leading_trivia=leading)
 
-  @v_args(inline=False)
   def mem_bank(self, children: typing.Sequence[SassChild]) -> NvidiaSassMemory:
     """Transform constant bank memory access ``c[0x0][0x4]``.
 
@@ -371,7 +375,6 @@ class NvidiaSassTransformer(
     base_name = _tok_val(children[0])
     return NvidiaSassMemory(base=f"{base_name}[{hex(bank)}]", offset=offset, leading_trivia=leading)
 
-  @v_args(inline=False)
   def mem_bank_single(self, children: typing.Sequence[SassChild]) -> NvidiaSassMemory:
     """Transform single-bracket bank memory access ``c[0x0]``.
 
@@ -386,7 +389,6 @@ class NvidiaSassTransformer(
     base_name = _tok_val(children[0])
     return NvidiaSassMemory(base=f"{base_name}[{hex(bank)}]", offset=None, leading_trivia=leading)
 
-  @v_args(inline=False)
   def mem_reg(self, children: typing.Sequence[SassChild]) -> NvidiaSassMemory:
     """Transform register-indirect memory access ``[R0]``.
 
@@ -420,7 +422,6 @@ class NvidiaSassTransformer(
     base_reg: str | NvidiaSassRegister = base if isinstance(base, NvidiaSassRegister) else str(base)
     return NvidiaSassMemory(base=base_reg, offset=offset, leading_trivia=leading)
 
-  @v_args(inline=False)
   def mem_reg_offset(self, children: typing.Sequence[SassChild]) -> NvidiaSassMemory:
     """Transform register memory access with positive offset ``[R0 + 0x4]``.
 
@@ -432,7 +433,6 @@ class NvidiaSassTransformer(
     """
     return self._mem_reg_with_signed_offset(children, sign=1)
 
-  @v_args(inline=False)
   def mem_reg_neg_offset(self, children: typing.Sequence[SassChild]) -> NvidiaSassMemory:
     """Transform register memory access with negative offset ``[R0 - 0x4]``.
 
@@ -444,7 +444,6 @@ class NvidiaSassTransformer(
     """
     return self._mem_reg_with_signed_offset(children, sign=-1)
 
-  @v_args(inline=False)
   def register(self, children: typing.Sequence[SassChild]) -> NvidiaSassRegister:
     """Transform a SASS register token (supporting ``-`` negation and ``|...|`` abs modifiers).
 
@@ -485,7 +484,6 @@ class NvidiaSassTransformer(
       leading_trivia=_get_trivia(children[0]),
     )
 
-  @v_args(inline=False)
   def pred_at_bang_id(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform an ``@!identifier`` predicate operand.
 
@@ -497,7 +495,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=2, negated=True)
 
-  @v_args(inline=False)
   def pred_at_bang_reg(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform an ``@!register`` predicate operand.
 
@@ -509,7 +506,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=2, negated=True)
 
-  @v_args(inline=False)
   def pred_at_id(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform an ``@identifier`` predicate operand.
 
@@ -521,7 +517,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=1, negated=False)
 
-  @v_args(inline=False)
   def pred_at_reg(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform an ``@register`` predicate operand.
 
@@ -533,7 +528,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=1, negated=False)
 
-  @v_args(inline=False)
   def pred_bang_id(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform a ``!identifier`` predicate operand.
 
@@ -545,7 +539,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=1, negated=True)
 
-  @v_args(inline=False)
   def pred_bang_reg(self, children: typing.Sequence[SassChild]) -> NvidiaSassPredicate:
     """Transform a ``!register`` predicate operand.
 
@@ -557,7 +550,6 @@ class NvidiaSassTransformer(
     """
     return self._operand_predicate(children, name_idx=1, negated=True)
 
-  @v_args(inline=False)
   def immediate(self, children: typing.Sequence[SassChild]) -> NvidiaSassImmediate:
     """Transform a decimal, float, or hexadecimal immediate literal.
 
@@ -569,7 +561,6 @@ class NvidiaSassTransformer(
     """
     return self._parse_immediate(_tok_val(children[0]), leading=_get_trivia(children[0]))
 
-  @v_args(inline=False)
   def identifier(self, children: typing.Sequence[SassChild]) -> NvidiaSassLabel:
     """Transform a branch/symbol identifier operand into ``NvidiaSassLabel``.
 
@@ -591,8 +582,9 @@ class NvidiaSassParser(IsaParser[NvidiaSassModule, NvidiaSassNode]):
   """
 
   SPEC: typing.ClassVar[IsaDialectSpec] = NVIDIA_SASS_SPEC
-  LEXER_CLS: typing.ClassVar[type[NvidiaSassLexer]] = NvidiaSassLexer
+  LEXER_CLS: typing.ClassVar[type[Lexer]] = NvidiaSassLexer
 
+  @override
   def _build_transformer(self) -> Transformer[Token, NvidiaSassNode]:
     """Instantiate ``NvidiaSassTransformer``.
 
@@ -601,6 +593,7 @@ class NvidiaSassParser(IsaParser[NvidiaSassModule, NvidiaSassNode]):
     """
     return NvidiaSassTransformer()
 
+  @override
   def _empty_module(self, statements: list[NvidiaSassNode] | None = None) -> NvidiaSassModule:
     """Construct a ``NvidiaSassModule``.
 
@@ -612,6 +605,7 @@ class NvidiaSassParser(IsaParser[NvidiaSassModule, NvidiaSassNode]):
     """
     return NvidiaSassModule(statements=statements)
 
+  @override
   def _validate_module(self, node: NvidiaSassNode | Tree[Token]) -> tuple[NvidiaSassModule, list[NvidiaSassNode]]:
     """Validate that Lark reduction produced a ``NvidiaSassModule``.
 

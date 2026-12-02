@@ -4,6 +4,7 @@ import typing
 
 import pytest
 from ml_switcheroo_ir.schema.ghost import ParameterKind
+from typing_extensions import override
 
 from ml_switcheroo.core.ghost import GhostInspector, GhostParam, GhostRef
 from ml_switcheroo.enums import InspectionObject, RuntimeTensorOrValue
@@ -51,6 +52,7 @@ def _noop_callback() -> None:
 class _HexAddressStr:
   """Object whose `__str__` contains a simulated `0x...` memory address."""
 
+  @override
   def __repr__(self) -> str:
     """Return address-free repr string.
 
@@ -59,6 +61,7 @@ class _HexAddressStr:
     """
     return "SafeRepr"
 
+  @override
   def __str__(self) -> str:
     """Return string containing `0x` address token.
 
@@ -71,6 +74,7 @@ class _HexAddressStr:
 class _ExplodingStr:
   """Object whose `__str__` raises `RuntimeError`."""
 
+  @override
   def __repr__(self) -> str:
     """Return address-free repr string.
 
@@ -79,6 +83,7 @@ class _ExplodingStr:
     """
     return "SafeRepr"
 
+  @override
   def __str__(self) -> str:
     """Raise `RuntimeError` during stringification.
 
@@ -199,6 +204,7 @@ def test_ghost_inspector_sanitization_and_c_extension_fallbacks(monkeypatch: pyt
   class _NamelessAnnotation:
     """Annotation instance without `__name__`."""
 
+    @override
     def __str__(self) -> str:
       """Return string representation `'CustomAnno'`.
 

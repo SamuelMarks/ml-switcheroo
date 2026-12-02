@@ -9,42 +9,21 @@ import importlib
 import inspect
 import logging
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
+from ml_ecosystem_snapshots.grounding.engine import compute_levenshtein
 from ml_switcheroo_ir import Err, Ok, Result
 
 from ml_switcheroo.enums import InspectedSymbol
 from ml_switcheroo.exceptions import SwitcherooError
 
+if TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
+
 
 class DiscoveryError(SwitcherooError):
   """Domain error returned when live framework module discovery or import fails."""
-
-
-try:
-  from ml_ecosystem_snapshots.grounding.engine import compute_levenshtein
-except ImportError:
-
-  def compute_levenshtein(s1: str, s2: str) -> int:
-    """Compute edit distance fallback.
-
-    Args:
-        s1: First string.
-        s2: Second string.
-
-    Returns:
-        Integer edit distance.
-    """
-    if len(s1) < len(s2):
-      return int(compute_levenshtein(s2, s1))
-    if len(s2) == 0:
-      return len(s1)
-    prev = list(range(len(s2) + 1))
-    for i, c1 in enumerate(s1):
-      curr = [i + 1]
-      for j, c2 in enumerate(s2):
-        curr.append(min(prev[j + 1] + 1, curr[j] + 1, prev[j] + (c1 != c2)))
-      prev = curr
-    return prev[-1]
 
 
 logger = logging.getLogger(__name__)
@@ -238,3 +217,48 @@ class ConsensusEngine:
         processed_tokens.add(match)
 
     return clusters
+
+  def ingest_framework_monadic(
+    self,
+    fw: str,
+  ) -> "CompileM[None, Mapping[str, tuple[str, ...]], SwitcherooDomainError]":
+    """Import and scan ``fw`` inside ``CompileM[None, Mapping[str, tuple[str, ...]], SwitcherooDomainError]``.
+
+    Args:
+        fw: Framework module path to import and scan.
+
+    Returns:
+        ``CompileM`` yielding immutable vocabulary mapping or ``SemanticLookupFault``.
+    """
+    from ml_switcheroo.core.monad import CompileM
+    from ml_switcheroo.errors import SemanticLookupFault
+
+    res = self.try_ingest_framework(fw)
+    if isinstance(res, Err):
+      return CompileM.fail(SemanticLookupFault(op_or_api=fw, framework=fw, detail=str(res.error)))
+    return CompileM.pure(res.value)
+
+  def discover_clusters_monadic(
+    self,
+    threshold: float = 0.8,
+  ) -> "CompileM[None, dict[str, list[str]], SwitcherooDomainError]":
+    """Ingest configured frameworks and cluster candidate standards inside ``CompileM``.
+
+    Args:
+        threshold: Minimum similarity threshold in ``[0.0, 1.0]``.
+
+    Returns:
+        ``CompileM[None, dict[str, list[str]], SwitcherooDomainError]`` emitting warning diagnostics on missing modules.
+    """
+    from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
+    from ml_switcheroo.core.monad import CompileM, DiagnosticLog
+
+    warns: list[Diagnostic] = []
+    for fw in self.frameworks:
+      res = self.try_ingest_framework(fw)
+      if isinstance(res, Err):
+        warns.append(Diagnostic(code="DISCOVERY_SKIP", severity=DiagnosticSeverity.WARNING, message=str(res.error)))
+      else:
+        for norm, paths in res.value.items():
+          self.vocabulary.setdefault(norm, []).extend(paths)
+    return CompileM.lift_result(Ok(self.cluster(threshold=threshold)), log=DiagnosticLog(diagnostics=tuple(warns)))

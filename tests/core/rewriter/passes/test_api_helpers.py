@@ -5,6 +5,7 @@ import typing
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext
@@ -41,6 +42,7 @@ class MockSemantics(SemanticsManager):
     self.framework_configs = configs
     self._key_origins = {}
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock implementation of get definition.
 
@@ -52,6 +54,7 @@ class MockSemantics(SemanticsManager):
     """
     return self.defs.get(name)
 
+  @override
   def is_verified(self, name: str) -> bool:
     """Mock implementation of is verified.
 
@@ -64,6 +67,7 @@ class MockSemantics(SemanticsManager):
     raw = self.defs.get(name, ("", {"verified": True}))[1].get("verified", True)
     return bool(raw)
 
+  @override
   def resolve_variant(self, abstract_id: str, target: str) -> dict[str, JsonValue] | None:
     """Mock implementation of resolve variant.
 
@@ -80,6 +84,7 @@ class MockSemantics(SemanticsManager):
     val = variants.get(target)
     return val if isinstance(val, dict) else None
 
+  @override
   def get_framework_config(self, target: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 
@@ -100,6 +105,7 @@ class MockHookContext(HookContext):
     super().__init__(semantics=None, config=RuntimeConfig())
     self.stmts: list[RuntimeTensorOrValue] = []
 
+  @override
   def inject_preamble(self, s: str) -> None:
     """Record injected preamble line into `self.stmts`.
 
@@ -110,15 +116,22 @@ class MockHookContext(HookContext):
 
 
 class MockContext(RewriterContext):
-  """Test double `MockContext` subclassing `RewriterContext` for API helpers tests."""
+  """Test double `MockContext` subclassing `RewriterContext` for API helpers tests.
 
-  hook_context: MockHookContext
+  Attributes:
+      hook_context: Overridden `HookContext` instance.
+      mock_hook: Typed `MockHookContext` handle for test assertions.
+  """
+
+  hook_context: HookContext
+  mock_hook: MockHookContext
 
   def __init__(self) -> None:
     """Initialize `MockContext` with numpy alias mapping and `MockHookContext`."""
     super().__init__(semantics=SemanticsManager.empty(), config=RuntimeConfig())
     self.alias_map = {"np": "numpy"}
-    self.hook_context = MockHookContext()
+    self.mock_hook = MockHookContext()
+    self.hook_context = self.mock_hook
 
 
 def MockConfig() -> RuntimeConfig:
@@ -131,9 +144,13 @@ def MockConfig() -> RuntimeConfig:
 
 
 class _MutableHelperState(ApiPassState):
-  """Mutable `ApiPassState` subclass allowing property overrides in isolated `MappingResolver` tests."""
+  """Mutable `ApiPassState` subclass allowing property overrides in isolated `MappingResolver` tests.
 
-  context: MockContext
+  Attributes:
+      context: Active `RewriterContext` instance.
+  """
+
+  context: RewriterContext
 
   def __init__(
     self,
@@ -163,6 +180,7 @@ class _MutableHelperState(ApiPassState):
     self.failures: list[str] = []
 
   @property
+  @override
   def semantics(self) -> MockSemantics:
     """Return overridden semantics instance.
 
@@ -171,16 +189,8 @@ class _MutableHelperState(ApiPassState):
     """
     return self._semantics_override
 
-  @semantics.setter
-  def semantics(self, val: MockSemantics) -> None:
-    """Update overridden semantics instance.
-
-    Args:
-        val: Replacement `MockSemantics` instance.
-    """
-    self._semantics_override = val
-
   @property
+  @override
   def config(self) -> RuntimeConfig:
     """Return overridden runtime configuration.
 
@@ -189,16 +199,8 @@ class _MutableHelperState(ApiPassState):
     """
     return self._config_override
 
-  @config.setter
-  def config(self, val: RuntimeConfig) -> None:
-    """Update overridden runtime configuration.
-
-    Args:
-        val: Replacement `RuntimeConfig` instance.
-    """
-    self._config_override = val
-
   @property
+  @override
   def source_framework(self) -> str:
     """Return mutable source framework identifier.
 
@@ -207,16 +209,8 @@ class _MutableHelperState(ApiPassState):
     """
     return self._source_fw
 
-  @source_framework.setter
-  def source_framework(self, val: str) -> None:
-    """Update mutable source framework identifier.
-
-    Args:
-        val: Replacement source framework string.
-    """
-    self._source_fw = val
-
   @property
+  @override
   def target_framework(self) -> str:
     """Return mutable target framework identifier.
 
@@ -225,16 +219,8 @@ class _MutableHelperState(ApiPassState):
     """
     return self._target_fw
 
-  @target_framework.setter
-  def target_framework(self, val: str) -> None:
-    """Update mutable target framework identifier.
-
-    Args:
-        val: Replacement target framework string.
-    """
-    self._target_fw = val
-
   @property
+  @override
   def strict_mode(self) -> bool:
     """Return mutable strict mode flag.
 
@@ -243,15 +229,7 @@ class _MutableHelperState(ApiPassState):
     """
     return self._strict_flag
 
-  @strict_mode.setter
-  def strict_mode(self, val: bool) -> None:
-    """Update mutable strict mode flag.
-
-    Args:
-        val: Replacement strict mode flag.
-    """
-    self._strict_flag = val
-
+  @override
   def report_failure(self, msg: str) -> None:
     """Record ``msg`` into ``self.failures``.
 
@@ -266,8 +244,9 @@ class MockHelper:
 
   def __init__(self) -> None:
     """Initialize ``MockHelper`` with ``_MutableHelperState`` and ``MappingResolver``."""
+    self._mock_ctx = MockContext()
     self._state = _MutableHelperState(
-      context=MockContext(),
+      context=self._mock_ctx,
       semantics=MockSemantics(
         {
           "numpy.add": ("numpy.add", {"verified": True, "variants": {"jax": {"api": "jnp.add"}}}),
@@ -290,7 +269,7 @@ class MockHelper:
     Returns:
         Bound ``MockContext``.
     """
-    return self._state.context
+    return self._mock_ctx
 
   @property
   def semantics(self) -> MockSemantics:
@@ -308,7 +287,7 @@ class MockHelper:
     Args:
         val: Replacement ``MockSemantics``.
     """
-    self._state.semantics = val
+    self._state._semantics_override = val
 
   @property
   def config(self) -> RuntimeConfig:
@@ -326,7 +305,7 @@ class MockHelper:
     Args:
         val: Replacement ``RuntimeConfig``.
     """
-    self._state.config = val
+    self._state._config_override = val
 
   @property
   def target_framework(self) -> str:
@@ -344,7 +323,7 @@ class MockHelper:
     Args:
         val: Replacement target framework identifier.
     """
-    self._state.target_framework = val
+    self._state._target_fw = val
 
   @property
   def source_framework(self) -> str:
@@ -362,7 +341,7 @@ class MockHelper:
     Args:
         val: Replacement source framework identifier.
     """
-    self._state.source_framework = val
+    self._state._source_fw = val
 
   @property
   def strict_mode(self) -> bool:
@@ -380,7 +359,7 @@ class MockHelper:
     Args:
         val: Replacement strict mode flag.
     """
-    self._state.strict_mode = val
+    self._state._strict_flag = val
 
   @property
   def _known_module_bases(self) -> set[str] | None:
@@ -649,7 +628,7 @@ def test_handle_variant_imports() -> None:
   helper = MockHelper()
   variant = {"required_imports": ["import os", "sys", {"module": "math", "alias": "m"}, {"module": "json"}]}
   helper._handle_variant_imports(variant)
-  stmts = helper.context.hook_context.stmts
+  stmts = helper.context.mock_hook.stmts
   assert stmts[0] == "import os"
   assert stmts[1] == "import sys"
   assert stmts[2] == "import math as m"
@@ -838,7 +817,7 @@ def test_api_helpers_branch_coverage_extensions(monkeypatch: pytest.MonkeyPatch)
 
   # 5. 268->277, 271->277, 277->260: _handle_variant_imports dict/non-dict variants
   helper._handle_variant_imports({"required_imports": [{"module": None}, {"module": "os"}, 12345]})
-  assert "import os" in helper.context.hook_context.stmts
+  assert "import os" in helper.context.mock_hook.stmts
 
   # 6. 353->352: check_version_constraints with leading delimiter causing empty token
   helper.semantics.framework_configs["jax"]["version"] = ".1.0"

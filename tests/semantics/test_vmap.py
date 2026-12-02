@@ -2,6 +2,7 @@
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -33,6 +34,7 @@ class MockVmapSemantics(SemanticsManager):
     self._reverse_index["torch.vmap"] = ("vmap", vmap_def)
     self._reverse_index["jax.vmap"] = ("vmap", vmap_def)
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Mock implementation of get all rng methods.
 
@@ -41,6 +43,7 @@ class MockVmapSemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Mock implementation of get import map.
 
@@ -52,6 +55,7 @@ class MockVmapSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Mock implementation of get framework configuration.
 

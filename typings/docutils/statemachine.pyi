@@ -1,6 +1,6 @@
-"""Type stubs for docutils.statemachine."""
+"""Strict type stubs for `docutils.statemachine`."""
 
-from typing import Sequence
+from collections.abc import Sequence
 
 class StringList:
   """Docutils line-numbered string sequence."""
@@ -10,4 +10,13 @@ class StringList:
     initlist: Sequence[str] | None = ...,
     source: str | None = ...,
   ) -> None:
-    """Initialize StringList."""
+    """Initialize `StringList`.
+
+    Args:
+        initlist: Optional initial sequence of line strings.
+        source: Optional origin path or label string.
+    """
+
+__all__ = [
+  "StringList",
+]

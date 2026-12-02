@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import embedding_softmax
+from typing_extensions import override
 
 
 class EmbeddingModel(base_layer.BaseLayer):
@@ -11,6 +12,7 @@ class EmbeddingModel(base_layer.BaseLayer):
   num_embeddings = 0
   embedding_dim = 0
 
+  @override
   def setup(self) -> None:
     """Execute `create_child` to support setup in PaxML tests."""
     self.create_child(

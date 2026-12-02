@@ -5,6 +5,11 @@ scripts supporting all CLI subcommands, flags, and framework choices.
 """
 
 import sys
+import typing
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import SwitcherooDomainError
 
 _COMMANDS: list[str] = [
   "convert",
@@ -157,6 +162,33 @@ def generate_fish_completion() -> str:
   return chr(10).join(lines)
 
 
+def completion_monadic(shell: str) -> "CompileM[None, str, SwitcherooDomainError]":
+  """Resolve shell completion script inside ``CompileM[None, str, SwitcherooDomainError]``.
+
+  Args:
+      shell: Target shell identifier (``'bash'``, ``'zsh'``, or ``'fish'``).
+
+  Returns:
+      ``CompileM`` yielding completion script string or failing with ``CliConfigurationFault``.
+  """
+  from ml_switcheroo.core.monad import CompileM
+  from ml_switcheroo.errors import CliConfigurationFault
+
+  clean_shell = shell.lower().strip()
+  if clean_shell == "bash":
+    return CompileM.pure(generate_bash_completion())
+  if clean_shell == "zsh":
+    return CompileM.pure(generate_zsh_completion())
+  if clean_shell == "fish":
+    return CompileM.pure(generate_fish_completion())
+  return CompileM.fail(
+    CliConfigurationFault(
+      field_name="shell",
+      detail=f"Unsupported shell '{shell}'. Supported shells: bash, zsh, fish",
+    )
+  )
+
+
 def handle_completion(shell: str) -> int:
   """Handle the 'completion' CLI command.
 
@@ -166,15 +198,30 @@ def handle_completion(shell: str) -> int:
   Returns:
       int: 0 on success, 1 on invalid shell choice.
   """
-  clean_shell = shell.lower().strip()
-  if clean_shell == "bash":
-    sys.stdout.write(generate_bash_completion())
+  from ml_switcheroo.core.monad import interpret_cli_compile_m
+
+  def _write_stdout(script: str) -> int:
+    """Write ``script`` to ``sys.stdout`` and return exit code ``0``.
+
+    Args:
+        script: Rendered shell completion script.
+
+    Returns:
+        Exit code ``0``.
+    """
+    sys.stdout.write(script)
     return 0
-  if clean_shell == "zsh":
-    sys.stdout.write(generate_zsh_completion())
-    return 0
-  if clean_shell == "fish":
-    sys.stdout.write(generate_fish_completion())
-    return 0
-  sys.stderr.write(f"Unsupported shell '{shell}'. Supported shells: bash, zsh, fish" + chr(10))
-  return 1
+
+  return interpret_cli_compile_m(
+    completion_monadic(shell).map(_write_stdout),
+    error_logger=lambda msg: _write_stderr_line(msg),
+  )
+
+
+def _write_stderr_line(msg: str) -> None:
+  """Write ``msg`` with trailing newline to ``sys.stderr``.
+
+  Args:
+      msg: Formatted error line.
+  """
+  sys.stderr.write(msg + chr(10))

@@ -5,6 +5,7 @@ from __future__ import annotations
 import libcst as cst
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.escape_hatch import EscapeHatch
@@ -25,6 +26,7 @@ class MockSemantics(SemanticsManager):
     }
     self.import_data: dict[str, RuntimeTensorOrValue] = {}
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Resolve concrete source call names containing 'bad' or 'good'.
 
@@ -40,6 +42,7 @@ class MockSemantics(SemanticsManager):
       return ("good", self.data["good"])
     return None
 
+  @override
   def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
     """Return the variant dictionary for ``(abstract_id, target_framework)`` if present.
 
@@ -58,6 +61,7 @@ class MockSemantics(SemanticsManager):
         return var
     return None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mark all operations as verified for bubbling tests.
 

@@ -3,6 +3,7 @@
 import jax.numpy as jnp
 from praxis import base_layer
 from praxis.layers import attentions, linears, normalizations
+from typing_extensions import override
 
 
 class TransformerBlock(base_layer.BaseLayer):
@@ -13,6 +14,7 @@ class TransformerBlock(base_layer.BaseLayer):
   ff_dim = 256
   dropout_rate = 0.1
 
+  @override
   def setup(self) -> None:
     """Create Praxis attention, layer norm, and feed-forward child layers."""
     self.create_child(

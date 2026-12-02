@@ -6,6 +6,7 @@ codebase to be analyzed *before* transformation commits to determine imports.
 
 import libcst as cst
 import pydantic
+from typing_extensions import override
 
 from ml_switcheroo.core.scanners import SimpleNameScanner, get_full_name
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -114,6 +115,7 @@ class _QualNameScanner(cst.CSTVisitor):
     self.target_path = target_path
     self.found = False
 
+  @override
   def visit_Attribute(self, node: cst.Attribute) -> None:
     """Inspect a CST Attribute node to check if its full qualified name matches ``target_path``.
 
@@ -129,6 +131,7 @@ class _QualNameScanner(cst.CSTVisitor):
     except (AttributeError, TypeError, ValueError):
       pass
 
+  @override
   def visit_Name(self, node: cst.Name) -> None:
     """Inspect a CST Name node to check if its identifier matches ``target_path``.
 

@@ -1,5 +1,7 @@
 """Test suite for nvidia sass backend printer."""
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backends.nvidia_sass.printer import NvidiaSassPrinter
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -14,6 +16,7 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
 class MockNvidiaSassNode(NvidiaSassNode):
   """Fallback `NvidiaSassNode` test stub exercising `__str__` emission."""
 
+  @override
   def to_text(self) -> str:
     """Render textual form of the mock node.
 
@@ -22,6 +25,7 @@ class MockNvidiaSassNode(NvidiaSassNode):
     """
     return "MockNode"
 
+  @override
   def __str__(self) -> str:
     """Render fallback string form of the mock node.
 

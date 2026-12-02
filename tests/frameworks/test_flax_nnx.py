@@ -180,6 +180,9 @@ def test_flax_nnx_convert_logic(monkeypatch: pytest.MonkeyPatch) -> None:
 
       Returns:
           Resulting `str` from array.
+
+      Raises:
+          RuntimeError: Raised intentionally during `array` test execution.
       """
       if x == [1, 2]:
         return "jnp_array"

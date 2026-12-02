@@ -15,6 +15,7 @@ from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.enums import LiveRuntimeValue
 from ml_switcheroo.frameworks.base import (
@@ -102,6 +103,7 @@ class JaxCoreAdapter(JAXStackMixin):
       checkpoint=self,
       harness=self,
       wiring=self,
+      dialect_contract=self.dialect_contract,
     )
 
   @property
@@ -241,6 +243,7 @@ class JaxCoreAdapter(JAXStackMixin):
     )
 
   @property
+  @override
   def rng_seed_methods(self) -> list[str]:
     """JAX does not use global seeding methods in the imperative sense.
 
@@ -387,6 +390,7 @@ import optax
 optimizer = optax.adam(learning_rate=0.01)""",
     }
 
+  @override
   def get_doc_url(self, api_name: str) -> str | None:
     """Generate JAX core documentation URL.
 

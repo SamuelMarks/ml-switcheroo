@@ -4,12 +4,12 @@ import mlx.core as mx
 import mlx.nn as nn
 
 
-def gelu_activation(x: mx.array, approximate: mx.array = "none") -> mx.array:
+def gelu_activation(x: mx.array, approximate: str = "none") -> mx.array:
   """Execute `nn.gelu` to support gelu activation in MLX tests.
 
   Args:
       x: Primary input tensor or array operand.
-      approximate: Input `approximate` parameter value (`mx.array`).
+      approximate: Input `approximate` parameter value (`str`).
 
   Returns:
       Resulting `mx.array` from gelu activation.

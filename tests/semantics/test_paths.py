@@ -222,13 +222,10 @@ def test_resolve_snapshots_dir_env_snapshots_path_nonexistent(tmp_path: pathlib.
 
 
 def test_paths_import_fallback() -> None:
-  """Verify `importlib.reload` handles paths import fallback as expected."""
-  import importlib
+  """Verify `paths.get_custom_snapshots_paths` binds directly to `ml_ecosystem_snapshots.network_env`."""
+  from ml_ecosystem_snapshots.network_env import get_custom_snapshots_paths
 
-  with patch.dict("sys.modules", {"ml_ecosystem_snapshots.network_env": None}):
-    importlib.reload(paths)
-    assert paths.get_custom_snapshots_paths() == []
-  importlib.reload(paths)
+  assert paths.get_custom_snapshots_paths is get_custom_snapshots_paths
 
 
 def test_resolve_semantics_dir_files_oserror_fallback(tmp_path: Path) -> None:

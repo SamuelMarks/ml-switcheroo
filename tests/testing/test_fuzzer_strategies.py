@@ -22,8 +22,6 @@ def _draw_one(strategy: st.SearchStrategy[_T]) -> _T:
   """
   samples: list[_T] = []
 
-  @given(val=strategy)
-  @settings(max_examples=1, database=None)
   def _collect(val: _T) -> None:
     """Append one sampled value from Hypothesis.
 
@@ -32,7 +30,7 @@ def _draw_one(strategy: st.SearchStrategy[_T]) -> _T:
     """
     samples.append(val)
 
-  _collect()
+  settings(max_examples=1, database=None)(given(val=strategy)(_collect))()
   return samples[0]
 
 

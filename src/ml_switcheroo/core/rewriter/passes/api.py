@@ -12,6 +12,7 @@ import typing
 
 import libcst as cst
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
@@ -33,6 +34,7 @@ if typing.TYPE_CHECKING:
 class ApiPass(RewriterPass):
   """Transformation pass for rewiring API usage across frameworks."""
 
+  @override
   def transform(self, module: cst.Module, context: RewriterContext) -> cst.Module:
     """Execute the API transformation pass over ``module``.
 
@@ -412,6 +414,7 @@ class ApiTransformer(cst.CSTTransformer):
 
   # --- CST Visitor & Transformer Hooks ---
 
+  @override
   def leave_Assign(self, original_node: cst.Assign, updated_node: cst.Assign) -> cst.Assign:
     """Delegate ``cst.Assign`` rewriting to ``self.attr_handler``.
 
@@ -424,6 +427,7 @@ class ApiTransformer(cst.CSTTransformer):
     """
     return self.attr_handler.rewrite_assign(original_node, updated_node)
 
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Delegate ``cst.Attribute`` rewriting to ``self.attr_handler``.
 
@@ -436,6 +440,7 @@ class ApiTransformer(cst.CSTTransformer):
     """
     return self.attr_handler.rewrite_attribute(original_node, updated_node)
 
+  @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
     """Delegate ``cst.Call`` rewriting to ``self.call_handler``.
 
@@ -448,6 +453,7 @@ class ApiTransformer(cst.CSTTransformer):
     """
     return self.call_handler.rewrite_call(original_node, updated_node)
 
+  @override
   def leave_Module(self, original_node: cst.Module, updated_node: cst.Module) -> cst.Module:
     """Flush accumulated module-level preamble statements onto ``updated_node``.
 
@@ -480,6 +486,7 @@ class ApiTransformer(cst.CSTTransformer):
 
     return updated_node.with_changes(body=new_stmts + list(updated_node.body))
 
+  @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
     """Enter class lexical scope via `Reader.local` (`push_lexical_env`) and detect `Module` subclasses.
 
@@ -514,6 +521,7 @@ class ApiTransformer(cst.CSTTransformer):
     )
     return True
 
+  @override
   def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
     """Pop class lexical scope symmetrically, restoring outer `in_module_class` and `enclosing_class_name`.
 
@@ -528,6 +536,7 @@ class ApiTransformer(cst.CSTTransformer):
     self.context.pop_lexical_env()
     return updated_node
 
+  @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
     """Push function lexical scope and ``SignatureContext`` frame via `push_lexical_env`.
 
@@ -556,6 +565,7 @@ class ApiTransformer(cst.CSTTransformer):
     )
     return True
 
+  @override
   def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
     """Pop function scope and apply pending signature argument and preamble injections.
 
@@ -578,6 +588,7 @@ class ApiTransformer(cst.CSTTransformer):
 
     return updated_node
 
+  @override
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
     """Push an isolated per-statement diagnostic scope.
 
@@ -591,6 +602,7 @@ class ApiTransformer(cst.CSTTransformer):
     self.context.enter_statement_scope()
     return True
 
+  @override
   def leave_SimpleStatementLine(
     self,
     original_node: cst.SimpleStatementLine,
@@ -616,6 +628,7 @@ class ApiTransformer(cst.CSTTransformer):
 
     return updated_node
 
+  @override
   def visit_Import(self, node: cst.Import) -> bool | None:
     """Record ``import`` aliases in ``self.context.alias_map``.
 
@@ -637,6 +650,7 @@ class ApiTransformer(cst.CSTTransformer):
         self.context.alias_map[root] = root
     return False
 
+  @override
   def visit_ImportFrom(self, node: cst.ImportFrom) -> bool | None:
     """Record ``from ... import ...`` aliases in ``self.context.alias_map``.
 

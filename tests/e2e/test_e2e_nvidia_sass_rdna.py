@@ -1,6 +1,7 @@
 """Test suite for the e2e Sass and Rdna ODL targets."""
 
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.ir import LogicalGraph
 from ml_switcheroo.semantics.manager import SemanticsManager
@@ -38,6 +39,7 @@ def test_nvidia_sass_roundtrip_new_macros() -> None:
       """Initialize empty semantics manager without disk hydration."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Gets a mock definition.
 
@@ -49,6 +51,7 @@ def test_nvidia_sass_roundtrip_new_macros() -> None:
       """
       return (api_name, {})
 
+    @override
     def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
       """Resolves a mock variant.
 
@@ -137,6 +140,7 @@ def test_direct_rdna_sass_bidirectional_pivot() -> None:
       """Initialize empty semantics manager without disk hydration."""
       super().__init__(load_defaults=False)
 
+    @override
     def get_definition(self, api_name: str) -> tuple[str, dict[str, JsonValue]] | None:
       """Return definition for operation kind.
 
@@ -148,6 +152,7 @@ def test_direct_rdna_sass_bidirectional_pivot() -> None:
       """
       return (api_name, {})
 
+    @override
     def resolve_variant(self, abstract_id: str, target_framework: str) -> dict[str, JsonValue] | None:
       """Resolve variant for framework.
 

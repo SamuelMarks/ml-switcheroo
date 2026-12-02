@@ -2,6 +2,7 @@
 
 import libcst as cst
 from libcst._nodes.internal import CodegenState
+from typing_extensions import override
 
 from ml_switcheroo.utils.visualizer import MermaidGenerator
 
@@ -86,14 +87,19 @@ def test_visualizer_exceptions() -> None:
   class BadNode(cst.CSTNode):
     """Test double `BadNode` used in visualizer tests."""
 
+    @override
     def _codegen_impl(self, state: CodegenState) -> None:
       """Execute `RuntimeError` to support codegen impl in visualizer tests.
 
       Args:
           state: Input `state` parameter value (`CodegenState`).
+
+      Raises:
+          RuntimeError: Raised intentionally during `_codegen_impl` test execution.
       """
       raise RuntimeError("fail")
 
+    @override
     def _visit_and_replace_children(self, v: cst.CSTVisitorT) -> "BadNode":
       """Execute `_visit_and_replace_children` on `BadNode` for visualizer tests.
 

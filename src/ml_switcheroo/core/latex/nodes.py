@@ -13,11 +13,19 @@ Classes match the DSL macros:
     - ``ReturnNode``     -> ``\\Return``
 """
 
+import typing
 from abc import ABC
 
 import pydantic
+from ml_switcheroo_ir import EndoRewrite, RecursiveFold
+from typing_extensions import override
 
-from ml_switcheroo.core.cst.base import CstFieldValue, TriviaInput
+from ml_switcheroo.core.cst.base import (
+  CstFieldValue,
+  TriviaInput,
+  canonicalize_cst_trivia,
+  make_cst_endo_rewrite,
+)
 from ml_switcheroo.core.markup.cst import MarkupNode
 from ml_switcheroo.utils.formatting import StructuredFormatter, escape_latex
 
@@ -43,6 +51,7 @@ class LatexNode(MarkupNode, ABC):
     """
     super().__init__(leading_trivia=leading_trivia, trailing_trivia=trailing_trivia, **kwargs)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Serialize the node object back into its LaTeX macro representation with indentation.
 
@@ -77,6 +86,7 @@ class TextNode(LatexNode):
     """
     super().__init__(content=content)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit raw text.
 
@@ -120,6 +130,7 @@ class MacroNode(LatexNode):
       options=options if options is not None else [],
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the macro.
 
@@ -165,6 +176,7 @@ class EnvironmentNode(LatexNode):
       children=children if children is not None else [],
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Render the environment.
 
@@ -221,6 +233,7 @@ class MemoryNode(LatexNode):
       config=config if config is not None else {},
     )
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render to ``\\Attribute`` macro.
 
@@ -261,6 +274,7 @@ class InputNode(LatexNode):
     """
     super().__init__(name=name, shape=shape)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render to ``\\Input`` macro.
 
@@ -308,6 +322,7 @@ class ComputeNode(LatexNode):
     """
     super().__init__(node_id=node_id, op_type=op_type, args=args, shape=shape)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render to ``\\Op`` macro.
 
@@ -357,6 +372,7 @@ class StateOpNode(LatexNode):
     """
     super().__init__(node_id=node_id, attribute_id=attribute_id, args=args, shape=shape)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render to ``\\StateOp`` macro.
 
@@ -394,6 +410,7 @@ class ReturnNode(LatexNode):
     """
     super().__init__(target_id=target_id)
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render to ``\\Return`` macro.
 
@@ -421,6 +438,7 @@ class DocumentNode(LatexNode):
     """
     super().__init__(children=children if children is not None else [])
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     """Emit the sequence of document nodes.
 
@@ -454,6 +472,7 @@ class ModelContainer(LatexNode):
     """
     super().__init__(name=name, children=children if children is not None else [])
 
+  @override
   def emit(self, indent_level: int = 0) -> str:
     r"""Render the full ``\\begin{DefModel}...\\end{DefModel}`` block.
 
@@ -465,3 +484,21 @@ class ModelContainer(LatexNode):
     """
     safe_name = escape_latex(self.name)
     return EnvironmentNode("DefModel", [safe_name], self.children).emit(indent_level)
+
+
+LATEX_NODE_ENDO_REWRITE: EndoRewrite[LatexNode] = make_cst_endo_rewrite(LatexNode)
+LATEX_NODE_RENDER_FOLD: RecursiveFold[LatexNode, str] = RecursiveFold(fold_step=lambda curr, _recurse: curr.to_latex())
+
+_LatexT = typing.TypeVar("_LatexT", bound=LatexNode)
+
+
+def canonicalize_latex_tree(node: _LatexT) -> _LatexT:
+  """Canonicalize a ``LatexNode`` subtree by stripping trivia via ``EndoRewrite.bottom_up``.
+
+  Args:
+      node: Root ``LatexNode`` subtree.
+
+  Returns:
+      Trivia-canonicalized ``_LatexT``.
+  """
+  return canonicalize_cst_trivia(node)

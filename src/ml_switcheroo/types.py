@@ -1,24 +1,181 @@
-"""Zero-Cost Domain NewTypes and Smart Constructors for ml-switcheroo.
+"""Validated Nominal Domain NewTypes and Pure Smart Constructors for ml-switcheroo.
 
-Defines phantom-like nominal string identifiers (`FrameworkKey`, `AbstractOpId`,
-`QualifiedApiPath`, `NodeId`, `PluginName`, `CompilerBackendKey`, and `PassName`)
-and validated smart constructors to prevent primitive-obsession bugs across
-compiler, semantics, and plugin layers.
+Unifies nominal identifier types across the three upstream algebraic foundations:
+- `ml_switcheroo_ir.identifiers`: `NodeId`, `OpName`, `DialectDomain` (`DomainName`),
+  `SsaValueName`, `MeshAxisName` (`Result[IdentifierParseError, ...]`)
+- `ml_ecosystem_snapshots.identifiers`: `FrameworkId`, `ApiPath`, `CategoryName`,
+  `Sha256Hex`, `SnapshotVersion`, `SymbolPath` (`Result[IdentifierValidationFault, ...]`)
+- Native `ml-switcheroo` identifiers: `AbstractOpId`, `PluginName`, `CompilerBackendKey`,
+  `PassName` (`Result[IdentifierParseError, ...]`)
+without raising exceptions inside pure compilation or validation pipelines.
 """
 
 from __future__ import annotations
 
 import typing
+from collections.abc import Callable
 
-from ml_switcheroo.exceptions import ConfigurationError
+from ml_ecosystem_snapshots.identifiers import (
+  API_PATH_EQ as API_PATH_EQ,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  API_PATH_HASH as API_PATH_HASH,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  API_PATH_ORD as API_PATH_ORD,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  FRAMEWORK_ID_EQ as FRAMEWORK_ID_EQ,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  FRAMEWORK_ID_HASH as FRAMEWORK_ID_HASH,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  FRAMEWORK_ID_ORD as FRAMEWORK_ID_ORD,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  SYMBOL_PATH_EQ as SYMBOL_PATH_EQ,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  SYMBOL_PATH_HASH as SYMBOL_PATH_HASH,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  SYMBOL_PATH_ORD as SYMBOL_PATH_ORD,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  ApiPath as ApiPath,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  CategoryName as CategoryName,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  FrameworkId as FrameworkId,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  IdentifierValidationFault as IdentifierValidationFault,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  Sha256Hex as Sha256Hex,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  SnapshotVersion as SnapshotVersion,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  SymbolPath as SymbolPath,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  compute_sha256_hex as compute_sha256_hex,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_api_path as parse_api_path,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_category_name as parse_category_name,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_framework_id as parse_framework_id,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_sha256_hex as parse_sha256_hex,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_snapshot_version as parse_snapshot_version,
+)
+from ml_ecosystem_snapshots.identifiers import (
+  parse_symbol_path as parse_symbol_path,
+)
+from ml_switcheroo_ir import Err, Ok, Result
+from ml_switcheroo_ir.identifiers import (
+  DIALECT_DOMAIN_EQ as DIALECT_DOMAIN_EQ,
+)
+from ml_switcheroo_ir.identifiers import (
+  DIALECT_DOMAIN_HASH as DIALECT_DOMAIN_HASH,
+)
+from ml_switcheroo_ir.identifiers import (
+  DIALECT_DOMAIN_ORD as DIALECT_DOMAIN_ORD,
+)
+from ml_switcheroo_ir.identifiers import (
+  MESH_AXIS_NAME_EQ as MESH_AXIS_NAME_EQ,
+)
+from ml_switcheroo_ir.identifiers import (
+  MESH_AXIS_NAME_HASH as MESH_AXIS_NAME_HASH,
+)
+from ml_switcheroo_ir.identifiers import (
+  MESH_AXIS_NAME_ORD as MESH_AXIS_NAME_ORD,
+)
+from ml_switcheroo_ir.identifiers import (
+  NODE_ID_EQ as NODE_ID_EQ,
+)
+from ml_switcheroo_ir.identifiers import (
+  NODE_ID_HASH as NODE_ID_HASH,
+)
+from ml_switcheroo_ir.identifiers import (
+  NODE_ID_ORD as NODE_ID_ORD,
+)
+from ml_switcheroo_ir.identifiers import (
+  OP_NAME_EQ as OP_NAME_EQ,
+)
+from ml_switcheroo_ir.identifiers import (
+  OP_NAME_HASH as OP_NAME_HASH,
+)
+from ml_switcheroo_ir.identifiers import (
+  OP_NAME_ORD as OP_NAME_ORD,
+)
+from ml_switcheroo_ir.identifiers import (
+  SSA_VALUE_NAME_EQ as SSA_VALUE_NAME_EQ,
+)
+from ml_switcheroo_ir.identifiers import (
+  SSA_VALUE_NAME_HASH as SSA_VALUE_NAME_HASH,
+)
+from ml_switcheroo_ir.identifiers import (
+  SSA_VALUE_NAME_ORD as SSA_VALUE_NAME_ORD,
+)
+from ml_switcheroo_ir.identifiers import (
+  DialectDomain as DialectDomain,
+)
+from ml_switcheroo_ir.identifiers import (
+  IdentifierKind as IdentifierKind,
+)
+from ml_switcheroo_ir.identifiers import (
+  IdentifierParseError as IdentifierParseError,
+)
+from ml_switcheroo_ir.identifiers import (
+  MeshAxisName as MeshAxisName,
+)
+from ml_switcheroo_ir.identifiers import (
+  NodeId as NodeId,
+)
+from ml_switcheroo_ir.identifiers import (
+  OpName as OpName,
+)
+from ml_switcheroo_ir.identifiers import (
+  SsaValueName as SsaValueName,
+)
+from ml_switcheroo_ir.identifiers import (
+  parse_dialect_domain as parse_dialect_domain,
+)
+from ml_switcheroo_ir.identifiers import (
+  parse_mesh_axis_name as parse_mesh_axis_name,
+)
+from ml_switcheroo_ir.identifiers import (
+  parse_node_id as parse_node_id,
+)
+from ml_switcheroo_ir.identifiers import (
+  parse_op_name as parse_op_name,
+)
+from ml_switcheroo_ir.identifiers import (
+  parse_ssa_name as parse_ssa_name,
+)
 
-FrameworkKey = typing.NewType("FrameworkKey", str)
+DomainName: typing.TypeAlias = DialectDomain
+parse_domain_name = parse_dialect_domain
+
 AbstractOpId = typing.NewType("AbstractOpId", str)
-QualifiedApiPath = typing.NewType("QualifiedApiPath", str)
-NodeId = typing.NewType("NodeId", str)
 PluginName = typing.NewType("PluginName", str)
 CompilerBackendKey = typing.NewType("CompilerBackendKey", str)
 PassName = typing.NewType("PassName", str)
+
+_NewTypeT = typing.TypeVar("_NewTypeT")
 
 
 @typing.runtime_checkable
@@ -73,7 +230,7 @@ def has_protocol_attrs(
 
   Args:
       obj: Candidate runtime instance or `unittest.mock` test double.
-      *required_attrs: Attribute names that must be present in `dir(obj)` when `obj` is a mock.
+      required_attrs: Attribute names that must be present in `dir(obj)` when `obj` is a mock.
 
   Returns:
       `True` if `obj` is not a `unittest.mock` instance or every `required_attr` is in `dir(obj)`.
@@ -84,146 +241,153 @@ def has_protocol_attrs(
   return all(attr in configured for attr in required_attrs)
 
 
-def _require_non_empty(raw: str, label: str) -> str:
-  """Normalize and validate that `raw` is a non-empty identifier string.
+def _parse_token_identifier(
+  raw: str,
+  kind: IdentifierKind,
+  label: str,
+  ctor: Callable[[str], _NewTypeT],
+) -> Result[IdentifierParseError, _NewTypeT]:
+  """Strip and validate `raw` as a non-empty whitespace-free identifier token.
 
   Args:
-      raw: Candidate identifier string to strip and validate.
-      label: Human-readable domain type name for error reporting.
+      raw: Candidate identifier string.
+      kind: Upstream `IdentifierKind` tag attached on failure.
+      label: Nominal `NewType` name included in error messages.
+      ctor: `NewType` constructor function.
 
   Returns:
-      Stripped non-empty identifier string.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
+      `Ok(_NewTypeT)` when valid or `Err(IdentifierParseError)` when empty or whitespace-containing.
   """
   cleaned = raw.strip()
   if not cleaned:
-    raise ConfigurationError(f"{label} must be a non-empty string.")
-  return cleaned
+    return Err(
+      IdentifierParseError(
+        kind=kind,
+        raw_value=raw,
+        reason=f"{label} must be a non-empty identifier.",
+      )
+    )
+  if any(ch.isspace() for ch in cleaned):
+    return Err(
+      IdentifierParseError(
+        kind=kind,
+        raw_value=raw,
+        reason=f"{label} must not contain internal whitespace.",
+      )
+    )
+  return Ok(ctor(cleaned))
 
 
-def make_framework_key(raw: str) -> FrameworkKey:
-  """Construct a validated `FrameworkKey` from a raw dialect identifier.
-
-  Args:
-      raw: Raw framework or dialect key (e.g., `'torch'`, `'jax'`).
-
-  Returns:
-      Validated `FrameworkKey` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
-  """
-  return FrameworkKey(_require_non_empty(raw, "FrameworkKey"))
-
-
-def make_abstract_op_id(raw: str) -> AbstractOpId:
-  """Construct a validated `AbstractOpId` from a raw canonical operation name.
-
-  Args:
-      raw: Raw abstract operation name (e.g., `'Add'`, `'Linear'`).
-
-  Returns:
-      Validated `AbstractOpId` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
-  """
-  return AbstractOpId(_require_non_empty(raw, "AbstractOpId"))
-
-
-def make_qualified_api_path(raw: str) -> QualifiedApiPath:
-  """Construct a validated `QualifiedApiPath` from a dotted API path string.
+def parse_abstract_op_id(raw: str) -> Result[IdentifierParseError, AbstractOpId]:
+  """Validate `raw` into an `AbstractOpId` without raising exceptions.
 
   Args:
-      raw: Dotted module/symbol API path (e.g., `'torch.nn.functional.relu'`).
+      raw: Candidate canonical abstract operation identifier (e.g., `'Add'`, `'Linear'`).
 
   Returns:
-      Validated `QualifiedApiPath` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
+      `Ok(AbstractOpId)` or `Err(IdentifierParseError)`.
   """
-  return QualifiedApiPath(_require_non_empty(raw, "QualifiedApiPath"))
+  return _parse_token_identifier(raw, IdentifierKind.OP_NAME, "AbstractOpId", AbstractOpId)
 
 
-def make_node_id(raw: str) -> NodeId:
-  """Construct a validated `NodeId` for a `LogicalGraph` node identifier.
+def parse_plugin_name(raw: str) -> Result[IdentifierParseError, PluginName]:
+  """Validate `raw` into a `PluginName` without raising exceptions.
 
   Args:
-      raw: Raw logical graph node identifier string.
+      raw: Candidate plugin hook identifier (e.g., `'topk_rewriter'`).
 
   Returns:
-      Validated `NodeId` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
+      `Ok(PluginName)` or `Err(IdentifierParseError)`.
   """
-  return NodeId(_require_non_empty(raw, "NodeId"))
+  return _parse_token_identifier(raw, IdentifierKind.OP_NAME, "PluginName", PluginName)
 
 
-def make_plugin_name(raw: str) -> PluginName:
-  """Construct a validated `PluginName` for a registered hook identifier.
+def parse_compiler_backend_key(raw: str) -> Result[IdentifierParseError, CompilerBackendKey]:
+  """Validate `raw` into a `CompilerBackendKey` without raising exceptions.
 
   Args:
-      raw: Raw plugin hook registration key (e.g., `'topk_rewriter'`).
+      raw: Candidate compiler backend registry key (e.g., `'webgpu'`, `'edge_wasm_simd'`).
 
   Returns:
-      Validated `PluginName` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
+      `Ok(CompilerBackendKey)` or `Err(IdentifierParseError)`.
   """
-  return PluginName(_require_non_empty(raw, "PluginName"))
+  return _parse_token_identifier(raw, IdentifierKind.DIALECT_DOMAIN, "CompilerBackendKey", CompilerBackendKey)
 
 
-def make_compiler_backend_key(raw: str) -> CompilerBackendKey:
-  """Construct a validated `CompilerBackendKey` for a registered `ml-switcheroo-compiler` backend.
+def parse_pass_name(raw: str) -> Result[IdentifierParseError, PassName]:
+  """Validate `raw` into a `PassName` without raising exceptions.
 
   Args:
-      raw: Raw backend registry key (e.g., `'webgpu'`, `'edge_wasm_simd'`, `'cuda'`).
+      raw: Candidate compiler pass identifier (e.g., `'constant_folding_pass'`).
 
   Returns:
-      Validated `CompilerBackendKey` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
+      `Ok(PassName)` or `Err(IdentifierParseError)`.
   """
-  return CompilerBackendKey(_require_non_empty(raw, "CompilerBackendKey"))
-
-
-def make_pass_name(raw: str) -> PassName:
-  """Construct a validated `PassName` for a named graph or CST compiler pass.
-
-  Args:
-      raw: Raw compiler pass identifier (e.g., `'constant_folding_pass'`).
-
-  Returns:
-      Validated `PassName` value.
-
-  Raises:
-      ConfigurationError: If `raw` is empty or whitespace-only.
-  """
-  return PassName(_require_non_empty(raw, "PassName"))
+  return _parse_token_identifier(raw, IdentifierKind.OP_NAME, "PassName", PassName)
 
 
 __all__ = [
+  "API_PATH_EQ",
+  "API_PATH_HASH",
+  "API_PATH_ORD",
+  "DIALECT_DOMAIN_EQ",
+  "DIALECT_DOMAIN_HASH",
+  "DIALECT_DOMAIN_ORD",
+  "FRAMEWORK_ID_EQ",
+  "FRAMEWORK_ID_HASH",
+  "FRAMEWORK_ID_ORD",
+  "MESH_AXIS_NAME_EQ",
+  "MESH_AXIS_NAME_HASH",
+  "MESH_AXIS_NAME_ORD",
+  "NODE_ID_EQ",
+  "NODE_ID_HASH",
+  "NODE_ID_ORD",
+  "OP_NAME_EQ",
+  "OP_NAME_HASH",
+  "OP_NAME_ORD",
+  "SSA_VALUE_NAME_EQ",
+  "SSA_VALUE_NAME_HASH",
+  "SSA_VALUE_NAME_ORD",
+  "SYMBOL_PATH_EQ",
+  "SYMBOL_PATH_HASH",
+  "SYMBOL_PATH_ORD",
   "AbstractOpId",
+  "ApiPath",
+  "CategoryName",
   "CompilerBackendKey",
-  "FrameworkKey",
+  "DialectDomain",
+  "DomainName",
+  "FrameworkId",
+  "IdentifierKind",
+  "IdentifierParseError",
+  "IdentifierValidationFault",
+  "MeshAxisName",
   "NodeId",
+  "OpName",
   "PartialProtocol",
   "PassName",
   "PluginName",
-  "QualifiedApiPath",
+  "Sha256Hex",
+  "SnapshotVersion",
+  "SsaValueName",
+  "SymbolPath",
+  "compute_sha256_hex",
   "has_protocol_attrs",
   "is_mock_with_attr",
-  "make_abstract_op_id",
-  "make_compiler_backend_key",
-  "make_framework_key",
-  "make_node_id",
-  "make_pass_name",
-  "make_plugin_name",
-  "make_qualified_api_path",
+  "parse_abstract_op_id",
+  "parse_api_path",
+  "parse_category_name",
+  "parse_compiler_backend_key",
+  "parse_dialect_domain",
+  "parse_domain_name",
+  "parse_framework_id",
+  "parse_mesh_axis_name",
+  "parse_node_id",
+  "parse_op_name",
+  "parse_pass_name",
+  "parse_plugin_name",
+  "parse_sha256_hex",
+  "parse_snapshot_version",
+  "parse_ssa_name",
+  "parse_symbol_path",
 ]

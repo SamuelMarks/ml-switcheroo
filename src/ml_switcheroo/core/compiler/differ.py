@@ -10,7 +10,14 @@ from __future__ import annotations
 import typing
 from collections.abc import Sequence
 
-from ml_switcheroo.core.compiler.ir import LogicalGraph, LogicalNode
+from ml_switcheroo.core.compiler.ir import (
+  FROZEN_LOGICAL_GRAPH_EQ,
+  FrozenLogicalGraph,
+  LogicalGraph,
+  LogicalNode,
+  freeze_canonical_graph,
+  thaw_graph,
+)
 from ml_switcheroo.core.graph_optimizer import is_stateful_op
 from ml_switcheroo.core.rewriter.patcher import DeleteAction, PatchAction, ReplaceAction
 
@@ -37,8 +44,8 @@ class GraphDiffer:
 
   def diff(
     self,
-    source: LogicalGraph,
-    target: LogicalGraph,
+    source: LogicalGraph | FrozenLogicalGraph,
+    target: LogicalGraph | FrozenLogicalGraph,
     provenance_actions: Sequence[PatchAction] | None = None,
   ) -> list[PatchAction]:
     """Produce ordered `PatchAction` instructions migrating `source` to `target`.
@@ -49,15 +56,23 @@ class GraphDiffer:
     any additional source nodes pruned by downstream passes.
 
     Args:
-        source: Original `LogicalGraph` before optimization.
-        target: Optimized `LogicalGraph`.
+        source: Original `LogicalGraph` or `FrozenLogicalGraph` before optimization.
+        target: Optimized `LogicalGraph` or `FrozenLogicalGraph`.
         provenance_actions: Optional `PatchAction` sequence emitted by `GraphOptimizer`.
 
     Returns:
         Ordered list of `PatchAction` records (`ReplaceAction` and `DeleteAction`).
     """
-    src_ids = set(source.nodes.keys())
-    tgt_ids = set(target.nodes.keys())
+    src_frozen = freeze_canonical_graph(source)
+    tgt_frozen = freeze_canonical_graph(target)
+    if provenance_actions is None and FROZEN_LOGICAL_GRAPH_EQ.eq(src_frozen, tgt_frozen):
+      return []
+
+    src_graph = thaw_graph(src_frozen) if isinstance(source, FrozenLogicalGraph) else source
+    tgt_graph = thaw_graph(tgt_frozen) if isinstance(target, FrozenLogicalGraph) else target
+
+    src_ids = set(src_graph.nodes.keys())
+    tgt_ids = set(tgt_graph.nodes.keys())
     deleted_ids = src_ids - tgt_ids
 
     if provenance_actions is not None:
@@ -67,7 +82,7 @@ class GraphDiffer:
       return actions
 
     actions = []
-    new_nodes = [n for n in target.nodes.values() if n.id not in src_ids]
+    new_nodes = [n for n in tgt_graph.nodes.values() if n.id not in src_ids]
     matched_anchors: set[str] = set()
 
     for new_node in new_nodes:
@@ -76,7 +91,7 @@ class GraphDiffer:
 
       if anchor is not None and anchor in deleted_ids:
         matched_anchors.add(anchor)
-        in_vars = [e.source for e in target.edges if e.target == new_node.id]
+        in_vars = [e.source for e in tgt_graph.edges if e.target == new_node.id]
         out_var = new_node.id
         clean_attrs = {k: v for k, v in new_node.attributes.items() if k != "anchor"}
         clean_node = (

@@ -1,8 +1,10 @@
-"""Validates framework mappings against extracted snapshots.
+"""Validates framework mappings against extracted snapshots (`ml_ecosystem_snapshots` `v0.0.9`).
 
 Provides a unified entrypoint delegating to `scripts.audit_against_snapshots`
-and the canonical `scripts.snapshots` grounding engine.
+and the canonical `scripts.snapshots` grounding engine and monoid combinators.
 """
+
+from __future__ import annotations
 
 import sys
 import typing
@@ -21,17 +23,25 @@ from scripts.snapshots.ast_auditor import (
   audit_frameworks,
   audit_inline_snippets,
   audit_python_ast,
+  audit_sources_monoidally,
   extract_api_calls,
+  fold_file_compliance_results,
 )
 from scripts.snapshots.loader import (
   GroundingEngine,
   _flatten_single_framework,
-  _resolve_grounding_engine,
+  build_grounding_engine_from_proven,
   compute_snapshot_checksums,
   load_snapshots,
   load_snapshots_multi,
+  render_snapshot_stubs,
+  sanitize_snapshot_type_str,
 )
-from scripts.snapshots.reporter import generate_audit_report
+from scripts.snapshots.reporter import (
+  generate_audit_report,
+  merge_compliance_reports,
+  merge_diff_results_and_render,
+)
 
 
 def validate_grounding_applicative(
@@ -65,18 +75,25 @@ __all__ = [
   "RDNA_KNOWN_INSTRUCTIONS",
   "GroundingEngine",
   "_flatten_single_framework",
-  "_resolve_grounding_engine",
   "audit_frameworks",
   "audit_inline_snippets",
   "audit_python_ast",
+  "audit_sources_monoidally",
+  "build_grounding_engine_from_proven",
   "compute_snapshot_checksums",
   "extract_api_calls",
+  "fold_file_compliance_results",
   "generate_audit_report",
   "load_snapshots",
   "load_snapshots_multi",
   "main",
+  "merge_compliance_reports",
+  "merge_diff_results_and_render",
+  "render_snapshot_stubs",
+  "sanitize_snapshot_type_str",
   "validate_grounding_applicative",
 ]
+
 
 if __name__ == "__main__":
   sys.exit(main())

@@ -150,3 +150,76 @@ def test_scope_hierarchy_and_snapshot() -> None:
 
   snap: dict[str, SymbolType] = child.snapshot()
   assert snap == {"y": TensorSymbolType(framework="jax")}
+
+
+def test_symbol_type_bounded_lattice_laws_and_smart_constructors() -> None:
+  """Verify `SYMBOL_TYPE_BOUNDED_LATTICE` laws, `TopSymbolType`, `meet_symbol_types`, and `make_*_symbol_type`."""
+  from ml_switcheroo.analysis.symbol_types import (
+    SYMBOL_TYPE_BOUNDED_LATTICE,
+    join_symbol_types,
+    make_function_symbol_type,
+    make_module_symbol_type,
+    make_tensor_symbol_type,
+    meet_symbol_types,
+  )
+
+  lat = SYMBOL_TYPE_BOUNDED_LATTICE
+  bot = lat.bottom()
+  top = lat.top()
+  assert top.name == "Top"
+  assert str(top) == "Top"
+  assert contains_tensor_symbol(top) is True
+  assert resolve_tensor_framework(top) is None
+  assert (
+    fold_symbol_type(
+      top,
+      on_unknown=lambda u: u.name,
+      on_tensor=lambda _: "T",
+      on_module=lambda _: "M",
+      on_function=lambda _: "F",
+      on_union=lambda _: "U",
+    )
+    == "Top"
+  )
+
+  t_torch = make_tensor_symbol_type("Torch")
+  t_invalid = make_tensor_symbol_type("bad fw!")
+  m_nn = make_module_symbol_type("torch.nn")
+  m_invalid = make_module_symbol_type("")
+  f_sin = make_function_symbol_type("torch.sin")
+  f_invalid = make_function_symbol_type("")
+  f_empty_direct = FunctionSymbolType(qualified_name="")
+  m_empty_direct = ModuleSymbolType(path="")
+  t_empty_direct = TensorSymbolType(framework="")
+  assert t_invalid.framework == "bad fw!"
+  assert m_invalid.path == ""
+  assert f_invalid.qualified_name == ""
+
+  u_tm = join_symbol_types(t_torch, m_nn)
+  u_with_top = UnionSymbolType(members=frozenset({t_torch, top}))
+  assert union_symbol_types((u_with_top,)) == top
+  assert meet_symbol_types(u_with_top, t_torch) == t_torch
+
+  samples: tuple[SymbolType, ...] = (
+    bot,
+    top,
+    t_torch,
+    t_empty_direct,
+    m_nn,
+    m_empty_direct,
+    f_sin,
+    f_empty_direct,
+    u_tm,
+  )
+  for a in samples:
+    assert lat.eq_witness.eq(lat.join(bot, a), a)
+    assert lat.eq_witness.eq(lat.meet(top, a), a)
+    assert lat.eq_witness.eq(lat.join(a, a), a)
+    assert lat.eq_witness.eq(lat.meet(a, a), a)
+    assert lat.leq(bot, a)
+    assert lat.leq(a, top)
+    for b in samples:
+      assert lat.eq_witness.eq(lat.join(a, b), lat.join(b, a))
+      assert lat.eq_witness.eq(lat.meet(a, b), lat.meet(b, a))
+      assert lat.eq_witness.eq(lat.join(a, lat.meet(a, b)), a)
+      assert lat.eq_witness.eq(lat.meet(a, lat.join(a, b)), a)

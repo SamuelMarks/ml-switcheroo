@@ -1,5 +1,7 @@
 """Unit tests for `NvidiaSassPrinter` (`ml_switcheroo.core.compiler.backends.nvidia_sass.printer`)."""
 
+from typing_extensions import override
+
 from ml_switcheroo.core.compiler.backends.nvidia_sass.printer import NvidiaSassPrinter
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -16,6 +18,7 @@ _NL = chr(10)
 class _CustomSassNode(NvidiaSassNode):
   """Custom `NvidiaSassNode` exercising fallback `emit` formatting."""
 
+  @override
   def to_text(self) -> str:
     """Return `'CustomNode'`.
 

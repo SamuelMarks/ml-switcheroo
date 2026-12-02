@@ -129,3 +129,46 @@ jax.something()
   tree = cst.parse_module(code)
   tree.visit(scanner)
   assert scanner.results["jax.something"] == (True, "jax")
+
+
+def test_pure_result_audit_and_symbol_table_error_branches() -> None:
+  """Verify `analyze_coverage_result` and `analyze_symbol_table_result` across `Ok`, `Err`, and re-raise branches."""
+  from unittest.mock import patch
+
+  import pytest
+  from ml_switcheroo_ir import Err, Ok
+
+  from ml_switcheroo.analysis.audit import CoverageScanner, analyze_coverage_result
+  from ml_switcheroo.analysis.symbol_table import SymbolTableAnalyzer, analyze_symbol_table_result
+
+  sem = SemanticsManager.empty()
+  sem.data["BadOp"] = {"variants": "not_a_dict"}
+  sem._reverse_index["torch.bad_op"] = ("BadOp", sem.data["BadOp"])
+
+  err_cov = analyze_coverage_result(cst.parse_module("torch.bad_op(x)"), sem, {"torch"})
+  assert isinstance(err_cov, Err)
+
+  err_attr = analyze_coverage_result(cst.parse_module("torch.bad_op"), sem, {"torch"})
+  assert isinstance(err_attr, Err)
+
+  ok_cov = analyze_coverage_result(cst.parse_module("import torch\ntorch.missing(x)\n"), sem, {"torch"})
+  assert isinstance(ok_cov, Ok)
+
+  with (
+    patch.object(CoverageScanner, "visit_Call", side_effect=RuntimeError("unexpected")),
+    pytest.raises(RuntimeError, match="unexpected"),
+  ):
+    analyze_coverage_result(cst.parse_module("f()"), sem, {"torch"})
+
+  ok_sym = analyze_symbol_table_result(cst.parse_module("x = 1\n"), sem)
+  assert isinstance(ok_sym, Ok)
+
+  with patch.object(SymbolTableAnalyzer, "visit_ClassDef", lambda _self, _node: None):
+    err_sym = analyze_symbol_table_result(cst.parse_module("class C:\n    pass\n"), sem)
+    assert isinstance(err_sym, Err)
+
+  with (
+    patch.object(SymbolTableAnalyzer, "leave_Name", side_effect=RuntimeError("sym_boom")),
+    pytest.raises(RuntimeError, match="sym_boom"),
+  ):
+    analyze_symbol_table_result(cst.parse_module("x\n"), sem)

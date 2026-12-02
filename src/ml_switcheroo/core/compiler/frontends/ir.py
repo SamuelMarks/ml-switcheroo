@@ -24,9 +24,11 @@ from ml_switcheroo.core.compiler.ir import (
   ProvenGraph,
   Result,
   SchemaValidPhase,
+  format_ir_domain_error,
   topological_sort,
 )
 from ml_switcheroo.core.compiler.proven_pipeline import lift_schema_valid
+from ml_switcheroo.errors import IrDomainFault
 from ml_switcheroo.exceptions import FrontendError, MLSwitcherooError, SyntaxParseError
 
 
@@ -181,7 +183,23 @@ class IrJsonParser:
       shape_map = raw_shape if isinstance(raw_shape, dict) else {}
       mesh = LogicalMesh(shape={str(k): int(v) for k, v in shape_map.items() if isinstance(v, (int, float, str))})
 
-    return LogicalGraph(name=name, nodes=nodes_dict, edges=edges, mesh=mesh)
+    raw_graph_inputs = data.get("inputs")
+    graph_inputs = (
+      [str(inp) for inp in raw_graph_inputs if isinstance(inp, str)] if isinstance(raw_graph_inputs, list) else []
+    )
+    raw_graph_outputs = data.get("outputs")
+    graph_outputs = (
+      [str(out) for out in raw_graph_outputs if isinstance(out, str)] if isinstance(raw_graph_outputs, list) else []
+    )
+
+    return LogicalGraph(
+      name=name,
+      nodes=nodes_dict,
+      edges=edges,
+      inputs=graph_inputs,
+      outputs=graph_outputs,
+      mesh=mesh,
+    )
 
 
 class _CapturedGraphFn:
@@ -594,4 +612,27 @@ class IrFrontend:
     schema_res = lift_schema_valid(graph)
     if isinstance(schema_res, Ok):
       return Ok(schema_res.value)
-    return Err(FrontendError(f"IrFrontend produced invalid graph schema: {schema_res.error.message}"))
+    return Err(
+      FrontendError(
+        f"IrFrontend produced invalid graph schema: {format_ir_domain_error(schema_res.error)}",
+        domain_error=IrDomainFault(schema_res.error),
+      )
+    )
+
+
+def get_python_ir_proven_graph_iso() -> "CheckedIso[str, ProvenGraph[AcyclicSortedPhase]]":
+  """Return ``CheckedIso[str, ProvenGraph[AcyclicSortedPhase]]`` inverted from ``PROVEN_GRAPH_PYTHON_IR_ISO``.
+
+  Returns:
+      ``CheckedIso[str, ProvenGraph[AcyclicSortedPhase]]`` witness.
+  """
+  from ml_switcheroo_compiler.contracts.iso import invert_checked_iso
+
+  from ml_switcheroo.core.compiler.backends.ir import PROVEN_GRAPH_PYTHON_IR_ISO
+
+  return invert_checked_iso(PROVEN_GRAPH_PYTHON_IR_ISO)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo_compiler.contracts.iso import CheckedIso
+  from ml_switcheroo_ir import AcyclicSortedPhase

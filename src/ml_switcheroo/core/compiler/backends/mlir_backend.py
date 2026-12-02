@@ -3,11 +3,12 @@
 import typing
 
 from ml_switcheroo_ir import AttributeValue
+from typing_extensions import override
 
 from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.mlir_printer import MlirPrinter
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
-from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, ProvenGraph, project_json_attributes
+from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, ProvenGraph, project_json_attributes
 from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.core.mlir.cst import AttributeNode, BlockNode, ModuleNode, OperationNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.types import format_mlir_tensor_type
@@ -57,6 +58,7 @@ class MlirBackend(CompilerBackend):
     """
     self.semantics = semantics
 
+  @override
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into an MLIR string representation.
 
@@ -139,9 +141,9 @@ class MlirBackend(CompilerBackend):
     Returns:
         Optional[GroundingReport]: A GroundingReport if ml_ecosystem_snapshots is available, or None.
     """
-    try:
-      from ml_ecosystem_snapshots.grounding.compiler import validate_mlir_op
+    from ml_ecosystem_snapshots.grounding.compiler import validate_mlir_op
 
+    try:
       if "." in op_name:
         dialect, name = op_name.split(".", 1)
       else:
@@ -153,5 +155,67 @@ class MlirBackend(CompilerBackend):
         attributes=project_json_attributes(attributes),
       )
       return report
-    except (ImportError, OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
+    except (OSError, SyntaxError, ValueError, TypeError, KeyError, AttributeError, RuntimeError):
       return None
+
+
+def build_mlir_module_graph_iso(
+  semantics: "SemanticsManager | None" = None,
+) -> "CheckedIso[ModuleNode, LogicalGraph]":
+  """Construct a ``CheckedIso[ModuleNode, LogicalGraph]`` between MLIR CST modules and ``LogicalGraph``.
+
+  Args:
+      semantics: Optional ``SemanticsManager`` catalog.
+
+  Returns:
+      ``CheckedIso[ModuleNode, LogicalGraph]`` witness.
+  """
+  from ml_switcheroo_compiler.contracts.iso import CheckedIso
+  from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
+  from ml_switcheroo_ir import Err, Ok, Result
+
+  def _to_graph(mod: ModuleNode) -> Result[CompilerDomainError, LogicalGraph]:
+    """Lift an MLIR ``ModuleNode`` into a canonical ``LogicalGraph``.
+
+    Args:
+        mod: Parsed MLIR ``ModuleNode``.
+
+    Returns:
+        ``Ok(LogicalGraph)`` or ``Err(FrontendLiftFault)``.
+    """
+    from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
+    from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
+    from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
+    from ml_switcheroo.exceptions import MLSwitcherooError
+
+    try:
+      py_mod = MlirToPythonGenerator().generate(mod)
+      return Ok(canonicalize_compiler_graph(PythonFrontend(py_mod.code).parse_to_graph()))
+    except (SyntaxError, ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(FrontendLiftFault(source_span=None, node_type="ModuleNode", reason=str(exc)))
+
+  def _from_graph(graph: LogicalGraph) -> Result[CompilerDomainError, ModuleNode]:
+    """Emit MLIR text from ``graph`` and parse into a ``ModuleNode``.
+
+    Args:
+        graph: Source ``LogicalGraph``.
+
+    Returns:
+        ``Ok(ModuleNode)`` or ``Err(BackendEmitFault)``.
+    """
+    from ml_switcheroo.core.mlir.parser import MlirParser
+    from ml_switcheroo.exceptions import MLSwitcherooError
+
+    try:
+      mlir_src = MlirBackend(semantics=semantics).compile(graph)
+      return Ok(MlirParser(mlir_src).parse())
+    except (SyntaxError, ValueError, TypeError, KeyError, RuntimeError, MLSwitcherooError) as exc:
+      return Err(BackendEmitFault(backend=MlirBackend.__name__, node_id=None, op_type=None, reason=str(exc)))
+
+  return CheckedIso(to_target=_to_graph, from_target=_from_graph)
+
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo_compiler.contracts.iso import CheckedIso
+
+MLIR_MODULE_GRAPH_ISO = build_mlir_module_graph_iso()

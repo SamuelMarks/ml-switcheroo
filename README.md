@@ -150,12 +150,12 @@ Bidirectional static source-to-source conversion across the core framework targe
 *   **Hardware Bridge Lowering (8 Edges)**: High-Level Models → `LogicalGraph` IR → **AMD RDNA** & **NVIDIA SASS**.
 *   **Hardware Bridge Lifting (8 Edges)**: Disassembly / Macro Streams → `LogicalGraph` IR → High-Level Modules.
 *   **Cross-ISA Direct Compilation (2 Edges)**: **AMD RDNA** ↔ **NVIDIA SASS**.
-*   **Ground Truth Grounding**: Formally verified against live framework and compiler snapshots in `ml-ecosystem-snapshots` v0.0.8 and `ml-switcheroo-ir` v0.0.8 with zero hallucinated APIs or arguments. Supports SQLite FTS5 indexed fast symbol lookups (`ml_ecosystem_snapshots.index`) and custom discovery paths configured via `$ML_SNAPSHOTS_PATH` or `$ML_ECOSYSTEM_SNAPSHOTS_DIR`.
+*   **Ground Truth Grounding**: Formally verified against certified Ghost Protocol v2 framework and compiler snapshots in `ml-ecosystem-snapshots` v0.0.9, `ml-switcheroo-ir` v0.0.9, and `ml-switcheroo-compiler` v0.0.4 (`ProvenSnapshot[FullyCertifiedSnapshotPhase]`, `ProvenGraph[FullyVerifiedPhase]`, `SwitcherooDomainError`, `CheckedIso`, `FrontendDialectContract`, and `BackendAlgebraBundle`) with zero hallucinated APIs or arguments. Supports SQLite FTS5 indexed fast symbol lookups (`ml_ecosystem_snapshots.index`) and custom discovery paths configured via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`.
 *   **YAML-First Semantics**: Built on 3,290 modular operation definitions (`src/ml_switcheroo/semantics/odl/*.yaml`, compiled into 3,290 ops in `src/ml_switcheroo/semantics/odl.json`).
 
-### 7. On-Device Execution, Reverse-Mode Autodiff & Compiler Bridge (`zero-*` & `ml-switcheroo-compiler`)
+### 7. On-Device Execution, Reverse-Mode Autodiff & Compiler Bridge (`zero-*` & `ml-switcheroo-compiler` v0.0.4)
 Resolve runtime-dependent shapes and gradients without heavy native framework installations (even inside Pyodide / WebAssembly):
-*   **Portable `zero-*` Sandbox Execution (`--on-device`)**: Executes forward and reverse-mode autodiff (VJP / `value_and_grad`) passes using pure-Python/WASM `zero-*` runtimes (`zero-pytorch`, `zero-jax`, `zero-flax`, `zero-mlx`, `zero-keras`, `zero-tensorflow`) backed by `ml-switcheroo-compiler`.
+*   **Portable `zero-*` Sandbox Execution (`--on-device`)**: Executes forward and forward/reverse-mode autodiff (`jvp`, `vjp`, `grad`, `jacobian`) passes over closed `CanonicalOp` ADTs, `BackendAlgebraBundle.evaluate_op`, and `DifferentiableOpDictionary` using pure-Python/WASM `zero-*` runtimes (`zero-pytorch`, `zero-jax`, `zero-flax`, `zero-mlx`, `zero-keras`, `zero-tensorflow`) backed by `ml-switcheroo-compiler` v0.0.4.
 *   **Runtime CST & IR Interweaving**: Concretizes lazy layer constructor dimensions (`in_features`, `input_dims`), unrolls input-dependent `for i in range(x.shape[1]):` loops, specializes dynamic branches, injects inline forward/backward shape and gradient norm annotations, and hydrates `LogicalGraph` with concrete loop bounds and byte strides before lowering to `RDNA`, `NVIDIA_SASS`, `StableHLO`, or `MLIR`.
 *   **Multi-Pass Middle-End & Web-Native Kernel Synthesis**: Supports `--mode {preserve_trivia,optimized}`, `-O0`..`-O3` optimization levels (Constant Folding, CSE, DCE, Fusion), and `--backend` execution/codegen targets including `webgpu` (WGSL), `wasm_simd` (WAT), `webgl`, `cuda`, `rocm`, `metal`, `llvm_cpp`, and `onnx`.
 
@@ -192,7 +192,7 @@ graph TD
 
     subgraph CONTEXT ["Reflection Context"]
       direction TB
-      GHOST("<b>Ghost Snapshot</b><br/><i>torch.json</i>"):::ghost
+      GHOST("<b>Ghost Snapshot</b><br/><i>ml-ecosystem-snapshots</i>"):::ghost
       LIVE("<b>Live Library</b><br/><i>import torch</i>"):::ghost
     end
     GHOST -.->|" API Signatures "|P_LIBCST
@@ -202,7 +202,7 @@ graph TD
     HUB_HEAD("<b>Semantics Manager</b>"):::hub,title
     P_LIBCST --> HUB_HEAD
 
-    JSON_DB[("<b>Knowledge Base</b><br/><i>semantics/odl.json</i><br/><i>snapshots/jax.json</i>")]:::db
+    JSON_DB[("<b>Knowledge Base</b><br/><i>semantics/odl.json</i><br/><i>ml-ecosystem-snapshots</i>")]:::db
     JSON_DB -.->|" 1. Lookup 'Conv2d'<br/>2. Read Constraints "|HUB_HEAD
 
     ABS_NODE("<b>Abstract Operation Found:</b><br/>Op: Conv2d<br/>Tier: Neural (Stateful)<br/>Args: {in: 1, out: 32, k: 3}"):::code

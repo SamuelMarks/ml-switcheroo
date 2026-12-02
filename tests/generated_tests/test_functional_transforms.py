@@ -4,6 +4,7 @@ import typing
 
 import pytest
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -41,6 +42,7 @@ class FunctionalSemantics(SemanticsManager):
     self._reverse_index["torch.func.grad"] = ("grad", self.data["grad"])
     self._reverse_index["jax.grad"] = ("grad", self.data["grad"])
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Gets all rng methods.
 
@@ -49,6 +51,7 @@ class FunctionalSemantics(SemanticsManager):
     """
     return set()
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Gets import map.
 
@@ -60,6 +63,7 @@ class FunctionalSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Gets framework configuration.
 
@@ -71,6 +75,7 @@ class FunctionalSemantics(SemanticsManager):
     """
     return {}
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get definition.
 
@@ -82,6 +87,7 @@ class FunctionalSemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, abstract_id: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 
@@ -97,6 +103,7 @@ class FunctionalSemantics(SemanticsManager):
     res = variants.get(fw) if isinstance(variants, dict) else None
     return res if isinstance(res, dict) else None
 
+  @override
   def is_verified(self, _id: str) -> bool:
     """Mock is verified.
 

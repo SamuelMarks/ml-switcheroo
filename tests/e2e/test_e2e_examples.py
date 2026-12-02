@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from pydantic import JsonValue
+from typing_extensions import override
 
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.engine import ASTEngine, ConversionResult
@@ -106,6 +107,7 @@ class E2ESemantics(SemanticsManager):
     self._alias("nn.Linear", "Linear")
     self._alias("nn.Module", "Module")
 
+  @override
   def get_definition(self, name: str) -> tuple[str, dict[str, JsonValue]] | None:
     """Mock get definition.
 
@@ -117,6 +119,7 @@ class E2ESemantics(SemanticsManager):
     """
     return self._reverse_index.get(name)
 
+  @override
   def resolve_variant(self, aid: str, fw: str) -> dict[str, JsonValue] | None:
     """Mock resolve variant.
 
@@ -133,6 +136,7 @@ class E2ESemantics(SemanticsManager):
     fw_variant = variants.get(fw)
     return fw_variant if isinstance(fw_variant, dict) else None
 
+  @override
   def get_all_rng_methods(self) -> set[str]:
     """Gets all rng methods.
 
@@ -141,6 +145,7 @@ class E2ESemantics(SemanticsManager):
     """
     return self._known_rng_methods
 
+  @override
   def get_framework_config(self, framework: str) -> dict[str, JsonValue]:
     """Gets framework configuration.
 
@@ -152,6 +157,7 @@ class E2ESemantics(SemanticsManager):
     """
     return self.framework_configs.get(framework, {})
 
+  @override
   def get_framework_aliases(self) -> dict[str, tuple[str, str]]:
     """Gets framework aliases.
 
@@ -168,6 +174,7 @@ class E2ESemantics(SemanticsManager):
           aliases[fw] = (mod, name)
     return aliases
 
+  @override
   def get_import_map(self, target_framework: str) -> dict[str, tuple[str, str | None, str | None]]:
     """Gets import map.
 

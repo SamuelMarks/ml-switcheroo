@@ -17,11 +17,13 @@ from ml_switcheroo.analysis.symbol_types import (
   FunctionSymbolType,
   ModuleSymbolType,
   TensorSymbolType,
+  TopSymbolType,
   UnionSymbolType,
   UnknownSymbolType,
   contains_tensor_symbol,
   render_symbol_type,
 )
+from ml_switcheroo.config import PluginSettingValue
 from ml_switcheroo.config import RuntimeConfig as RuntimeConfigType
 from ml_switcheroo.core.dsl import FrameworkVariant, ParameterDef
 from ml_switcheroo.core.hooks_registry import (
@@ -137,13 +139,15 @@ class HookContext:
         return "Function"
       case UnionSymbolType():
         return "Tensor" if contains_tensor_symbol(sym) else render_symbol_type(sym)
+      case TopSymbolType():
+        return render_symbol_type(sym)
       case UnknownSymbolType(name=label):
         if "Tensor" in label:
           return "Tensor"
         if "Module" in label:
           return "Module"
         return label
-      case _ as unreachable:  # pragma: no cover
+      case _ as unreachable:
         assert_never(unreachable)
 
   @property
@@ -190,8 +194,8 @@ class HookContext:
     if self._preamble_injector:
       self._preamble_injector(code_str)
 
-  def raw_config(self, key: str, default: JsonValue = None) -> JsonValue:
-    """Retrieve a raw value from the unstructured plugin settings dict.
+  def raw_config(self, key: str, default: PluginSettingValue = None) -> PluginSettingValue:
+    """Retrieve a raw value from the plugin settings mapping.
 
     Args:
         key: Configuration key.
@@ -200,8 +204,7 @@ class HookContext:
     Returns:
         The configuration value.
     """
-    res: JsonValue = self._runtime_config.plugin_settings.get(key, default)
-    return res
+    return self._runtime_config.plugin_settings.get(key, default)
 
   def validate_settings(self, model: type[T]) -> T:
     """Validate global plugin settings against a plugin-specific Pydantic schema.
