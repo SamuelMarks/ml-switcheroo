@@ -1,7 +1,0 @@
-operation: DsMaxRtnU32
-variants:
-  rdna:
-    api: ds_max_rtn_u32
-    description: Auto-mapped instruction DS_MAX_RTN_U32
-    args: {}
-std_args: []

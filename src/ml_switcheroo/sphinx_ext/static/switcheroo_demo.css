@@ -1,28 +1,104 @@
 /*
     switcheroo_demo.css
     Main styling for the ml-switcheroo interactive demo wrapper in Sphinx.
-    Includes Material Design components and the "CRT" Retro mode overrides.
+    Supports Light Mode, sphinx-immaterial Slate Dark Mode, and accessible CRT Mode
+    with WCAG 2.1 AA (>= 4.5:1) contrast, visible focus rings, reduced motion, and 320px reflow.
 */
 
-/* --- Container & Layout --- */
+/* Screen-reader-only utility */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* --- Container & Theme Variables --- */
 .switcheroo-material-card {
-    background: #ffffff;
+    --sw-card-bg: #ffffff;
+    --sw-surface: #f8f9fa;
+    --sw-editor-bg: #ffffff;
+    --sw-target-bg: #f4f7fb;
+    --sw-border: #d0d7de;
+    --sw-text: #1f2328;
+    --sw-muted: #57606a;
+    --sw-primary: #1565c0;
+    --sw-primary-hover: #0d47a1;
+    --sw-accent: #c51162;
+    --sw-accent-hover: #880e4f;
+    --sw-focus: #1565c0;
+    --sw-flavour-bg: #f0f4c3;
+    --sw-flavour-fg: #1f2328;
+    --sw-config-bg: #f4f7fb;
+    --sw-config-border: #c5d8ff;
+
+    background: var(--sw-card-bg);
+    color: var(--sw-text);
     border-radius: 8px;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.24);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.24);
     padding: 20px;
     margin: 30px 0;
     font-family: 'Roboto', sans-serif;
-    border: 1px solid #eee;
-    transition: background 0.3s, border-color 0.3s;
+    border: 1px solid var(--sw-border);
+    transition: background-color 0.2s, border-color 0.2s;
+}
+
+[data-md-color-scheme="slate"] .switcheroo-material-card {
+    --sw-card-bg: #1e2129;
+    --sw-surface: #252932;
+    --sw-editor-bg: #171920;
+    --sw-target-bg: #1b1e26;
+    --sw-border: #383e4a;
+    --sw-text: #e6edf3;
+    --sw-muted: #9ca3af;
+    --sw-primary: #1565c0;
+    --sw-primary-hover: #1976d2;
+    --sw-accent: #c51162;
+    --sw-accent-hover: #ad1457;
+    --sw-focus: #64b5f6;
+    --sw-flavour-bg: #2c3320;
+    --sw-flavour-fg: #e6edf3;
+    --sw-config-bg: #232834;
+    --sw-config-border: #3b4963;
 }
 
 .demo-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid #eee;
+    border-bottom: 1px solid var(--sw-border);
     padding-bottom: 15px;
     margin-bottom: 20px;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.demo-title {
+    margin: 0;
+    color: var(--sw-text);
+}
+
+.demo-subtitle {
+    color: var(--sw-muted);
+}
+
+.muted-placeholder {
+    color: var(--sw-muted);
+}
+
+.flavour-region {
+    background: transparent;
+    margin-left: 5px;
+}
+
+.flavour-select {
+    background: var(--sw-flavour-bg) !important;
+    color: var(--sw-flavour-fg) !important;
 }
 
 .translate-toolbar {
@@ -30,60 +106,68 @@
     align-items: center;
     justify-content: space-between;
     text-align: center;
-    background: #f8f9fa;
-    border-bottom: 1px solid #ddd;
+    background: var(--sw-surface);
+    border: 1px solid var(--sw-border);
     border-radius: 4px 4px 0 0;
-    padding: 5px 15px;
+    padding: 6px 15px;
     margin-bottom: 0;
+    gap: 10px;
 }
 
 .example-toolbar {
-    background: #fff;
-    border-bottom: 1px solid #ddd;
-    border-left: 1px solid #ddd;
-    border-right: 1px solid #ddd;
-    padding: 5px 15px;
+    background: var(--sw-card-bg);
+    border-bottom: 1px solid var(--sw-border);
+    border-left: 1px solid var(--sw-border);
+    border-right: 1px solid var(--sw-border);
+    padding: 6px 15px;
     font-size: 13px;
     display: flex;
     align-items: center;
-    color: #666;
+    gap: 10px;
+    flex-wrap: wrap;
+    color: var(--sw-muted);
 }
 
 .example-toolbar .label {
-    margin-right: 10px;
-    font-weight: 500;
+    font-weight: 600;
+    color: var(--sw-text);
 }
 
 .select-wrapper {
     flex: 1;
     display: flex;
     align-items: center;
+    min-width: 140px;
 }
 
-/* --- Controls: Inputs & Buttons --- */
+/* --- Controls: Inputs, Buttons & Visible Focus Rings --- */
 .material-select {
     width: 100%;
-    padding: 10px;
+    padding: 10px 30px 10px 10px;
     font-size: 14px;
     font-family: 'Roboto', sans-serif;
-    font-weight: 500;
+    font-weight: 600;
     border: none;
     background: transparent;
-    color: #1976d2;
+    color: var(--sw-focus);
     cursor: pointer;
     border-bottom: 2px solid transparent;
     transition: border-color 0.2s;
     appearance: none;
-    /* Blue Arrow */
-    background-image: url('data:image/svg+xml;utf8,<svg fill="%231976d2" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>');
+    background-image: url('data:image/svg+xml;utf8,<svg fill="%231565c0" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>');
     background-repeat: no-repeat;
-    background-position: right 10px top 50%;
+    background-position: right 6px top 50%;
+}
+
+[data-md-color-scheme="slate"] .material-select {
+    background-image: url('data:image/svg+xml;utf8,<svg fill="%2364b5f6" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>');
 }
 
 .material-select-sm {
-    border: 1px solid #eee;
-    background: #fdfdfd;
-    padding: 4px 8px;
+    border: 1px solid var(--sw-border);
+    background: var(--sw-card-bg);
+    color: var(--sw-text);
+    padding: 5px 8px;
     border-radius: 4px;
     font-family: inherit;
     font-size: 12px;
@@ -91,81 +175,95 @@
     flex: 1;
 }
 
-.material-select:focus,
-.material-select-sm:focus {
-    outline: none;
-    border-bottom-color: #1976d2;
+.material-select:focus-visible,
+.material-select-sm:focus-visible,
+.swap-icon-btn:focus-visible,
+.md-btn:focus-visible,
+.icon-btn:focus-visible,
+.output-tabs .tab-label:focus-visible,
+.output-tabs .tab-panel:focus-visible,
+#console-output:focus-visible,
+.runtime-ir-inspector-code:focus-visible {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 2px;
 }
 
 .swap-icon-btn {
-    background: #fff;
-    border: 1px solid #ddd;
+    background: var(--sw-card-bg);
+    border: 1px solid var(--sw-border);
     width: 36px;
     height: 36px;
     border-radius: 50%;
     cursor: pointer;
     font-size: 18px;
     line-height: 1;
-    color: #5f6368;
-    margin: 0 15px;
+    color: var(--sw-text);
+    margin: 0 8px;
     display: flex;
     align-items: center;
     justify-content: center;
     transition: transform 0.2s, box-shadow 0.2s;
     user-select: none;
+    flex-shrink: 0;
 }
 
 .swap-icon-btn:hover {
-    background: #f1f3f4;
+    background: var(--sw-surface);
     transform: rotate(180deg);
-    box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .md-btn {
     text-transform: uppercase;
-    font-weight: 500;
+    font-weight: 600;
     padding: 8px 16px;
     border-radius: 4px;
     border: none;
     cursor: pointer;
-    box-shadow: 0 3px 1px -2px rgba(0,0,0,0.2), 0 2px 2px 0 rgba(0,0,0,0.14), 0 1px 5px 0 rgba(0,0,0,0.12);
-    transition: box-shadow 0.2s, background 0.2s;
+    box-shadow: 0 3px 1px -2px rgba(0, 0, 0, 0.2), 0 2px 2px 0 rgba(0, 0, 0, 0.14), 0 1px 5px 0 rgba(0, 0, 0, 0.12);
+    transition: box-shadow 0.2s, background-color 0.2s;
     letter-spacing: 0.05em;
 }
 
+/* WCAG AA >= 4.5:1 button fills (#1565c0 -> 5.75:1, #c51162 -> 5.54:1) */
 .md-btn-primary {
-    background-color: #2196f3;
-    color: white;
+    background-color: var(--sw-primary);
+    color: #ffffff;
 }
 .md-btn-primary:hover {
-    background-color: #1976d2;
+    background-color: var(--sw-primary-hover);
 }
 
 .md-btn-accent {
-    background-color: #ff4081;
-    color: white;
+    background-color: var(--sw-accent);
+    color: #ffffff;
 }
 .md-btn-accent:hover {
-    background-color: #f50057;
+    background-color: var(--sw-accent-hover);
 }
 
 .md-btn:disabled {
     background-color: #e0e0e0;
-    color: #9e9e9e;
+    color: #595959;
     box-shadow: none;
-    cursor: default;
+    cursor: not-allowed;
 }
 
 .icon-btn {
     background: transparent;
-    border: none;
-    font-size: 20px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 18px;
     cursor: pointer;
     transition: transform 0.2s;
-    outline: none;
+    color: var(--sw-text);
 }
 .icon-btn:hover {
     transform: scale(1.1);
+}
+.icon-btn[aria-pressed="true"] {
+    border-color: var(--sw-focus);
 }
 
 /* --- Code Editor Layout --- */
@@ -173,19 +271,27 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 1px;
-    background-color: #ddd;
-    border: 1px solid #ddd;
+    background-color: var(--sw-border);
+    border: 1px solid var(--sw-border);
     border-top: none;
     border-radius: 0 0 4px 4px;
     height: 400px;
-    margin-bottom: 20px;
+    margin-bottom: 6px;
+}
+
+.editor-kbd-hint {
+    font-size: 12px;
+    color: var(--sw-muted);
+    margin-bottom: 16px;
+    line-height: 1.5;
 }
 
 .editor-group {
-    background: #fff;
+    background: var(--sw-editor-bg);
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-width: 0;
 }
 
 .material-input {
@@ -194,42 +300,55 @@
 
 .CodeMirror {
     height: 100% !important;
-    font-family: 'Roboto Mono', 'Consolas', monospace;
+    font-family: 'JetBrains Mono', 'Consolas', monospace;
     font-size: 13px;
     line-height: 1.5;
-    background-color: #fff;
+    background-color: var(--sw-editor-bg);
+    color: var(--sw-text);
 }
 
 .target-group .CodeMirror {
-    background-color: #f7f9fb;
+    background-color: var(--sw-target-bg);
+}
+
+[data-md-color-scheme="slate"] .CodeMirror-gutters {
+    background-color: #14161c;
+    border-right: 1px solid var(--sw-border);
+}
+[data-md-color-scheme="slate"] .CodeMirror-linenumber {
+    color: #8b949e;
+}
+[data-md-color-scheme="slate"] .CodeMirror-cursor {
+    border-left-color: #e6edf3;
 }
 
 /* Trace Highlighting */
 .cm-trace-highlight {
     background-color: #fff9c4 !important;
+    color: #1f2328 !important;
     font-weight: bold;
     border-left: 3px solid #fbc02d;
 }
 
 /* --- Log Console --- */
 #console-output {
-    background: #263238;
+    background: #1e272c;
     color: #eceff1;
     border-radius: 4px;
     padding: 12px;
-    font-family: 'Roboto Mono', monospace;
-    font-size: 11px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 12px;
     height: 350px;
     overflow-y: auto;
     white-space: pre-wrap;
     margin-top: 10px;
-    box-shadow: inset 0 2px 4px rgba(0,0,0,0.5);
+    box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.5);
 }
 
 .editor-label {
     font-size: 12px;
     font-weight: bold;
-    color: #777;
+    color: var(--sw-muted);
     margin-bottom: 5px;
     text-transform: uppercase;
 }
@@ -237,42 +356,44 @@
 /* --- Weight Script Panel --- */
 .weight-script-container {
     height: 350px;
-    border: 1px solid #eee;
+    border: 1px solid var(--sw-border);
     border-radius: 4px;
 }
 
 .weight-script-container .CodeMirror {
     height: 100% !important;
-    background-color: #fafafa;
+    background-color: var(--sw-target-bg);
 }
 
-/* --- Misc UI Components --- */
+/* --- Controls & Status Badges --- */
 .controls-bar {
     display: flex;
+    flex-wrap: wrap;
     justify-content: flex-end;
     align-items: center;
-    gap: 20px;
+    gap: 16px;
 }
 
 .status-badge {
-    padding: 4px 8px;
+    padding: 4px 10px;
     border-radius: 12px;
     font-size: 11px;
-    font-weight: bold;
+    font-weight: 700;
     text-transform: uppercase;
-    background: #eee;
+    background: #eaeef2;
+    color: #24292f;
 }
 .status-ready {
     background: #e8f5e9;
-    color: #2e7d32;
+    color: #1b5e20;
 }
 .status-loading {
     background: #fff3e0;
-    color: #ef6c00;
+    color: #994400;
 }
 .status-error {
     background: #ffebee;
-    color: #c62828;
+    color: #b71c1c;
 }
 
 .md-switch {
@@ -285,26 +406,26 @@
 
 .md-switch input {
     opacity: 0;
-    width: 0;
-    height: 0;
+    width: 1px;
+    height: 1px;
     margin: 0;
     position: absolute;
 }
 
 .md-switch-text {
     font-size: 13px;
-    font-weight: 500;
-    color: #5f6368;
-    text-transform: uppercase;
+    font-weight: 600;
+    color: var(--sw-text);
 }
 
 .md-switch-track {
     position: relative;
     width: 36px;
     height: 14px;
-    background-color: #b0bec5;
+    background-color: #90a4ae;
     border-radius: 7px;
     transition: background-color 0.2s;
+    flex-shrink: 0;
 }
 
 .md-switch-thumb {
@@ -315,7 +436,7 @@
     height: 20px;
     background-color: #eceff1;
     border-radius: 50%;
-    box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
     transition: transform 0.2s, background-color 0.2s;
 }
 
@@ -324,34 +445,41 @@
 }
 
 .md-switch input:checked + .md-switch-track .md-switch-thumb {
-    background-color: #2196f3;
+    background-color: #1565c0;
     transform: translateX(20px);
 }
 
-/* --- AST Visualizer Container --- */
-.ast-toolbar {
-    margin-bottom: 10px;
-    display: flex;
-    gap: 10px;
-    justify-content: center;
+.md-switch input:focus-visible + .md-switch-track {
+    outline: 2px solid var(--sw-focus);
+    outline-offset: 4px;
 }
 
+/* --- AST & TikZ Visualizer Containers --- */
+.mermaid-target-box,
 #ast-mermaid-target {
     width: 100%;
     overflow-x: auto;
     padding: 10px;
-    background: #fff;
+    background: var(--sw-card-bg);
     border-radius: 4px;
     min-height: 200px;
+    text-align: center;
 }
 
-/* --- TikZ Visualizer Container (New) --- */
+.render-error-banner {
+    color: #b71c1c;
+    background: #ffebee;
+    padding: 10px;
+    border: 1px solid #ef9a9a;
+    border-radius: 4px;
+    text-align: left;
+}
+
 .tikz-container {
     width: 100%;
     min-height: 300px;
-    background-color: #fff;
-    border: 1px solid #ccc;
-    /* Subtle border for layout check */
+    background-color: #ffffff;
+    border: 1px solid var(--sw-border);
     border-radius: 4px;
     padding: 20px;
     display: flex;
@@ -360,8 +488,6 @@
     overflow: auto;
 }
 
-/* Force SVGs generated by TikZJax to display correctly */
-/* This handles visibility for dynamic content */
 .tikz-container svg {
     display: block !important;
     margin: 0 auto !important;
@@ -372,54 +498,64 @@
     opacity: 1 !important;
 }
 
-/* HIDE the raw TikZ script element unless debugging */
 .tikz-container script {
     display: none;
 }
 
-/* --- Pure CSS Tabs --- */
+/* --- Accessible WAI-ARIA Output Tabs --- */
 .output-tabs {
     margin-top: 20px;
-    border-top: 1px solid #eee;
+    border-top: 1px solid var(--sw-border);
     padding-top: 10px;
 }
 
-.output-tabs input[type="radio"] {
-    display: none;
+.output-tablist {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    border-bottom: 1px solid var(--sw-border);
 }
 
 .output-tabs .tab-label {
-    display: inline-block;
-    padding: 8px 16px;
-    font-size: 13px;
-    font-weight: 500;
-    color: #666;
-    cursor: pointer;
+    background: transparent;
+    border: none;
     border-bottom: 2px solid transparent;
-    transition: color 0.2s, border-bottom 0.2s;
+    padding: 8px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--sw-muted);
+    cursor: pointer;
+    transition: color 0.2s, border-bottom-color 0.2s, background-color 0.2s;
     text-transform: uppercase;
-    margin-right: 5px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     user-select: none;
 }
 
+.output-tabs .tab-label[hidden] {
+    display: none !important;
+}
+
 .output-tabs .tab-label:hover {
-    color: #4285f4;
-    background: #f5f5f5;
+    color: var(--sw-focus);
+    background: var(--sw-surface);
     border-radius: 4px 4px 0 0;
 }
 
-.output-tabs input[type="radio"]:checked + .tab-label {
-    color: #4285f4;
-    border-bottom: 2px solid #4285f4;
+.output-tabs .tab-label.active,
+.output-tabs .tab-label[aria-selected="true"] {
+    color: var(--sw-focus);
+    border-bottom: 2px solid var(--sw-focus);
 }
 
 .output-tabs .tab-panel {
-    display: none;
     padding-top: 15px;
     min-height: 200px;
+}
+
+.output-tabs .tab-panel[hidden] {
+    display: none !important;
 }
 
 .tab-icon {
@@ -427,31 +563,10 @@
     line-height: 1;
 }
 
-/* Tab Switching Logic */
-#tab-console:checked ~ #panel-console {
-    display: block;
-}
-#tab-trace:checked ~ #panel-trace {
-    display: block;
-}
-#tab-runtime:checked ~ #panel-runtime {
-    display: block;
-}
-#tab-mermaid:checked ~ #panel-mermaid {
-    display: block;
-}
-#tab-render:checked ~ #panel-render {
-    display: block;
-}
-/* New panel toggle */
-#tab-weights:checked ~ #panel-weights {
-    display: block;
-}
-
 /* --- On-Device Execution Bar & Runtime Telemetry Panel --- */
 .on-device-config-bar {
-    background: #f4f7fb;
-    border: 1px solid #d0e2ff;
+    background: var(--sw-config-bg);
+    border: 1px solid var(--sw-config-border);
     border-radius: 6px;
     padding: 10px 14px;
     margin-top: 12px;
@@ -468,16 +583,16 @@
 .on-device-toggles {
     margin-top: 8px;
     padding-top: 8px;
-    border-top: 1px dashed #c8daf8;
-    color: #37474f;
+    border-top: 1px dashed var(--sw-config-border);
+    color: var(--sw-text);
 }
 
 .on-device-field {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-weight: 500;
-    color: #37474f;
+    font-weight: 600;
+    color: var(--sw-text);
 }
 
 .runtime-summary-badges {
@@ -506,7 +621,7 @@
 .rt-badge-warn {
     background: #fff3e0;
     border-color: #ffcc80;
-    color: #e65100;
+    color: #994400;
     font-weight: 600;
 }
 
@@ -518,11 +633,12 @@
     padding: 10px 14px;
     margin-bottom: 14px;
     font-size: 13px;
+    color: #3e2723;
 }
 
 .impasse-title {
     font-weight: 700;
-    color: #5d4037;
+    color: #3e2723;
     margin-bottom: 6px;
 }
 
@@ -540,19 +656,20 @@
 
 .rt-table th,
 .rt-table td {
-    border: 1px solid #e0e0e0;
+    border: 1px solid var(--sw-border);
     padding: 6px 10px;
     text-align: left;
 }
 
 .rt-table th {
-    background: #f5f7fa;
+    background: var(--sw-surface);
     font-weight: 600;
 }
 
+/* WCAG AA >= 4.5:1 (#8c4b00 on #fff8e1 -> 6.32:1) */
 .badge-dynamic {
     background: #fff8e1;
-    color: #f57f17;
+    color: #8c4b00;
     border: 1px solid #ffe082;
     padding: 2px 6px;
     border-radius: 4px;
@@ -561,332 +678,24 @@
 
 .badge-static {
     background: #e8f5e9;
-    color: #2e7d32;
+    color: #1b5e20;
     border: 1px solid #c8e6c9;
     padding: 2px 6px;
     border-radius: 4px;
-}
-
-/* =========================================================================
-   RETRO CRT / MATRIX MODE
-   - Activates when .crt-mode is present on <body>
-   ========================================================================= */
-
-@keyframes scanline {
-    0% {
-        transform: translateY(-100%);
-    }
-    100% {
-        transform: translateY(100vh);
-    }
-}
-
-@keyframes flicker {
-    0% {
-        opacity: 0.95;
-    }
-    5% {
-        opacity: 0.85;
-    }
-    10% {
-        opacity: 0.9;
-    }
-    15% {
-        opacity: 0.95;
-    }
-    20% {
-        opacity: 0.8;
-    }
-    25% {
-        opacity: 0.95;
-    }
-    30% {
-        opacity: 0.9;
-    }
-    100% {
-        opacity: 0.95;
-    }
-}
-
-body.crt-mode {
-    /* Base variables */
-    --crt-bg: #0d0208;
-    --crt-green: #00ff41;
-    --crt-border: #003b00;
-    --crt-glow: 0 0 5px #00ff41, 0 0 10px #003b00;
-
-    background-color: #000;
-    color: var(--crt-green);
-
-    /* Force native form controls to use dark theme (makes arrows white) */
-    color-scheme: dark;
-}
-
-body.crt-mode::-webkit-scrollbar {
-    background: #000;
-}
-body.crt-mode::-webkit-scrollbar-thumb {
-    background: #003b00;
-    border: 1px solid #00ff41;
-}
-
-/* Scanlines Overlay */
-.crt-mode::before {
-    content: " ";
-    display: block;
-    position: fixed;
-    top: 0;
-    left: 0;
-    bottom: 0;
-    right: 0;
-    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%),
-        linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
-    z-index: 9999;
-    background-size: 100% 2px, 3px 100%;
-    pointer-events: none;
-    animation: flicker 0.15s infinite;
-}
-
-/* Moving Scanline */
-.crt-mode::after {
-    content: " ";
-    display: block;
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    height: 5px;
-    background-color: rgba(0, 255, 65, 0.2);
-    box-shadow: 0 0 10px rgba(0, 255, 65, 0.4);
-    z-index: 9999;
-    pointer-events: none;
-    animation: scanline 8s linear infinite;
-    opacity: 0.3;
-}
-
-/* Reskin Elements */
-.crt-mode .switcheroo-material-card {
-    background: #001100;
-    border: 1px solid var(--crt-border);
-    box-shadow: 0 0 15px var(--crt-border);
-}
-
-.crt-mode h1,
-.crt-mode h2,
-.crt-mode h3,
-.crt-mode p,
-.crt-mode span,
-.crt-mode div,
-.crt-mode button {
-    font-family: 'Courier New', Courier, monospace !important;
-    text-shadow: 0 0 2px var(--crt-green);
-}
-
-.crt-mode .editor-grid {
-    background-color: var(--crt-border);
-    border-color: var(--crt-border);
-}
-
-/* --- FIX: CodeMirror Syntax Highlighting for CRT --- */
-
-/* Base overrides */
-.crt-mode .editor-group,
-.crt-mode .target-group .CodeMirror,
-.crt-mode .CodeMirror,
-.crt-mode .weight-script-container .CodeMirror {
-    background: #0d0208 !important;
-    color: var(--crt-green) !important;
-}
-
-/* Line Number Gutter */
-.crt-mode .CodeMirror-gutters {
-    background: #050102 !important;
-    border-right: 1px solid var(--crt-border);
-}
-.crt-mode .CodeMirror-linenumber {
-    color: #004400 !important;
-}
-
-/* Cursor */
-.crt-mode .CodeMirror-cursor {
-    border-left: 5px solid var(--crt-green) !important;
-}
-
-/* Selection */
-.crt-mode .CodeMirror-selected {
-    background: #003b00 !important;
-}
-.crt-mode .CodeMirror-focused .CodeMirror-selected {
-    background: #004400 !important;
-}
-
-/* Syntax Tokens: Force everything to Neon Green Palette */
-.crt-mode .cm-keyword,
-.crt-mode .cm-def,
-.crt-mode .cm-variable,
-.crt-mode .cm-variable-2,
-.crt-mode .cm-variable-3,
-.crt-mode .cm-operator,
-.crt-mode .cm-property,
-.crt-mode .cm-builtin,
-.crt-mode .cm-number,
-.crt-mode .cm-meta,
-.crt-mode .cm-attribute,
-.crt-mode .cm-type {
-    color: #33ff66 !important;
-    text-shadow: 0 0 2px #33ff66;
-}
-
-.crt-mode .cm-string,
-.crt-mode .cm-string-2 {
-    color: #66ff99 !important;
-}
-
-.crt-mode .cm-comment {
-    color: #008f11 !important;
-    font-style: italic;
-    text-shadow: none;
-}
-
-/* Button Reskins */
-.crt-mode .md-btn {
-    background: #000;
-    color: var(--crt-green);
-    border: 1px solid var(--crt-green);
-    box-shadow: none;
-}
-.crt-mode .md-btn:hover {
-    background: var(--crt-green);
-    color: #000;
-}
-.crt-mode .md-btn:disabled {
-    border-color: #004400;
-    color: #004400;
-}
-
-.crt-mode .translate-toolbar,
-.crt-mode .example-toolbar {
-    background-color: #001100;
-    border-color: var(--crt-border);
-}
-
-.crt-mode .material-select {
-    background-color: #000 !important;
-    background-image: url('data:image/svg+xml;utf8,<svg fill="%2300ff41" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>') !important;
-    color: var(--crt-green) !important;
-    border: 1px solid var(--crt-border);
-}
-.crt-mode .material-select:focus {
-    border-bottom-color: var(--crt-green);
-}
-
-.crt-mode .material-select-sm,
-.crt-mode .md-switch-text {
-    background-color: #000 !important;
-    color: var(--crt-green) !important;
-    border: 1px solid var(--crt-border);
-}
-
-.crt-mode .swap-icon-btn {
-    background: #000;
-    border: 1px solid var(--crt-green);
-    color: var(--crt-green);
-}
-
-/* Console Reskin */
-.crt-mode #console-output {
-    background: #000;
-    border: 1px solid var(--crt-green);
-    color: var(--crt-green);
-}
-
-/* Trace Graph */
-.crt-mode .trace-container {
-    background: #000;
-    border-color: var(--crt-border);
-}
-.crt-mode .trace-row {
-    border-left: 1px solid #004400;
-}
-.crt-mode .trace-node {
-    background: #000;
-    border-color: var(--crt-green);
-    box-shadow: 0 0 5px var(--crt-green);
-}
-.crt-mode .trace-rail {
-    background: #004400;
-}
-.crt-mode .trace-title-text {
-    color: var(--crt-green);
-}
-.crt-mode .trace-meta {
-    color: #008f11;
-}
-
-/* Tab Reskin for CRT */
-.crt-mode .output-tabs {
-    border-top: 1px solid var(--crt-border);
-}
-.crt-mode .output-tabs .tab-label {
-    color: #006600;
-}
-.crt-mode .output-tabs .tab-label:hover {
-    color: var(--crt-green);
-    background: #002200;
-}
-.crt-mode .output-tabs input[type="radio"]:checked + .tab-label {
-    color: var(--crt-green);
-    border-bottom: 2px solid var(--crt-green);
-}
-
-/* AST Container Reskin */
-.crt-mode #panel-mermaid {
-    border-top: none;
-    background: #000;
-}
-.crt-mode #ast-mermaid-target {
-    background: #000;
-    color: var(--crt-green);
-    border: 1px solid var(--crt-border);
-}
-
-/* TikZ Container Reskin for CRT */
-.crt-mode .tikz-container {
-    background-color: #000;
-    border-color: var(--crt-border);
-    /* Invert TikZ graphics (which are usually black on transparent) to make them visible */
-    filter: invert(1) hue-rotate(180deg);
-}
-
-/* Weight Script Panel Reskin */
-.crt-mode .weight-script-container {
-    border-color: var(--crt-border);
-}
-
-.crt-mode .on-device-config-bar,
-.crt-mode .runtime-impasse-card,
-.crt-mode .runtime-ir-inspector,
-.crt-mode .runtime-ir-inspector-code,
-.crt-mode .rt-badge,
-.crt-mode .rt-table th,
-.crt-mode .rt-table td,
-.crt-mode .badge-dynamic,
-.crt-mode .badge-static {
-    background: #001100 !important;
-    color: var(--crt-green) !important;
-    border-color: var(--crt-border) !important;
+    font-weight: 600;
 }
 
 .runtime-ir-inspector {
     margin-top: 16px;
     padding: 12px;
-    border: 1px solid #e0e0e0;
+    border: 1px solid var(--sw-border);
     border-radius: 6px;
-    background: #fafafa;
+    background: var(--sw-surface);
 }
 
 .runtime-ir-inspector-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: 12px;
@@ -907,4 +716,256 @@ body.crt-mode::-webkit-scrollbar-thumb {
     font-size: 12px;
     overflow-x: auto;
     max-height: 360px;
+}
+
+/* =========================================================================
+   RETRO CRT / MATRIX MODE (Photosensitivity-safe: zero >3Hz flashing)
+   ========================================================================= */
+
+@keyframes scanline {
+    0% { transform: translateY(-100%); }
+    100% { transform: translateY(100vh); }
+}
+
+body.crt-mode {
+    --crt-bg: #0d0208;
+    --crt-green: #00ff41;
+    --crt-muted: #00cc33;
+    --crt-border: #005500;
+
+    background-color: #000000;
+    color: var(--crt-green);
+    color-scheme: dark;
+}
+
+/* Static subtle scanline grid (no rapid opacity flicker) */
+.crt-mode::before {
+    content: " ";
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    right: 0;
+    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.22) 50%);
+    z-index: 9999;
+    background-size: 100% 3px;
+    pointer-events: none;
+}
+
+.crt-mode::after {
+    content: " ";
+    display: block;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background-color: rgba(0, 255, 65, 0.15);
+    z-index: 9999;
+    pointer-events: none;
+    animation: scanline 10s linear infinite;
+    opacity: 0.25;
+}
+
+.crt-mode .switcheroo-material-card {
+    --sw-card-bg: #001100;
+    --sw-surface: #001a00;
+    --sw-editor-bg: #0d0208;
+    --sw-target-bg: #090105;
+    --sw-border: #005500;
+    --sw-text: #00ff41;
+    --sw-muted: #00cc33;
+    --sw-focus: #00ff41;
+    --sw-flavour-bg: #001a00;
+    --sw-flavour-fg: #00ff41;
+    --sw-config-bg: #001100;
+    --sw-config-border: #005500;
+    box-shadow: 0 0 15px var(--crt-border);
+}
+
+.crt-mode h1,
+.crt-mode h2,
+.crt-mode h3,
+.crt-mode p,
+.crt-mode span,
+.crt-mode div,
+.crt-mode button,
+.crt-mode label {
+    font-family: 'Courier New', Courier, monospace !important;
+}
+
+.crt-mode .editor-group,
+.crt-mode .target-group .CodeMirror,
+.crt-mode .CodeMirror,
+.crt-mode .weight-script-container .CodeMirror {
+    background: #0d0208 !important;
+    color: var(--crt-green) !important;
+}
+
+.crt-mode .CodeMirror-gutters {
+    background: #050102 !important;
+    border-right: 1px solid var(--crt-border);
+}
+
+/* WCAG AA >= 4.5:1 (#00aa2b on #050102 -> 6.45:1) */
+.crt-mode .CodeMirror-linenumber {
+    color: #00aa2b !important;
+}
+
+.crt-mode .CodeMirror-cursor {
+    border-left: 3px solid var(--crt-green) !important;
+}
+
+.crt-mode .CodeMirror-selected {
+    background: #003b00 !important;
+}
+
+.crt-mode .cm-keyword,
+.crt-mode .cm-def,
+.crt-mode .cm-variable,
+.crt-mode .cm-variable-2,
+.crt-mode .cm-variable-3,
+.crt-mode .cm-operator,
+.crt-mode .cm-property,
+.crt-mode .cm-builtin,
+.crt-mode .cm-number,
+.crt-mode .cm-meta,
+.crt-mode .cm-attribute,
+.crt-mode .cm-type {
+    color: #33ff66 !important;
+}
+
+.crt-mode .cm-string,
+.crt-mode .cm-string-2 {
+    color: #66ff99 !important;
+}
+
+.crt-mode .cm-comment {
+    color: #00cc33 !important;
+    font-style: italic;
+}
+
+.crt-mode .md-btn {
+    background: #000000;
+    color: var(--crt-green);
+    border: 1px solid var(--crt-green);
+    box-shadow: none;
+}
+.crt-mode .md-btn:hover {
+    background: var(--crt-green);
+    color: #000000;
+}
+.crt-mode .md-btn:disabled {
+    border-color: #00aa2b;
+    color: #00aa2b;
+}
+
+.crt-mode .material-select {
+    background-color: #000000 !important;
+    background-image: url('data:image/svg+xml;utf8,<svg fill="%2300ff41" height="24" viewBox="0 0 24 24" width="24" xmlns="http://www.w3.org/2000/svg"><path d="M7 10l5 5 5-5z"/><path d="M0 0h24v24H0z" fill="none"/></svg>') !important;
+    color: var(--crt-green) !important;
+    border: 1px solid var(--crt-border);
+}
+
+.crt-mode .material-select-sm {
+    background-color: #000000 !important;
+    color: var(--crt-green) !important;
+    border: 1px solid var(--crt-border);
+}
+
+.crt-mode .swap-icon-btn {
+    background: #000000;
+    border: 1px solid var(--crt-green);
+    color: var(--crt-green);
+}
+
+.crt-mode #console-output {
+    background: #000000;
+    border: 1px solid var(--crt-green);
+    color: var(--crt-green);
+}
+
+.crt-mode .output-tabs .tab-label {
+    color: var(--crt-muted);
+}
+.crt-mode .output-tabs .tab-label:hover {
+    color: var(--crt-green);
+    background: #002200;
+}
+.crt-mode .output-tabs .tab-label.active,
+.crt-mode .output-tabs .tab-label[aria-selected="true"] {
+    color: var(--crt-green);
+    border-bottom: 2px solid var(--crt-green);
+}
+
+.crt-mode .tikz-container {
+    background-color: #000000;
+    border-color: var(--crt-border);
+    filter: invert(1) hue-rotate(180deg);
+}
+
+.crt-mode .on-device-config-bar,
+.crt-mode .runtime-impasse-card,
+.crt-mode .runtime-ir-inspector,
+.crt-mode .runtime-ir-inspector-code,
+.crt-mode .rt-badge,
+.crt-mode .rt-table th,
+.crt-mode .rt-table td,
+.crt-mode .badge-dynamic,
+.crt-mode .badge-static {
+    background: #001100 !important;
+    color: var(--crt-green) !important;
+    border-color: var(--crt-border) !important;
+}
+
+/* =========================================================================
+   RESPONSIVE REFLOW (WCAG 1.4.10 - 320px / 400% zoom) & REDUCED MOTION
+   ========================================================================= */
+
+@media (max-width: 768px) {
+    .switcheroo-material-card {
+        padding: 12px;
+    }
+
+    .translate-toolbar {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .select-wrapper {
+        width: 100%;
+    }
+
+    .swap-icon-btn {
+        align-self: center;
+        margin: 4px 0;
+    }
+
+    .editor-grid {
+        grid-template-columns: 1fr;
+        height: auto;
+    }
+
+    .editor-group {
+        height: 260px;
+    }
+
+    .controls-bar {
+        justify-content: flex-start;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .crt-mode::after,
+    .swap-icon-btn,
+    .icon-btn,
+    .md-btn,
+    .md-switch-track,
+    .md-switch-thumb,
+    .output-tabs .tab-label,
+    .switcheroo-material-card {
+        animation: none !important;
+        transition: none !important;
+    }
 }

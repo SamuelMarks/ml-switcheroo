@@ -2,9 +2,6 @@
 
 import inspect
 import os
-
-# Avoid actual execution of the configuration logic on import
-# We will use runpy to test the module scope
 import runpy
 import sys
 import types
@@ -16,19 +13,25 @@ docs_dir = Path(__file__).parent.parent.parent / "docs"
 
 
 def test_conf_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `monkeypatch.delenv` emits `sphinx.ext.autodoc` for conf evaluation.
+  """Verify `conf.py` configures `sphinx_immaterial` and conditional `autoapi.extension`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
   """
-  # Test without BUILD_ALL_DOCS
   monkeypatch.delenv("BUILD_ALL_DOCS", raising=False)
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
 
   assert "sphinx.ext.autodoc" in namespace["extensions"]
+  assert "sphinx_immaterial" in namespace["extensions"]
+  assert "sphinx_copybutton" not in namespace["extensions"]
+  assert "sphinxcontrib.mermaid" not in namespace["extensions"]
+  assert namespace["html_theme"] == "sphinx_immaterial"
+  assert "content.code.copy" in namespace["html_theme_options"]["features"]
+  assert namespace["html_theme_options"]["font"] == {"text": "Roboto", "code": "JetBrains Mono"}
+  assert namespace["napoleon_use_ivar"] is False
+  assert ("Attributes", "params_style") in namespace["napoleon_custom_sections"]
   assert "autoapi.extension" not in namespace["extensions"]
 
-  # Test with BUILD_ALL_DOCS
   monkeypatch.setenv("BUILD_ALL_DOCS", "1")
   namespace2 = runpy.run_path(str(docs_dir / "conf.py"))
 
@@ -36,7 +39,7 @@ def test_conf_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_linkcode_resolve_non_py_domain() -> None:
-  """Verify `runpy.run_path` handles linkcode resolve non py domain as expected."""
+  """Verify `linkcode_resolve` returns `None` for non-Python domains."""
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
@@ -44,7 +47,7 @@ def test_linkcode_resolve_non_py_domain() -> None:
 
 
 def test_linkcode_resolve_no_module() -> None:
-  """Verify `runpy.run_path` handles linkcode resolve no module as expected."""
+  """Verify `linkcode_resolve` returns `None` when module is empty."""
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
@@ -52,7 +55,7 @@ def test_linkcode_resolve_no_module() -> None:
 
 
 def test_linkcode_resolve_module_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve module not found as expected.
+  """Verify `linkcode_resolve` handles missing modules in `sys.modules` and `importlib`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -60,12 +63,31 @@ def test_linkcode_resolve_module_not_found(monkeypatch: pytest.MonkeyPatch) -> N
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
-  monkeypatch.setitem(sys.modules, "missing_module", None)  # Ensure missing
+  monkeypatch.setitem(sys.modules, "missing_module", None)
   assert linkcode_resolve("py", {"module": "missing_module"}) is None
+
+  # Also test dynamic importlib failure when module is absent from sys.modules
+  monkeypatch.delitem(sys.modules, "definitely_nonexistent_pkg_xyz_999", raising=False)
+  assert linkcode_resolve("py", {"module": "definitely_nonexistent_pkg_xyz_999", "fullname": "Foo"}) is None
+
+
+def test_linkcode_resolve_dynamic_import_success(monkeypatch: pytest.MonkeyPatch) -> None:
+  """Verify `linkcode_resolve` dynamically imports an unloaded module via `importlib`.
+
+  Args:
+      monkeypatch: Pytest monkeypatch fixture.
+  """
+  namespace = runpy.run_path(str(docs_dir / "conf.py"))
+  linkcode_resolve = namespace["linkcode_resolve"]
+
+  target_mod = "ml_switcheroo.sphinx_ext.types"
+  monkeypatch.delitem(sys.modules, target_mod, raising=False)
+  # HierarchyMap is a type alias (not inspectable function/class), exercising dynamic import + _is_inspectable/TypeError
+  assert linkcode_resolve("py", {"module": target_mod, "fullname": "HierarchyMap"}) is None
 
 
 def test_linkcode_resolve_attribute_error(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve attribute error as expected.
+  """Verify `linkcode_resolve` returns `None` when target attribute is missing.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -80,7 +102,7 @@ def test_linkcode_resolve_attribute_error(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 def test_linkcode_resolve_unwrap_and_inspect_error(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve unwrap and inspect error as expected.
+  """Verify `linkcode_resolve` unwraps `__wrapped__` and catches `TypeError` on `inspect`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -90,9 +112,8 @@ def test_linkcode_resolve_unwrap_and_inspect_error(monkeypatch: pytest.MonkeyPat
 
   mock_mod = types.ModuleType("test_mod")
 
-  # Setup an object with __wrapped__ that throws TypeError on inspect
   class DummyObj:
-    """Dummy obj."""
+    """Sentinel wrapper target class."""
 
   inner_obj = DummyObj()
   outer_obj = DummyObj()
@@ -102,13 +123,13 @@ def test_linkcode_resolve_unwrap_and_inspect_error(monkeypatch: pytest.MonkeyPat
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
   def mock_getsourcefile(obj: DummyObj) -> None:
-    """Mock getsourcefile.
+    """Raise `TypeError` during source lookup.
 
     Args:
-        obj: Input `obj` parameter value (`DummyObj`).
+        obj: Candidate object.
 
     Raises:
-        TypeError: Raised intentionally during `mock_getsourcefile` test execution.
+        TypeError: Always raised for test coverage.
     """
     raise TypeError()
 
@@ -118,7 +139,7 @@ def test_linkcode_resolve_unwrap_and_inspect_error(monkeypatch: pytest.MonkeyPat
 
 
 def test_linkcode_resolve_no_source_file(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve no source file as expected.
+  """Verify `linkcode_resolve` returns `None` when `getsourcefile` returns `None`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -137,7 +158,7 @@ def test_linkcode_resolve_no_source_file(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_linkcode_resolve_outside_repo(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve outside repo as expected.
+  """Verify `linkcode_resolve` ignores source files outside the repository root.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -149,7 +170,6 @@ def test_linkcode_resolve_outside_repo(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
-  # Mock inspect to return a path that resolves outside the repo (e.g. system lib)
   monkeypatch.setattr(inspect, "getsourcefile", lambda o: "/usr/lib/python3.10/os.py")
   monkeypatch.setattr(inspect, "getsourcelines", lambda o: (["line"], 1))
 
@@ -157,7 +177,7 @@ def test_linkcode_resolve_outside_repo(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_linkcode_resolve_success(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve success as expected.
+  """Verify `linkcode_resolve` constructs a valid GitHub line-range URL.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -169,7 +189,6 @@ def test_linkcode_resolve_success(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
-  # Project root is docs_dir.parent
   project_root = docs_dir.parent
   mock_file = project_root / "src" / "test_mod.py"
 
@@ -182,7 +201,7 @@ def test_linkcode_resolve_success(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_linkcode_resolve_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `runpy.run_path` handles linkcode resolve value error as expected.
+  """Verify `linkcode_resolve` catches `ValueError` from `os.path.relpath` and rejects `None`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for patching attributes and environment.
@@ -198,17 +217,17 @@ def test_linkcode_resolve_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(inspect, "getsourcelines", lambda o: (["line"], 1))
 
   def mock_relpath(path: str, start: str) -> str:
-    """Mock relpath.
+    """Raise `ValueError` simulating cross-drive paths.
 
     Args:
-        path: Filesystem path under test (`str`).
-        start: Input `start` parameter value (`str`).
+        path: Target path.
+        start: Base directory path.
 
     Returns:
-        Resulting `str` from mock relpath.
+        Never returns.
 
     Raises:
-        ValueError: Raised intentionally during `mock_relpath` test execution.
+        ValueError: Always raised for test coverage.
     """
     raise ValueError("Paths on different drives")
 

@@ -8,21 +8,20 @@ from ml_switcheroo.sphinx_ext.rendering import _render_flavour_dropdown, _render
 
 
 def test_render_primary_options_empty() -> None:
-  """Verify `_render_primary_options` handles empty as expected."""
+  """Verify `_render_primary_options` handles empty hierarchy."""
   hierarchy: dict[str, list[dict[str, str]]] = {}
   html: str = _render_primary_options(hierarchy)
   assert html == ""
 
 
 def test_render_primary_options_standard() -> None:
-  """Verify `_render_primary_options` handles standard as expected."""
+  """Verify `_render_primary_options` groups and escapes framework options."""
   hierarchy: dict[str, list[dict[str, str]]] = {
     "torch": [{"key": "t1", "label": "t1"}],
     "jax": [],
     "unknown_fw": [],
   }
 
-  # Needs get_adapter mock because it instantiates adapters during rendering
   class MockAdapter:
     """Mock adapter."""
 
@@ -30,9 +29,9 @@ def test_render_primary_options_standard() -> None:
       """Init.
 
       Args:
-          name (str): Adapter name.
+          name: Adapter name.
       """
-      self.display_name: str = name.capitalize()
+      self.display_name: str = "" if name == "unknown_fw" else name.capitalize()
 
   with mock.patch("ml_switcheroo.sphinx_ext.rendering.get_adapter", side_effect=MockAdapter):
     html: str = _render_primary_options(hierarchy)
@@ -61,7 +60,7 @@ def test_render_primary_options_ir_grouped() -> None:
       """Init adapter.
 
       Args:
-          name (str): Adapter framework key.
+          name: Adapter framework key.
       """
       if name == "ir":
         self.display_name: str = "ML-Switcheroo IR (JSON)"
@@ -75,46 +74,41 @@ def test_render_primary_options_ir_grouped() -> None:
     assert '<optgroup label="Level 3: Standard IR">' in html
     assert '<option value="ir">ML-Switcheroo IR (JSON)</option>' in html
     assert '<option value="ml_switcheroo_ir">ML-Switcheroo IR (Python)</option>' in html
-    assert "Level 3: Standard IR" in html
 
 
 def test_render_flavour_dropdown_empty() -> None:
-  """Verify `_render_flavour_dropdown` emits `display:none;` for empty."""
+  """Verify `_render_flavour_dropdown` emits `display:none;` and accessible label when empty."""
   hierarchy: dict[str, list[dict[str, str]]] = {"torch": [], "jax": []}
-  html: str = _render_flavour_dropdown("src", hierarchy, "torch")
+  html: str = _render_flavour_dropdown("tgt", hierarchy, "jax")
   assert '<option value="" disabled selected data-parent="">No Flavours</option>' in html
+  assert 'aria-label="Target framework flavour"' in html
   assert "display:none;" in html
 
 
 def test_render_flavour_dropdown_with_flavours() -> None:
-  """Verify `_render_flavour_dropdown` emits `display:inline-block;` for with flavours."""
+  """Verify `_render_flavour_dropdown` emits active options without Safari-broken `display:none` options."""
   hierarchy: dict[str, list[dict[str, str]]] = {
     "torch": [{"key": "torch.nn", "label": "Torch NN"}, {"key": "torch.fx", "label": "Torch FX"}],
-    "jax": [],
+    "jax": [{"key": "flax_nnx", "label": "Flax NNX"}],
   }
   html: str = _render_flavour_dropdown("src", hierarchy, "torch")
 
-  # Container should be visible because torch has children
   assert "display:inline-block;" in html
-
-  # First flavour selected
-  assert 'value="torch.nn" data-parent="torch" selected' in html
-  assert "Torch NN" in html
-
-  # Second not selected
-  assert 'value="torch.fx" data-parent="torch"  style="">' in html
-  assert "Torch FX" in html
+  assert 'aria-label="Source framework flavour"' in html
+  assert '<option value="torch.nn" data-parent="torch" selected>Torch NN</option>' in html
+  assert '<option value="torch.fx" data-parent="torch">Torch FX</option>' in html
+  # Non-active parent options are omitted from initial DOM and populated dynamically via SWITCHEROO_HIERARCHY
+  assert "flax_nnx" not in html
 
 
 def test_render_demo_html_basic(tmp_path: Path) -> None:
-  """Test the full HTML rendering method without wheels present.
+  """Test full HTML rendering, script breakout escaping, and WAI-ARIA tab/control attributes.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   hierarchy: dict[str, list[dict[str, str]]] = {"torch": [], "jax": []}
 
-  # Mock get_adapter for primary options
   class MockAdapter:
     """Mock adapter."""
 
@@ -122,11 +116,10 @@ def test_render_demo_html_basic(tmp_path: Path) -> None:
       """Init.
 
       Args:
-          name (str): Adapter name.
+          name: Adapter name.
       """
       self.display_name: str = name.capitalize()
 
-  # We need to mock path to not look at actual dist folder if we want a clean test
   with (
     mock.patch("ml_switcheroo.sphinx_ext.rendering.get_adapter", side_effect=MockAdapter),
     mock.patch("ml_switcheroo.sphinx_ext.rendering.Path") as mock_path_cls,
@@ -141,13 +134,16 @@ def test_render_demo_html_basic(tmp_path: Path) -> None:
     mock_path_obj.parents = mock_parents
     mock_path_cls.return_value = mock_path_obj
 
-    html: str = render_demo_html(hierarchy, '{"ex": "1"}', '{"tier": "1"}')
+    html: str = render_demo_html(hierarchy, '{"ex": "</script><!--"}', '{"tier": "1"}')
 
-    assert 'window.SWITCHEROO_PRELOADED_EXAMPLES = {"ex": "1"};' in html
+    assert r'window.SWITCHEROO_PRELOADED_EXAMPLES = {"ex": "<\/script><\!--"};' in html
     assert 'window.SWITCHEROO_FRAMEWORK_TIERS = {"tier": "1"};' in html
+    assert "window.SWITCHEROO_HIERARCHY =" in html
     assert "ml_switcheroo-latest-py3-none-any.whl" in html
     assert 'value="torch" selected' in html
     assert 'value="jax" selected' in html
+    assert 'id="editor-kbd-hint"' in html
+    assert 'role="tablist"' in html
     assert 'id="chk-on-device-exec"' in html
     assert 'id="on-device-config-bar"' in html
     assert 'id="select-conversion-mode"' in html
@@ -181,20 +177,17 @@ def test_render_demo_html_with_wheels(tmp_path: Path) -> None:
   """Test full HTML rendering when wheels are present.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   hierarchy: dict[str, list[dict[str, str]]] = {"jax": [], "numpy": []}
 
-  # Setup temp dist dir with a wheel
   dist_dir: Path = tmp_path / "dist"
   dist_dir.mkdir()
   wheel_path: Path = dist_dir / "ml_switcheroo-1.0.0-py3-none-any.whl"
   wheel_path.touch()
 
-  # Touch a second to test sorting by mtime
   wheel2_path: Path = dist_dir / "ml_switcheroo-1.1.0-py3-none-any.whl"
   wheel2_path.touch()
-  # Make it explicitly newer
   os.utime(wheel2_path, (os.stat(wheel_path).st_mtime + 100, os.stat(wheel_path).st_mtime + 100))
 
   class MockAdapter:
@@ -204,11 +197,10 @@ def test_render_demo_html_with_wheels(tmp_path: Path) -> None:
       """Init.
 
       Args:
-          name (str): Adapter name.
+          name: Adapter name.
       """
       self.display_name: str = name.capitalize()
 
-  # Patch the file path directly to use our tmp_path structure
   with (
     mock.patch("ml_switcheroo.sphinx_ext.rendering.get_adapter", side_effect=MockAdapter),
     mock.patch("ml_switcheroo.sphinx_ext.rendering.Path") as mock_path_cls,
@@ -221,9 +213,7 @@ def test_render_demo_html_with_wheels(tmp_path: Path) -> None:
 
     html: str = render_demo_html(hierarchy, "{}", "{}")
 
-    # Should have chosen the newer wheel
     assert 'data-wheel="ml_switcheroo-1.1.0-py3-none-any.whl"' in html
-    # Without torch, def_source should be jax (based on default priority)
     assert 'value="jax" selected' in html
 
 
@@ -231,11 +221,10 @@ def test_render_demo_html_empty_wheels_and_fallback(tmp_path: Path) -> None:
   """Test rendering when dist exists but is empty, and fallback target logic.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   hierarchy: dict[str, list[dict[str, str]]] = {"numpy": [], "mlir": []}
 
-  # Setup temp dist dir with NO wheels
   dist_dir: Path = tmp_path / "dist"
   dist_dir.mkdir()
 
@@ -246,7 +235,7 @@ def test_render_demo_html_empty_wheels_and_fallback(tmp_path: Path) -> None:
       """Initialize mock adapter with capitalized display name.
 
       Args:
-          name (str): Adapter name.
+          name: Adapter name.
       """
       self.display_name: str = name.capitalize()
 
@@ -271,7 +260,7 @@ def test_render_demo_html_no_priority_order(tmp_path: Path) -> None:
   """Test rendering when priority order is empty to hit the def_target candidate else block.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   hierarchy: dict[str, list[dict[str, str]]] = {"numpy": []}
 
@@ -282,7 +271,7 @@ def test_render_demo_html_no_priority_order(tmp_path: Path) -> None:
       """Initialize mock adapter with capitalized display name.
 
       Args:
-          name (str): Adapter name.
+          name: Adapter name.
       """
       self.display_name: str = name.capitalize()
 
@@ -297,4 +286,4 @@ def test_render_demo_html_no_priority_order(tmp_path: Path) -> None:
 
     with mock.patch("ml_switcheroo.sphinx_ext.rendering.get_framework_priority_order", return_value=[]):
       html: str = render_demo_html(hierarchy, "{}", "{}")
-      assert 'value="source_placeholder"' not in html  # it gets replaced by numpy maybe? Actually wait.
+      assert 'value="source_placeholder"' not in html

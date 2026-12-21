@@ -1,9 +1,0 @@
-operation: SegmentMask
-variants:
-  paxml:
-    api: praxis.layers.segment_mask
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-    args: {}
-std_args: []

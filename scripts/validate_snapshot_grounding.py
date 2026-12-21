@@ -1,4 +1,4 @@
-"""Validates framework mappings against extracted snapshots (`ml_ecosystem_snapshots` `v0.0.9`).
+"""Validates framework mappings against extracted snapshots (`ml_ecosystem_snapshots` `v0.0.11`).
 
 Provides a unified entrypoint delegating to `scripts.audit_against_snapshots`
 and the canonical `scripts.snapshots` grounding engine and monoid combinators.

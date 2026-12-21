@@ -429,8 +429,8 @@ class OverlayRank:
 
 
 ORD_OVERLAY_RANK: Ord[OverlayRank] = contramap_ord(
-  lexical_pair_ord(lexical_pair_ord(ORD_SEMANTIC_TIER, INT_ORD), INT_ORD),
-  lambda rank: ((rank.tier, 1 if rank.explicit_overlay else 0), rank.arity),
+  lexical_pair_ord(lexical_pair_ord(INT_ORD, ORD_SEMANTIC_TIER), INT_ORD),
+  lambda rank: ((1 if rank.explicit_overlay else 0, rank.tier), rank.arity),
 )
 
 

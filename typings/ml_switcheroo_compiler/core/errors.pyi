@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.core.errors` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.core.errors` (v0.0.6)."""
 
 import dataclasses
 import enum
@@ -173,6 +173,33 @@ class ArchiveCodecFault:
 
   codec_error: CodecError
 
+class VerificationFailureKind(str, enum.Enum):
+  """Categorical failure modes for Eager, AoT, and Backend IR verification pipelines.
+
+  Attributes:
+      EAGER_NON_FINITE: Eager execution produced NaN or Inf outputs.
+      EAGER_ZERO_STEPS: Eager execution completed zero audited IR steps.
+      SHAPE_RANK_MISMATCH: Static or runtime shape/rank mismatch during verification.
+      SEMANTIC_CONTRACT_VIOLATION: Dialect or operator semantic contract violation.
+      GROUNDING_HALLUCINATION: Unverified or hallucinated symbol detected during grounding.
+      INTERPRETER_MISMATCH: Graph interpreter output diverged from reference output.
+      CROSS_DIALECT_DRIFT: Cross-dialect numerical output exceeded tolerance.
+      GRADIENT_FD_MISMATCH: Analytical gradient diverged from finite-difference estimate.
+      BACKEND_AOT_MISMATCH: Compiled backend AoT execution diverged from eager reference.
+      EDGE_ARTIFACT_INVALID: Emitted edge artifact failed structural or schema validation.
+  """
+
+  EAGER_NON_FINITE = "eager_non_finite"
+  EAGER_ZERO_STEPS = "eager_zero_steps"
+  SHAPE_RANK_MISMATCH = "shape_rank_mismatch"
+  SEMANTIC_CONTRACT_VIOLATION = "semantic_contract_violation"
+  GROUNDING_HALLUCINATION = "grounding_hallucination"
+  INTERPRETER_MISMATCH = "interpreter_mismatch"
+  CROSS_DIALECT_DRIFT = "cross_dialect_drift"
+  GRADIENT_FD_MISMATCH = "gradient_fd_mismatch"
+  BACKEND_AOT_MISMATCH = "backend_aot_mismatch"
+  EDGE_ARTIFACT_INVALID = "edge_artifact_invalid"
+
 @dataclasses.dataclass(frozen=True)
 class InvariantViolationFault:
   """Internal compiler invariant violation variant of `CompilerDomainError`.
@@ -187,12 +214,28 @@ class InvariantViolationFault:
   invariant: str
   context: str
 
+@dataclasses.dataclass(frozen=True)
+class VerificationError:
+  """End-to-end Eager, AoT, or Backend verification failure variant of `CompilerDomainError`.
+
+  Attributes:
+      kind: Categorical `VerificationFailureKind` discriminant.
+      workload: Identifier of the workload or operator under verification.
+      dialect_or_backend: Dialect or backend target identifier where verification failed.
+      reason: Human-readable verification failure explanation.
+  """
+
+  kind: VerificationFailureKind
+  workload: str
+  dialect_or_backend: str
+  reason: str
+
 FrontendOrIrFault: typing.TypeAlias = IrUpstreamFault | FrontendLiftFault
 MiddleEndFault: typing.TypeAlias = PassExecutionFault | ShapeDTypeFault | AutodiffFault
 BackendOrRuntimeFault: typing.TypeAlias = (
   BackendCapabilityFault | BackendEmitFault | InterpreterEvalFault | DistributedTopologyFault
 )
-InfraOrInvariantFault: typing.TypeAlias = ArchiveCodecFault | InvariantViolationFault
+InfraOrInvariantFault: typing.TypeAlias = ArchiveCodecFault | InvariantViolationFault | VerificationError
 
 CompilerDomainError: typing.TypeAlias = (
   IrUpstreamFault
@@ -206,6 +249,7 @@ CompilerDomainError: typing.TypeAlias = (
   | DistributedTopologyFault
   | ArchiveCodecFault
   | InvariantViolationFault
+  | VerificationError
 )
 
 def assert_never(unreachable: typing.NoReturn) -> typing.NoReturn:
@@ -497,6 +541,8 @@ __all__ = [
   "SymbolicDifferentiationError",
   "TracingError",
   "UnimplementedMathError",
+  "VerificationError",
+  "VerificationFailureKind",
   "assert_never",
   "describe_callable_name",
   "describe_module_name",

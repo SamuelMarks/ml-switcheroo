@@ -3,27 +3,31 @@
 This module provides the logic to generate a dedicated documentation page (`.rst`)
 for every Abstract Operation defined in the Semantic Knowledge Base.
 It uses the `DocContextBuilder` and `OpPageRenderer` to produce rich,
-interactive content including the Vertical Framework Tabs.
+interactive content including the Vertical Framework Tabs, organized into
+alphabetical sub-index pages (`letter_a.rst`-`letter_z.rst`).
 
 It is designed to be connected to the Sphinx `builder-inited` event.
 
 Features:
-1. Generates `.rst` pages for operations.
-2. Exports `docs/operations.yaml` ensuring appended updates rather than destructive overwrites.
+1. Generates `.rst` pages for all operations (disambiguating case collisions via `_func`).
+2. Groups operations into alphabetical sub-index pages linked from `docs/ops/index.rst`.
+3. Exports `docs/operations.yaml` ensuring appended updates rather than destructive overwrites.
 """
 
 import shutil
 import typing
+from collections import defaultdict
 from pathlib import Path
 
-import yaml
+from ml_ecosystem_snapshots.odl import dump_odl_yaml_str
+from ml_switcheroo_types import Ok
 from pydantic import JsonValue
 from sphinx.util import logging
-from typing_extensions import override
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.exceptions import ConfigurationError
 from ml_switcheroo.semantics.manager import SemanticsManager
+from ml_switcheroo.semantics.schema import parse_strict_odl_yaml_str
 from ml_switcheroo.utils.doc_context import DocContextBuilder
 from ml_switcheroo.utils.doc_renderer import OpPageRenderer
 
@@ -55,27 +59,8 @@ class _SphinxSrcdirProtocol(typing.Protocol):
   srcdir: str | Path
 
 
-class IndentedDumper(yaml.SafeDumper):
-  """Custom Dumper to ensure lists are indented."""
-
-  @override
-  def increase_indent(self, flow: bool = False, indentless: bool = False) -> None:
-    """Increase the indentation level for YAML serialization, forcing list indentation.
-
-    Args:
-        flow: If True, writes the next collection in flow style.
-        indentless: If True, indicates that the current list has no extra indentation.
-
-    Returns:
-        The updated indentation state from the parent dumper class.
-    """
-    return super(IndentedDumper, self).increase_indent(flow, False)
-
-
 def _build_yaml_entry(op_name: str, definition: typing.Mapping[str, RuntimeTensorOrValue]) -> dict[str, JsonValue]:
   """Normalize internal semantics data into clean ODL YAML structure.
-
-  Provides safe sanitization of description strings to prevent broken RST references.
 
   Args:
       op_name: The name of the abstract operation.
@@ -119,13 +104,11 @@ def _build_yaml_entry(op_name: str, definition: typing.Mapping[str, RuntimeTenso
           clean_details[str(k)] = v
       clean_variants[str(fw)] = dict(sorted(clean_details.items()))
 
-  # Sanitize Description (Escape single backticks for RST safety)
   raw_desc = str(definition.get("description", "")).strip()
-  safe_desc = raw_desc
 
   return {
     "operation": op_name,
-    "description": safe_desc,
+    "description": raw_desc,
     "op_type": str(op_type),
     "std_args": yaml_args,
     "variants": clean_variants,
@@ -147,47 +130,86 @@ def _write_yaml_update(out_path: Path, new_entries: typing.Sequence[typing.Mappi
 
   if out_path.exists():
     try:
-      with open(out_path, "r", encoding="utf-8") as f:
-        loaded = yaml.safe_load(f)
-        if isinstance(loaded, list):
-          for item in loaded:
+      raw_existing = out_path.read_text(encoding="utf-8")
+      parsed_res = parse_strict_odl_yaml_str(raw_existing)
+      if isinstance(parsed_res, Ok):
+        if isinstance(parsed_res.value, list):
+          for item in parsed_res.value:
             if isinstance(item, dict) and "operation" in item:
               existing_map[str(item["operation"])] = item
-    except (OSError, yaml.YAMLError, ValueError, TypeError, KeyError) as e:
+      else:
+        logger.warning(f"[ml-switcheroo] Could not read existing YAML: {parsed_res.error}. Overwriting.")
+    except (OSError, ValueError, TypeError, KeyError) as e:
       logger.warning(f"[ml-switcheroo] Could not read existing YAML: {e}. Overwriting.")
 
   # Upsert new entries (Code is source of truth during auto-gen)
   for entry in new_entries:
     existing_map[str(entry["operation"])] = dict(entry)
 
-  final_list = list(existing_map.values())
-  final_list.sort(key=lambda x: str(x.get("operation", "")))
+  final_list: list[JsonValue] = [
+    existing_map[k] for k in sorted(existing_map.keys(), key=lambda key: str(existing_map[key].get("operation", "")))
+  ]
 
   try:
-    with open(out_path, "w", encoding="utf-8") as f:
-      f.write(f"# {'=' * 78}\n")
-      f.write("# ML-Switcheroo Operation Definitions (Auto-Generated)\n")
-      f.write("# Filtered: Implemented by at least 2 frameworks\n")
-      f.write(f"# {'=' * 78}\n\n")
-
-      yaml.dump(
-        final_list, f, Dumper=IndentedDumper, default_flow_style=False, sort_keys=False, allow_unicode=True, width=200
-      )
+    header_text = (
+      f"# {'=' * 78}\n"
+      "# ML-Switcheroo Operation Definitions (Auto-Generated)\n"
+      "# Filtered: Implemented by at least 2 frameworks\n"
+      f"# {'=' * 78}\n\n"
+    )
+    out_path.write_text(header_text + dump_odl_yaml_str(final_list), encoding="utf-8")
     logger.info(f"[ml-switcheroo] Updated semantic YAML at {out_path}")
-  except IOError as e:
+  except OSError as e:
     logger.warning(f"[ml-switcheroo] Failed to write YAML: {e}")
 
 
-def generate_op_docs(app: RuntimeTensorOrValue) -> None:
-  """Sphinx Event Transform Generates RST files for all operations.
+def _resolve_op_filename(op_name: str, seen_safe_names: set[str]) -> str:
+  """Compute a collision-free, case-insensitive-safe filename stem for ``op_name``.
 
-  1.  Initializes the `SemanticsManager`.
-  2.  Creates the `docs/ops` directory (cleaning it if safe).
-  3.  Iterates through all known operations.
-  4.  Builds the View Model using `DocContextBuilder`.
-  5.  Renders RST using `OpPageRenderer`.
-  6.  Writes `{op_name}.rst` files.
-  7.  Generates `index.rst` to link all operations in a TOC.
+  Disambiguates case-colliding operations (e.g. ``conv2d`` vs ``Conv2d``) by
+  appending ``_func`` (and numeric suffixes if multiple collisions occur).
+
+  Args:
+      op_name: Raw abstract operation identifier.
+      seen_safe_names: Mutable set of lowercased stems already claimed.
+
+  Returns:
+      Unique sanitized filename stem (without ``.rst`` extension).
+  """
+  safe_name = "".join(c for c in op_name if c.isalnum() or c in ("_", "-")) or "unnamed_op"
+  if safe_name.lower() == "index" or safe_name.lower().startswith("letter_"):
+    safe_name = f"{safe_name}_op"
+
+  if safe_name.lower() not in seen_safe_names:
+    seen_safe_names.add(safe_name.lower())
+    return safe_name
+
+  candidate = f"{safe_name}_func"
+  suffix = 2
+  while candidate.lower() in seen_safe_names:
+    candidate = f"{safe_name}_func_{suffix}"
+    suffix += 1
+  seen_safe_names.add(candidate.lower())
+  return candidate
+
+
+def _group_letter_for_stem(stem: str) -> str:
+  """Determine the alphabetical sub-index bucket label for an operation stem.
+
+  Args:
+      stem: Sanitized operation filename stem.
+
+  Returns:
+      Uppercase ASCII letter ``A``-``Z`` or ``Other``.
+  """
+  for ch in stem:
+    if ch.isascii() and ch.isalpha():
+      return ch.upper()
+  return "Other"
+
+
+def generate_op_docs(app: RuntimeTensorOrValue) -> None:
+  """Sphinx event callback generating RST files and sub-indexes for all operations.
 
   Args:
       app: The Sphinx application instance.
@@ -195,20 +217,14 @@ def generate_op_docs(app: RuntimeTensorOrValue) -> None:
   Raises:
       ConfigurationError: If ``app`` does not expose a ``srcdir`` attribute.
   """
-  # Determine output directory
-  # app.srcdir usually points to 'docs/'
   if not isinstance(app, _SphinxSrcdirProtocol):
     raise ConfigurationError("Sphinx application instance must expose 'srcdir'.")
   srcdir = Path(str(app.srcdir))
   out_dir = srcdir / "ops"
 
-  # Self-Healing: Clean directoy to ensure no stale checks during consistent check.
-  # If we don't clean, Sphinx might find OldOp.rst from a previous run which isn't
-  # in the new index, causing "document isn't included in any toctree" warnings.
   if out_dir.exists():
     shutil.rmtree(out_dir)
 
-  # Ensure directory exists
   out_dir.mkdir(parents=True, exist_ok=True)
 
   logger.info(f"[ml-switcheroo] Generating Operation Docs in {out_dir}")
@@ -223,11 +239,9 @@ def generate_op_docs(app: RuntimeTensorOrValue) -> None:
   if not sorted_ops:
     logger.warning("[ml-switcheroo] No operations found.")
 
-  generated_files = []
+  generated_files: list[str] = []
   yaml_entries: list[dict[str, JsonValue]] = []
-
-  # Track seen safe names to prevent case-insensitive collision on Windows/Mac
-  seen_safe_names = set()
+  seen_safe_names: set[str] = set()
 
   for op_name in sorted_ops:
     definition = known_apis[op_name]
@@ -242,19 +256,7 @@ def generate_op_docs(app: RuntimeTensorOrValue) -> None:
 
     context = builder.build(op_name, definition)
     rst_content = renderer.render_rst(context)
-
-    # Sanitize filename
-    safe_name = "".join(c for c in op_name if c.isalnum() or c in ("_", "-"))
-    if safe_name.lower() == "index":
-      safe_name = "index_op"
-
-    # Case-insensitive collision check logic
-    # e.g., 'Abs' vs 'abs'
-    if safe_name.lower() in seen_safe_names:
-      logger.debug(f"[ml-switcheroo] Skipping {op_name} (File collision with {safe_name.lower()})")
-      continue
-
-    seen_safe_names.add(safe_name.lower())
+    safe_name = _resolve_op_filename(op_name, seen_safe_names)
 
     try:
       with open(out_dir / f"{safe_name}.rst", "w", encoding="utf-8") as f:
@@ -264,31 +266,52 @@ def generate_op_docs(app: RuntimeTensorOrValue) -> None:
       pass
 
   _write_index_file(out_dir, generated_files)
-
-  # docs root is usually app.srcdir (the folder containing conf.py and index.rst)
-  docs_root = srcdir
-  _write_yaml_update(docs_root / "operations.yaml", yaml_entries)
+  _write_yaml_update(srcdir / "operations.yaml", yaml_entries)
 
 
 def _write_index_file(out_dir: Path, files: list[str]) -> None:
-  """Generate the `index.rst` file linking all generated operations.
+  """Generate `index.rst` and alphabetical `letter_<x>.rst` sub-index pages.
 
   Args:
-      out_dir: The directory where the index file should be located.
-      files: List of filenames (without extension) to include in the toctree.
-
+      out_dir: Directory where `index.rst` and sub-index files are written.
+      files: List of operation filename stems (without `.rst`) to organize.
   """
+  grouped: dict[str, list[str]] = defaultdict(list)
+  for stem in files:
+    grouped[_group_letter_for_stem(stem)].append(stem)
+
+  sorted_letters = sorted(grouped.keys(), key=lambda k: (k == "Other", k))
+  sub_index_names: list[str] = []
+
+  for letter in sorted_letters:
+    sub_stem = f"letter_{letter.lower()}"
+    sub_index_names.append(sub_stem)
+    title = f"Operations: {letter}"
+    sub_lines = [
+      title,
+      "=" * len(title),
+      "",
+      ".. toctree::",
+      "   :maxdepth: 1",
+      f"   :caption: {title}",
+      "",
+    ]
+    sub_lines.extend(f"   {name}" for name in grouped[letter])
+    (out_dir / f"{sub_stem}.rst").write_text("\n".join(sub_lines) + "\n", encoding="utf-8")
+
   index_path = out_dir / "index.rst"
   header = [
     "Operation Reference",
     "===================",
     "",
+    "Browse abstract operations alphabetically across supported deep learning dialects.",
+    "",
     ".. toctree::",
     "   :maxdepth: 1",
-    "   :caption: Operations",
+    "   :caption: Alphabetical Index",
     "",
   ]
-  header.extend(f"   {name}" for name in files)
+  header.extend(f"   {sub_name}" for sub_name in sub_index_names)
 
   with open(index_path, "w", encoding="utf-8") as f:
-    f.write("\n".join(header))
+    f.write("\n".join(header) + "\n")

@@ -61,6 +61,7 @@ def test_clean(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatc
   static_dir.mkdir(exist_ok=True)
   (static_dir / "old.whl").write_text("whl")
   (static_dir / "wheels.json").write_text("{}")
+  (static_dir / "mermaid.min.js").write_text("mmd")
 
   monkeypatch.setattr(build_docs, "ROOT_FILES", ("README.md",))
 
@@ -72,6 +73,7 @@ def test_clean(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatc
   assert not dest.exists()
   assert not (static_dir / "old.whl").exists()
   assert not (static_dir / "wheels.json").exists()
+  assert not (static_dir / "mermaid.min.js").exists()
 
 
 def test_clean_no_dirs(mock_env: tuple[Path, Path, Path]) -> None:
@@ -414,6 +416,8 @@ def test_build_not_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Mo
   monkeypatch.setattr(build_docs, "calculate_unique_variants", mock_calc)
   mock_wheel: mock.MagicMock = mock.Mock()
   monkeypatch.setattr(build_docs, "build_wheel", mock_wheel)
+  mock_mmd: mock.MagicMock = mock.Mock()
+  monkeypatch.setattr(build_docs, "stage_mermaid", mock_mmd)
 
   mock_run: mock.MagicMock = mock.Mock()
   mock_run.return_value.returncode = 0
@@ -425,12 +429,15 @@ def test_build_not_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Mo
   assert ret == 0
   mock_calc.assert_called_once()
   mock_wheel.assert_called_once()
+  mock_mmd.assert_called_once()
 
   cmd = mock_run.call_args[0][0]
   assert cmd == [
     sys.executable,
     "-m",
     "sphinx",
+    "-W",
+    "--keep-going",
     "-j",
     "auto",
     "-b",
@@ -454,6 +461,7 @@ def test_build_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Monkey
 
   monkeypatch.setattr(build_docs, "calculate_unique_variants", mock.Mock())
   monkeypatch.setattr(build_docs, "build_wheel", mock.Mock())
+  monkeypatch.setattr(build_docs, "stage_mermaid", mock.Mock())
 
   mock_run: mock.MagicMock = mock.Mock()
   mock_run.return_value.returncode = 0
@@ -467,6 +475,8 @@ def test_build_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Monkey
     sys.executable,
     "-m",
     "sphinx",
+    "-W",
+    "--keep-going",
     "-j",
     "auto",
     "-b",
@@ -566,3 +576,32 @@ def test_main_sys_exit_mocked(mock_env: tuple[Path, Path, Path], monkeypatch: py
   with mock.patch.object(sys, "argv", test_args), pytest.raises(SystemExit) as exc:
     runpy.run_path(str(scripts_dir / "build_docs.py"), run_name="__main__")
   assert exc.value.code == 0
+
+
+def test_stage_mermaid_delegation(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+  """Verify `stage_mermaid` delegates to `stage_mermaid_bundle` with `allow_download=True`.
+
+  Args:
+      mock_env: Mock project environment paths.
+      monkeypatch: Pytest monkeypatch fixture.
+  """
+  project_root, docs_dir, _ = mock_env
+  calls: list[tuple[Path, Path, bool]] = []
+
+  def fake_stage(root: Path, dst: Path, allow_download: bool = False) -> bool:
+    """Record `stage_mermaid_bundle` arguments without network access.
+
+    Args:
+        root: Project root path.
+        dst: Static destination directory.
+        allow_download: Download flag.
+
+    Returns:
+        True sentinel.
+    """
+    calls.append((root, dst, allow_download))
+    return True
+
+  monkeypatch.setattr("ml_switcheroo.sphinx_ext.hooks.stage_mermaid_bundle", fake_stage)
+  build_docs.stage_mermaid()
+  assert calls == [(project_root, docs_dir / "_static", True)]

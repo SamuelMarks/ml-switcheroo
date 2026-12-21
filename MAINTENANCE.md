@@ -169,7 +169,7 @@ python3 scripts/audit_against_snapshots.py --report-md audit_report.md --report-
 
 ### Upgrading Core Ecosystem Wheels (`ml-ecosystem-snapshots`, `ml-switcheroo-ir`, `ml-switcheroo-compiler`)
 
-When new versioned wheels are released under `SamuelMarks/ml-ecosystem-snapshots` (currently `v0.0.9`), `SamuelMarks/ml-switcheroo-ir` (currently `v0.0.9`), or `SamuelMarks/ml-switcheroo-compiler` (currently `v0.0.4`):
+When new versioned wheels are released under `SamuelMarks/ml-ecosystem-snapshots` (currently `v0.0.10`), `SamuelMarks/ml-switcheroo-ir` (currently `v0.0.11`), or `SamuelMarks/ml-switcheroo-compiler` (currently `v0.0.6`):
 1. Update the wheel URLs in `requirements.txt`:
    ```text
    ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/vX.Y.Z/ml_switcheroo_ir-X.Y.Z-py3-none-any.whl
@@ -303,7 +303,7 @@ python3 scripts/build_docs.py
 | `src/ml_switcheroo/semantics/nvidia_sass_isa.yaml` (`& .json`) | **Hardware Spec** | Declarative instruction set architecture schema for NVIDIA SASS (Ampere/Hopper). | `scripts/expand_variant_parity.py` |
 | `src/ml_switcheroo/semantics/rdna_isa.yaml` (`& .json`) | **Hardware Spec** | Declarative instruction set architecture schema for AMD RDNA (GFX10/GFX11/GFX12/GFX12.5). | `scripts/expand_variant_parity.py` |
 | `src/ml_switcheroo/semantics/schema.yaml` | **Schema** | Formal YAML schema for `SemanticsFile` validation (`ml_switcheroo schema` exports the `OperationDef` JSON Schema). | `ml_switcheroo schema` |
-| `ml-ecosystem-snapshots` (`v0.0.9` Ghost Envelopes) | **Ghost Snapshot** | Certified Ghost Protocol v2 `ProvenSnapshot[FullyCertifiedSnapshotPhase]` envelopes (overrideable via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`). | `scripts/validate_snapshot_grounding.py`, `scripts/audit_against_snapshots.py` |
+| `ml-ecosystem-snapshots` (`v0.0.10` Ghost Envelopes) | **Ghost Snapshot** | Certified Ghost Protocol v2 `ProvenSnapshot[FullyCertifiedSnapshotPhase]` envelopes (overrideable via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`). | `scripts/validate_snapshot_grounding.py`, `scripts/audit_against_snapshots.py` |
 
 ---
 
@@ -336,7 +336,7 @@ The `scripts/` directory provides essential automation tools for auditing, catal
 | `build_docs.py` | Builds Sphinx documentation, bundling `ml-switcheroo`, `ml-switcheroo-ir`, `ml-ecosystem-snapshots`, `ml-switcheroo-compiler`, and `zero-*` wheels for the interactive WASM demo. | `python scripts/build_docs.py` |
 | `test_wasm_ghost.py` | Verifies that `SemanticsManager` loads YAML/JSON snapshots in WASM Ghost Mode without importing heavy ML packages (`torch`, `jax`, `tensorflow`, `mlx`). | `python scripts/test_wasm_ghost.py` |
 | `check_snapshot_regressions.py` | Diffs framework snapshots or live isolated extracts, identifies API removals/deprecations, and outputs markdown changelogs. | `python scripts/check_snapshot_regressions.py --older snap_old.json --newer snap_new.json --fail-on-breaking` |
-| `validate_snapshot_grounding.py` | Verifies applicatively that all semantic operations and framework variants are grounded in `ml-ecosystem-snapshots` `v0.0.9`. | `python scripts/validate_snapshot_grounding.py --strict` |
+| `validate_snapshot_grounding.py` | Verifies applicatively that all semantic operations and framework variants are grounded in `ml-ecosystem-snapshots` `v0.0.10`. | `python scripts/validate_snapshot_grounding.py --strict` |
 
 ---
 
@@ -347,5 +347,5 @@ The repository strictly enforces codebase-wide quality checks through `pre-commi
 1. **100% Documentation Coverage**: `interrogate --fail-under=100`, `ruff` pydocstyle (`D`), and `scripts/check_docstrings.py` enforce that every `.py` and `.pyi` module, class (`Attributes:`), function, method, generator (`Yields:`), raising body (`Raises:`), and parameter (`Args:`) across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/` is documented.
 2. **100% Test Coverage**: `pytest-cov` (`--cov-branch --cov-fail-under=100`) and `scripts/check_function_coverage.py` enforce 100% line, branch, function, and module-scope coverage across `src/`, `scripts/`, and `docs/` with disk inventory cross-checking and zero `# pragma: no cover` exclusions.
 3. **Zero-Loophole Strong Typing & Anti-Reflection (`mypy --strict` & `scripts/lint_typing.py`)**: Enforces zero `Any`, zero `object`, zero `Hashable`, zero `typing.cast`, zero `# type: ignore`, zero reflection builtins (`getattr`, `setattr`, `hasattr`, `delattr`, `vars`, `globals`, `locals`), zero reflection attributes (`.__dict__`, `.__mro__`), and zero direct dunder method calls across `src/`, `scripts/`, `docs/`, `tests/`, and `typings/`, alongside strict `pydantic.BaseModel` (`extra="forbid"`) schemas.
-4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py --strict`, `scripts/validate_odl_json.py`, `scripts/compile_odl_catalog.py --verify-only`, and `scripts/audit_against_snapshots.py --strict` verify that all operations in the Semantic Manager are grounded in certified `ml-ecosystem-snapshots` `v0.0.9` envelopes.
+4. **Snapshot Grounding & ODL Validation**: `scripts/validate_snapshot_grounding.py --strict`, `scripts/validate_odl_json.py`, `scripts/compile_odl_catalog.py --verify-only`, and `scripts/audit_against_snapshots.py --strict` verify that all operations in the Semantic Manager are grounded in certified `ml-ecosystem-snapshots` `v0.0.10` envelopes.
 5. **Architectural Guardrails**: `scripts/lint_architecture.py` bans hardcoded framework strings in core/plugins, cross-layer imports, `ImportError`/`find_spec` shims around core algebraic wheels, and `MLSwitcherooError` raises inside pure compiler/analysis modules; `scripts/check_python_loc.sh` enforces a 1,500-LOC ceiling per Python file.

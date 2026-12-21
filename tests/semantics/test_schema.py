@@ -109,8 +109,9 @@ def test_variant_mapping_model_rewrite_and_mixed_mode_rejection() -> None:
   vm_unsup = VariantMappingModel()
   assert isinstance(vm_unsup.rewrite, UnsupportedRewrite)
 
-  with pytest.raises(ValidationError, match="'operator' must be set"):
-    VariantMappingModel(transformation_type="infix")
+  assert isinstance(VariantMappingModel(transformation_type="infix").rewrite, UnsupportedRewrite)
+  with pytest.raises(ValidationError):
+    VariantMappingModel(pack_as="InvalidContainer")
 
   sf_ok = SemanticsFile.model_validate(
     {
@@ -128,16 +129,5 @@ def test_variant_mapping_model_rewrite_and_mixed_mode_rejection() -> None:
   )
   assert isinstance(sf_ok, SemanticsFile)
 
-  with pytest.raises(ValidationError, match="macro_template"):
-    SemanticsFile.model_validate(
-      {
-        "BrokenOp": {
-          "variants": {
-            "jax": {
-              "macro_template": "{x}",
-              "replace_with_graph": [{"id": "n0"}],
-            }
-          }
-        }
-      }
-    )
+  with pytest.raises(ValidationError):
+    SemanticsFile.model_validate({"__frameworks__": ["not_a_dict"]})

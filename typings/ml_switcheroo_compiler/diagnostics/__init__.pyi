@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.diagnostics` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.diagnostics` (v0.0.6)."""
 
 from ml_switcheroo_compiler.diagnostics.shape_debugger import (
   debug_shapes as debug_shapes,

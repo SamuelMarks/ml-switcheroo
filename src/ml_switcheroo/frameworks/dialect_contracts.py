@@ -1,4 +1,4 @@
-"""`FrontendDialectContract` Witnesses & N-to-M Dialect Conversion Pipeline (`v0.0.4`).
+"""`FrontendDialectContract` Witnesses & N-to-M Dialect Conversion Pipeline (`v0.0.6`).
 
 Equips all executable tensor dialects (`torch`, `jax`, `flax_nnx`, `mlx`, `keras`,
 `tensorflow`, `numpy`, `paxml`) with lawful `ml_switcheroo_compiler.contracts`

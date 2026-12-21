@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.transforms.autodiff` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.transforms.autodiff` (v0.0.6)."""
 
 from collections.abc import Sequence
 

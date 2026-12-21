@@ -1,9 +1,0 @@
-operation: LayerwiseShardablePipelined
-variants:
-  paxml:
-    api: paxml.layers.LayerwiseShardablePipelined
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-    args: {}
-std_args: []

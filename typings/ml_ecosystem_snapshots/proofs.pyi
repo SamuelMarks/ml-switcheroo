@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.proofs` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.proofs` (v0.0.10)."""
 
 import typing
 from pathlib import Path

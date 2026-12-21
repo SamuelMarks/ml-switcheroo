@@ -1,7 +1,0 @@
-operation: VCmpxGeU64
-variants:
-  rdna:
-    api: v_cmpx_ge_u64
-    description: Auto-mapped instruction V_CMPX_GE_U64
-    args: {}
-std_args: []

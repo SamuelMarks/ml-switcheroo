@@ -1,7 +1,6 @@
 """Unit tests for `NvidiaSassSynthesizer` and `NvidiaSassBackend` (`ml_switcheroo.core.compiler.backends.nvidia_sass`)."""
 
 import json
-import os
 import typing
 from unittest.mock import MagicMock, mock_open
 
@@ -198,15 +197,21 @@ def test_sass_synthesizer_from_graph_macros_prefixes_and_fallbacks(monkeypatch: 
   unmapped_nodes = synth.from_graph(LogicalGraph(nodes={"op1": LogicalNode("op1", "UnknownOp")}))
   assert "Unmapped Op" in str(unmapped_nodes[0])
 
-  # Missing `macros.json` and missing function in `macros.json`
+  # Missing manifest and missing function in `macros_json_path`
+  import os
+
+  from ml_switcheroo_types import Err
+
+  import ml_switcheroo.core.compiler.isa.synthesizer as isa_synth_mod
+
   with monkeypatch.context() as mp:
-    mp.setattr(os.path, "exists", lambda _p: False)
+    mp.setattr(isa_synth_mod, "load_compiler_manifest", lambda _name: Err("missing"))
     assert synth_mod.NvidiaSassSynthesizer(semantics=None).macro_registry == {}
 
   with monkeypatch.context() as mp:
     mp.setattr(os.path, "exists", lambda _p: True)
     mp.setattr("builtins.open", mock_open(read_data=json.dumps({"dummy_op": "non_existent_func"})))
-    assert "dummy_op" not in synth_mod.NvidiaSassSynthesizer(semantics=None).macro_registry
+    assert "dummy_op" not in synth_mod.NvidiaSassSynthesizer(semantics=None, macros_json_path="dummy.json").macro_registry
 
 
 def test_sass_synthesizer_to_python_and_operand_conversions() -> None:

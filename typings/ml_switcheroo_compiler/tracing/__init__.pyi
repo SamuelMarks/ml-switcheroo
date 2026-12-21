@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.tracing` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.tracing` (v0.0.6)."""
 
 from ml_switcheroo_compiler.tracing.state import TracingState as TracingState
 from ml_switcheroo_compiler.tracing.state import global_tracing_state as global_tracing_state

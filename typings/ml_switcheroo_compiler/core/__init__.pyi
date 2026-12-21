@@ -1,5 +1,11 @@
-"""Strict type stubs for `ml_switcheroo_compiler.core` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.core` (v0.0.6)."""
 
+from ml_switcheroo_compiler.core.config import (
+  EagerExecutionScope as EagerExecutionScope,
+)
+from ml_switcheroo_compiler.core.config import (
+  EagerMode as EagerMode,
+)
 from ml_switcheroo_compiler.core.device import (
   COMPILER_DEVICE_EQ as COMPILER_DEVICE_EQ,
 )
@@ -136,6 +142,12 @@ from ml_switcheroo_compiler.core.errors import (
   UnimplementedMathError as UnimplementedMathError,
 )
 from ml_switcheroo_compiler.core.errors import (
+  VerificationError as VerificationError,
+)
+from ml_switcheroo_compiler.core.errors import (
+  VerificationFailureKind as VerificationFailureKind,
+)
+from ml_switcheroo_compiler.core.errors import (
   assert_never as assert_never,
 )
 from ml_switcheroo_compiler.core.errors import (
@@ -217,6 +229,8 @@ __all__ = [
   "Device",
   "DeviceType",
   "DistributedTopologyFault",
+  "EagerExecutionScope",
+  "EagerMode",
   "EvaluationError",
   "FrontendBoundaryViolationError",
   "FrontendLiftFault",
@@ -240,6 +254,8 @@ __all__ = [
   "TracingError",
   "UnimplementedMathError",
   "Variable",
+  "VerificationError",
+  "VerificationFailureKind",
   "assert_never",
   "describe_callable_name",
   "describe_module_name",

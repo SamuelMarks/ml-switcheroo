@@ -165,6 +165,7 @@ def audit_inline_snippets(
     "praxis": "paxml",
     "ir": "ir",
     "ml_switcheroo_ir": "ir",
+    "ml_switcheroo_types": "switcheroo_types",
     "sw_ir": "ir",
   }
 
@@ -239,6 +240,7 @@ def audit_python_ast(
     "praxis": "paxml",
     "ir": "ir",
     "ml_switcheroo_ir": "ir",
+    "ml_switcheroo_types": "switcheroo_types",
     "sw_ir": "ir",
   }
 

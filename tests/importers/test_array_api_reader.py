@@ -239,6 +239,14 @@ def test_parse_snapshot_valid(tmp_path: Path) -> None:
         },
         "skip_non_dict",
         {"api_path": "array_api._private"},
+        {"name": ""},
+        {
+          "name": "where",
+          "params": [
+            {"name": "condition", "kind": "POSITIONAL_ONLY", "annotation": "Array"},
+            {"name": "x, y", "kind": "KEYWORD_ONLY", "annotation": "Array"},
+          ],
+        },
       ]
     },
     "operations": {
@@ -256,7 +264,7 @@ def test_parse_snapshot_valid(tmp_path: Path) -> None:
   }
   import json
 
-  snap_file = tmp_path / "array_api_v2024.12.json"
+  snap_file = tmp_path / "array_api_v2025.12.json"
   snap_file.write_text(json.dumps(snap_data))
 
   importer = ArrayApiSpecImporter()
@@ -268,6 +276,7 @@ def test_parse_snapshot_valid(tmp_path: Path) -> None:
 
   assert "abs" in res
   assert res["abs"]["std_args"] == [("x", "Array")]
+  assert res["where"]["kwonly_args"] == ["x", "y"]
 
 
 def test_parse_snapshot_non_container_sections(tmp_path: Path) -> None:
@@ -367,7 +376,7 @@ def test_sync_with_snapshot_and_golden(tmp_path: Path) -> None:
   """
   from ml_switcheroo.semantics.paths import resolve_snapshots_dir
 
-  snap_path = resolve_snapshots_dir() / "array_api_v2024.12.json"
+  snap_path = resolve_snapshots_dir() / "array_api_v2025.12.json"
   importer = ArrayApiSpecImporter()
 
   if snap_path.exists():
@@ -394,16 +403,34 @@ def test_sync_with_snapshot_and_golden(tmp_path: Path) -> None:
 
 
 def test_parse_snapshot_default_path(tmp_path: Path) -> None:
-  """Tests parse_snapshot using default path resolution.
+  """Tests parse_snapshot using default path resolution across populated, empty, and missing directories.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
   import json
 
-  snap_file = tmp_path / "array_api_v2024.12.json"
-  snap_file.write_text(json.dumps({"categories": {"array": []}}))
+  import pytest
+
+  empty_dir = tmp_path / "empty_snaps"
+  empty_dir.mkdir()
   importer = ArrayApiSpecImporter()
+
+  with (
+    patch("ml_switcheroo.importers.array_api_reader.resolve_snapshots_dir", return_value=empty_dir),
+    pytest.raises(FileNotFoundError),
+  ):
+    importer.parse_snapshot()
+
+  missing_dir = tmp_path / "missing_snaps"
+  with (
+    patch("ml_switcheroo.importers.array_api_reader.resolve_snapshots_dir", return_value=missing_dir),
+    pytest.raises(FileNotFoundError),
+  ):
+    importer.parse_snapshot()
+
+  snap_file = tmp_path / "array_api_v2025.12.json"
+  snap_file.write_text(json.dumps({"categories": {"array": []}}))
 
   with patch("ml_switcheroo.importers.array_api_reader.resolve_snapshots_dir", return_value=tmp_path):
     res = importer.parse_snapshot()

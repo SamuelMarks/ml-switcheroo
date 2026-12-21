@@ -326,21 +326,21 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
   """
   snap_dir = tmp_path / "target_snaps"
   snap_dir.mkdir()
-  (snap_dir / "array_api_v2024.12.json").write_text(
+  (snap_dir / "array_api_v2025.12.json").write_text(
     json.dumps({"categories": {"elementwise": [{"name": "add", "api_path": "array_api.add", "params": []}]}}),
     encoding="utf-8",
   )
-  (snap_dir / "scipy_v1.13.1.json").write_text(
+  (snap_dir / "scipy_v1.18.1.json").write_text(
     json.dumps({"categories": {"special": [{"name": "erf", "api_path": "scipy.special.erf", "params": []}]}}),
     encoding="utf-8",
   )
-  (snap_dir / "safetensors_v0.7.0.json").write_text(
+  (snap_dir / "safetensors_v0.8.0.json").write_text(
     json.dumps({"categories": {"io": [{"name": "save_file", "api_path": "safetensors.torch.save_file", "params": []}]}}),
     encoding="utf-8",
   )
   snapshots = load_snapshots_multi([snap_dir])
   checksums = compute_snapshot_checksums([snap_dir])
-  assert {"array_api_v2024.12.json", "scipy_v1.13.1.json", "safetensors_v0.7.0.json"} <= set(checksums.keys())
+  assert {"array_api_v2025.12.json", "scipy_v1.18.1.json", "safetensors_v0.8.0.json"} <= set(checksums.keys())
 
   mgr = SemanticsManager(load_defaults=False)
   mgr.data = {
@@ -406,8 +406,17 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
     load_snapshots_multi([tmp_path / "missing_strict_dir"], strict=True)
 
   flat: dict[str, dict[str, dict[str, JsonValue]]] = {}
-  _flatten_single_framework("hw", ["str_item", {"no_mnemonic": 1}, {"mnemonic": "v_add"}], flat)
-  assert "v_add" in flat["hw"]
+  _flatten_single_framework(
+    "hw",
+    [
+      "str_item",
+      {"no_mnemonic": 1},
+      {"mnemonic": "v_add"},
+      {"api_path": "arith.addf", "class_name": "AddFOp", "name": ""},
+    ],
+    flat,
+  )
+  assert {"v_add", "arith.addf", "AddFOp"} <= set(flat["hw"].keys())
   _flatten_single_framework("invalid_scalar", 12345, flat)
   assert flat["invalid_scalar"] == {}
   _flatten_single_framework(

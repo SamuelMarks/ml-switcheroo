@@ -1,4 +1,4 @@
-"""Property-based algebraic law tests for `ml-switcheroo-compiler` v0.0.4 conformed typeclasses."""
+"""Property-based algebraic law tests for `ml-switcheroo-compiler` v0.0.6 conformed typeclasses."""
 
 from __future__ import annotations
 
@@ -542,7 +542,7 @@ def test_typed_compiler_pass_kleisli_category_laws_over_cumulative_phases() -> N
     """
     manifest_ok: dict[str, tuple[str, ...]] = {"ai.onnx": ("Input", "Output", "Relu", "Sigmoid", "Neg", "Abs")}
     ground_pass = build_grounding_proof_pass(snapshots_path=manifest_ok)
-    ground_fail_pass = build_grounding_proof_pass()
+    ground_fail_pass = build_grounding_proof_pass(snapshots_path="__empty_manifest__")
 
     # Raw TypedCompilerPass Kleisli laws: SCHEMA_PROOF_PASS >>> SHARDING_PROOF_PASS >>> ground_pass
     id_acyclic: TypedCompilerPass[AcyclicSortedPhase, AcyclicSortedPhase] = _typed_identity_pass("acyclic")

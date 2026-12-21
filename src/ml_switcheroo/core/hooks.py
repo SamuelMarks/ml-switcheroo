@@ -247,7 +247,10 @@ class HookContext:
       return []
     op_model = query_operation(self.semantics, op_name)
     if op_model is not None:
-      return [item.name if isinstance(item, ParameterDef) else item for item in op_model.std_args]
+      return [
+        item.name if isinstance(item, ParameterDef) else (item[0] if isinstance(item, tuple) else item)
+        for item in op_model.std_args
+      ]
 
     details = self.semantics.get_definition_by_id(op_name)
     if not details:

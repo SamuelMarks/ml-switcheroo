@@ -1,7 +1,0 @@
-operation: VCvtF16U16
-variants:
-  rdna:
-    api: v_cvt_f16_u16
-    description: Auto-mapped instruction V_CVT_F16_U16
-    args: {}
-std_args: []

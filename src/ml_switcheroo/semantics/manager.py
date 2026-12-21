@@ -19,19 +19,19 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-import yaml
-from ml_ecosystem_snapshots import (
-  DIFF_CHANGELOG_PRETTY,
+from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult
+from ml_ecosystem_snapshots.errors import (
   GroundingBatchFault,
   IntrospectionFault,
   SnapshotDomainError,
   SnapshotEnvelopeFault,
   SnapshotNotFoundFault,
 )
-from ml_ecosystem_snapshots.diff import DiffableSnapshotInput, DiffResult
 from ml_ecosystem_snapshots.grounding.models import GroundingReport
+from ml_ecosystem_snapshots.odl import dump_odl_yaml_str
+from ml_ecosystem_snapshots.typeclasses import DIFF_CHANGELOG_PRETTY
 from ml_switcheroo_ir import Err, NonEmpty, Ok, Result
-from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
+from ml_switcheroo_types import SemanticTier as SemanticTier
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, PatternDef
@@ -43,7 +43,7 @@ from ml_switcheroo.frameworks.base import FrameworkAdapter, get_adapter
 # New modular loaders
 from ml_switcheroo.semantics.file_loader import KnowledgeBaseLoader
 from ml_switcheroo.semantics.overlay_monoid import JSON_OBJECT_CODEC, decode_json_path
-from ml_switcheroo.semantics.paths import resolve_semantics_dir
+from ml_switcheroo.semantics.paths import resolve_odl_operations_dir, resolve_semantics_dir
 from ml_switcheroo.semantics.registry_loader import RegistryLoader
 from ml_switcheroo.semantics.schema import FrameworkTraits
 from ml_switcheroo.types import (
@@ -642,14 +642,13 @@ class SemanticsManager:
 
     safe_name = abstract_id.replace("/", "_")
     filename = f"{safe_name}.yaml"
-    odl_dir = resolve_semantics_dir() / "odl"
+    odl_dir = resolve_odl_operations_dir(resolve_semantics_dir())
     odl_dir.mkdir(parents=True, exist_ok=True)
     file_path = odl_dir / filename
 
     try:
-      with open(file_path, "w", encoding="utf-8") as f:
-        yaml.dump(final_data, f, sort_keys=False, indent=2, default_flow_style=False)
-    except (OSError, yaml.YAMLError, KeyError, ValueError, TypeError) as e:
+      file_path.write_text(dump_odl_yaml_str(final_data), encoding="utf-8")
+    except (OSError, KeyError, ValueError, TypeError) as e:
       print(f"❌ Failed to write update for {abstract_id} to {filename}: {e}")
 
   def lookup_snapshot_symbol(
@@ -809,8 +808,8 @@ class SemanticsManager:
     fw_res = parse_framework_id(str(framework))
     if isinstance(fw_res, Err):
       return fw_res
-    from ml_ecosystem_snapshots import EnvelopeValidPhase, ProvenSnapshot
     from ml_ecosystem_snapshots.api import extract_snapshot_isolated
+    from ml_ecosystem_snapshots.proofs import EnvelopeValidPhase, ProvenSnapshot
 
     try:
       res: Result[SnapshotDomainError, ProvenSnapshot[EnvelopeValidPhase]] = extract_snapshot_isolated(

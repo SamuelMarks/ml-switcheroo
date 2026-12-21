@@ -1,7 +1,0 @@
-operation: SBitset1B32
-variants:
-  rdna:
-    api: s_bitset1_b32
-    description: Auto-mapped instruction S_BITSET1_B32
-    args: {}
-std_args: []

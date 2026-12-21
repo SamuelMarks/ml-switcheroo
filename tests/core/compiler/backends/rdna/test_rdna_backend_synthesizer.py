@@ -254,15 +254,17 @@ class DummySemantics(SemanticsManager):
 
 def test_rdna_synthesizer_branches() -> None:
   """Verify `LogicalGraph` handles RDNA synthesizer branches as expected."""
-  # 1. Test when macros.json does not exist
-  with patch("os.path.exists", return_value=False):
+  # 1. Test when bundled manifest lookup fails
+  from ml_switcheroo_types import Err
+
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.load_compiler_manifest", return_value=Err("missing")):
     synth = RdnaSynthesizer(semantics=DummySemantics())
     assert synth.macro_registry == {}
 
-  # 2. Test when macros.json exists but is empty
-  from unittest.mock import mock_open
+  # 2. Test when bundled manifest is empty
+  from ml_switcheroo_types import Ok
 
-  with patch("os.path.exists", return_value=True), patch("builtins.open", mock_open(read_data="{}")):
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.load_compiler_manifest", return_value=Ok({})):
     synth2 = RdnaSynthesizer(semantics=DummySemantics())
     assert synth2.macro_registry == {}
 
@@ -293,31 +295,28 @@ def test_rdna_synthesizer_branches() -> None:
 
 
 def test_synthesizer_init(tmp_path: pathlib.Path) -> None:
-  """Verify `RdnaSynthesizer` emits `Conv2d` for synthesizer init.
+  """Verify `RdnaSynthesizer` loads override `macros_json_path` and handles missing manifests.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
+  from ml_switcheroo_types import Err
+
   macros_json = tmp_path / "macros.json"
   macros_json.write_text('{"Conv2d": "expand_conv2d", "UnknownOp": "expand_unknown"}')
 
   semantics = MockSemanticsManager()
+  synthesizer = RdnaSynthesizer(semantics, macros_json_path=str(macros_json))
+  assert "Conv2d" in synthesizer.macro_registry
+  assert "UnknownOp" not in synthesizer.macro_registry
 
-  with (
-    patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.dirname", return_value=str(tmp_path)),
-    patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.exists", return_value=True),
-  ):
-    synthesizer = RdnaSynthesizer(semantics)
-    assert "Conv2d" in synthesizer.macro_registry
-    assert "UnknownOp" not in synthesizer.macro_registry
-
-  with patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.exists", return_value=False):
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.load_compiler_manifest", return_value=Err("missing")):
     synth2 = RdnaSynthesizer(semantics)
     assert "Conv2d" not in synth2.macro_registry
 
 
 def test_synthesizer_init_yaml(tmp_path: pathlib.Path) -> None:
-  """Tests RDNA synthesizer initialization when macros.yaml is present.
+  """Tests RDNA synthesizer initialization when `macros_yaml_path` is provided.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
@@ -326,25 +325,25 @@ def test_synthesizer_init_yaml(tmp_path: pathlib.Path) -> None:
   macros_yaml.write_text("Conv2d: expand_conv2d\nUnknownOp: expand_unknown\n")
 
   semantics = MockSemanticsManager()
-  with patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.dirname", return_value=str(tmp_path)):
-    synth = RdnaSynthesizer(semantics)
-    assert "Conv2d" in synth.macro_registry
-    assert "UnknownOp" not in synth.macro_registry
+  synth = RdnaSynthesizer(semantics, macros_yaml_path=str(macros_yaml))
+  assert "Conv2d" in synth.macro_registry
+  assert "UnknownOp" not in synth.macro_registry
 
 
 def test_synthesizer_init_filenotfound(tmp_path: pathlib.Path) -> None:
-  """Tests RDNA synthesizer initialization when files exist in os.path.exists check but fail on open.
+  """Tests RDNA synthesizer initialization when override paths fail on open.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
   semantics = MockSemanticsManager()
-  with (
-    patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.dirname", return_value=str(tmp_path)),
-    patch("ml_switcheroo.core.compiler.backends.rdna.synthesizer.os.path.exists", return_value=True),
-  ):
-    synth = RdnaSynthesizer(semantics)
+  missing_yaml = str(tmp_path / "missing.yaml")
+  missing_json = str(tmp_path / "missing.json")
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.os.path.exists", return_value=True):
+    synth = RdnaSynthesizer(semantics, macros_yaml_path=missing_yaml)
     assert synth.macro_registry == {}
+    synth_json = RdnaSynthesizer(semantics, macros_json_path=missing_json)
+    assert synth_json.macro_registry == {}
 
 
 def test_unmapped_op_and_comment() -> None:

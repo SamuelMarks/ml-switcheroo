@@ -1,9 +1,0 @@
-operation: RngCount
-variants:
-  flax_nnx:
-    api: flax.nnx.RngCount
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-    args: {}
-std_args: []

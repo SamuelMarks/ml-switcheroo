@@ -1,12 +1,11 @@
 """Tests for generated framework mapping stubs."""
 
-from pathlib import Path
-
 import pytest
 
+from ml_switcheroo.semantics.paths import resolve_semantics_dir
 from ml_switcheroo.semantics.schema import validate_yaml_schema
 
-STUBS_DIR = Path("src/ml_switcheroo/semantics/odl")
+STUBS_DIR = resolve_semantics_dir() / "operations"
 
 
 @pytest.mark.parametrize(

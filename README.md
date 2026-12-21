@@ -150,12 +150,12 @@ Bidirectional static source-to-source conversion across the core framework targe
 *   **Hardware Bridge Lowering (8 Edges)**: High-Level Models → `LogicalGraph` IR → **AMD RDNA** & **NVIDIA SASS**.
 *   **Hardware Bridge Lifting (8 Edges)**: Disassembly / Macro Streams → `LogicalGraph` IR → High-Level Modules.
 *   **Cross-ISA Direct Compilation (2 Edges)**: **AMD RDNA** ↔ **NVIDIA SASS**.
-*   **Ground Truth Grounding**: Formally verified against certified Ghost Protocol v2 framework and compiler snapshots in `ml-ecosystem-snapshots` v0.0.9, `ml-switcheroo-ir` v0.0.9, and `ml-switcheroo-compiler` v0.0.4 (`ProvenSnapshot[FullyCertifiedSnapshotPhase]`, `ProvenGraph[FullyVerifiedPhase]`, `SwitcherooDomainError`, `CheckedIso`, `FrontendDialectContract`, and `BackendAlgebraBundle`) with zero hallucinated APIs or arguments. Supports SQLite FTS5 indexed fast symbol lookups (`ml_ecosystem_snapshots.index`) and custom discovery paths configured via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`.
-*   **YAML-First Semantics**: Built on 3,290 modular operation definitions (`src/ml_switcheroo/semantics/odl/*.yaml`, compiled into 3,290 ops in `src/ml_switcheroo/semantics/odl.json`).
+*   **Ground Truth Grounding**: Formally verified against certified Ghost Protocol v2 framework and compiler snapshots in `ml-switcheroo-types` v0.0.2, `ml-ecosystem-snapshots` v0.0.11, `ml-switcheroo-ir` v0.0.12, and `ml-switcheroo-compiler` v0.0.7 (`ProvenSnapshot[FullyCertifiedSnapshotPhase]`, `ProvenGraph[FullyVerifiedPhase]`, `SwitcherooDomainError`, `CheckedIso`, `FrontendDialectContract`, and `BackendAlgebraBundle`) with zero hallucinated APIs or arguments. Supports SQLite FTS5 indexed fast symbol lookups (`ml_ecosystem_snapshots.index`) and custom discovery paths configured via `$ML_SNAPSHOTS_PATH`, `$ML_ECOSYSTEM_SNAPSHOTS_DIR`, or `$ML_SWITCHEROO_SNAPSHOT_DIR`.
+*   **Zero-JSON/Zero-YAML Source Tree & Centralized ODL Semantics**: Delegates all 3,290+ modular ODL YAML operation definitions, compiler manifests, MLIR/StableHLO catalogs, and hardware ISA tables to `ml-ecosystem-snapshots` v0.0.11 (`ml_ecosystem_snapshots.odl`, `ml_ecosystem_snapshots.compiler_manifests`) validated against Tier-0 `ml-switcheroo-types` v0.0.2 schemas.
 
-### 7. On-Device Execution, Reverse-Mode Autodiff & Compiler Bridge (`zero-*` & `ml-switcheroo-compiler` v0.0.4)
+### 7. On-Device Execution, Reverse-Mode Autodiff & Compiler Bridge (`zero-*` & `ml-switcheroo-compiler` v0.0.7)
 Resolve runtime-dependent shapes and gradients without heavy native framework installations (even inside Pyodide / WebAssembly):
-*   **Portable `zero-*` Sandbox Execution (`--on-device`)**: Executes forward and forward/reverse-mode autodiff (`jvp`, `vjp`, `grad`, `jacobian`) passes over closed `CanonicalOp` ADTs, `BackendAlgebraBundle.evaluate_op`, and `DifferentiableOpDictionary` using pure-Python/WASM `zero-*` runtimes (`zero-pytorch`, `zero-jax`, `zero-flax`, `zero-mlx`, `zero-keras`, `zero-tensorflow`) backed by `ml-switcheroo-compiler` v0.0.4.
+*   **Portable `zero-*` Sandbox Execution (`--on-device`)**: Executes forward and forward/reverse-mode autodiff (`jvp`, `vjp`, `grad`, `jacobian`) passes over closed `CanonicalOp` ADTs, `BackendAlgebraBundle.evaluate_op`, and `DifferentiableOpDictionary` using pure-Python/WASM `zero-*` runtimes (`zero-pytorch`, `zero-jax`, `zero-flax`, `zero-mlx`, `zero-keras`, `zero-tensorflow`) backed by `ml-switcheroo-compiler` v0.0.7.
 *   **Runtime CST & IR Interweaving**: Concretizes lazy layer constructor dimensions (`in_features`, `input_dims`), unrolls input-dependent `for i in range(x.shape[1]):` loops, specializes dynamic branches, injects inline forward/backward shape and gradient norm annotations, and hydrates `LogicalGraph` with concrete loop bounds and byte strides before lowering to `RDNA`, `NVIDIA_SASS`, `StableHLO`, or `MLIR`.
 *   **Multi-Pass Middle-End & Web-Native Kernel Synthesis**: Supports `--mode {preserve_trivia,optimized}`, `-O0`..`-O3` optimization levels (Constant Folding, CSE, DCE, Fusion), and `--backend` execution/codegen targets including `webgpu` (WGSL), `wasm_simd` (WAT), `webgl`, `cuda`, `rocm`, `metal`, `llvm_cpp`, and `onnx`.
 
@@ -202,7 +202,7 @@ graph TD
     HUB_HEAD("<b>Semantics Manager</b>"):::hub,title
     P_LIBCST --> HUB_HEAD
 
-    JSON_DB[("<b>Knowledge Base</b><br/><i>semantics/odl.json</i><br/><i>ml-ecosystem-snapshots</i>")]:::db
+    JSON_DB[("<b>Knowledge Base</b><br/><i>ml_ecosystem_snapshots.odl</i><br/><i>ml-ecosystem-snapshots v0.0.11</i>")]:::db
     JSON_DB -.->|" 1. Lookup 'Conv2d'<br/>2. Read Constraints "|HUB_HEAD
 
     ABS_NODE("<b>Abstract Operation Found:</b><br/>Op: Conv2d<br/>Tier: Neural (Stateful)<br/>Args: {in: 1, out: 32, k: 3}"):::code
@@ -344,7 +344,7 @@ Convert official ONNX operator markdown specifications directly into validated O
 
 ```bash
 ml_switcheroo import-onnx ./Operators.md \
-    --out-dir ./src/ml_switcheroo/semantics/odl/ \
+    --out-dir ./custom_odl_operations/ \
     --domain ai.onnx \
     --opset-version 21
 ```
@@ -459,7 +459,7 @@ ml-switcheroo is designed to be extended without modifying the core engine.
 
 1. **Add Operations (ODL)**: Use the **Operation Definition Language (YAML)** to define math/neural ops. This is the recommended way to add missing functionality.
    See [EXTENDING_WITH_DSL.md](EXTENDING_WITH_DSL.md) for the full guide.
-   * **Catalog Compilation**: Discrete YAML definitions in `src/ml_switcheroo/semantics/odl/` compile into the unified JSON catalog via `python scripts/compile_odl_catalog.py`.
+   * **ODL Verification**: Bundled ODL YAML definitions in `ml_ecosystem_snapshots.odl` verify deterministically via `python scripts/compile_odl_catalog.py --verify-only`.
    * **Schema Validation**: Verified with `python scripts/validate_odl_json.py` against strict Pydantic models (`extra="forbid"`).
    * **Snapshot Auditing & Grounding**: Verify zero hallucinated APIs or arguments against `ml-ecosystem-snapshots` via `python scripts/audit_against_snapshots.py --strict` and `python scripts/validate_snapshot_grounding.py`.
    * **Variant Parity Expansion**: Automatically audit and populate missing target variants across frameworks and hardware ISAs via `python scripts/expand_variant_parity.py`.

@@ -38,6 +38,7 @@ lint:
 	uvx ruff format --check src scripts docs tests typings
 	uv run python scripts/lint_typing.py src scripts docs tests typings
 	uv run python scripts/lint_architecture.py src scripts
+	uv run --all-extras python scripts/check_frontend.py
 
 typecheck:
 	uv run --all-extras mypy --strict src scripts docs tests typings

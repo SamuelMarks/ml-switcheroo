@@ -2,9 +2,9 @@
 
 Defines pure, immutable, slotted value types (`@dataclass(frozen=True, slots=True)`)
 with zero `Exception` inheritance, embedding all upstream algebraic domain faults:
-- `IrDomainFault(error: IrDomainError)` (`ml_switcheroo_ir` v0.0.9 — 8 variants)
-- `SnapshotDomainFault(error: SnapshotDomainError)` (`ml_ecosystem_snapshots` v0.0.9 — 11 variants)
-- `CompilerDomainFault(error: CompilerDomainError)` (`ml_switcheroo_compiler` v0.0.4 — 11 variants)
+- `IrDomainFault(error: IrDomainError)` (`ml_switcheroo_ir` v0.0.11 — 8 variants)
+- `SnapshotDomainFault(error: SnapshotDomainError)` (`ml_ecosystem_snapshots` v0.0.10 — 11 variants)
+- `CompilerDomainFault(error: CompilerDomainError)` (`ml_switcheroo_compiler` v0.0.6 — 12 variants)
 alongside native `ml-switcheroo` subsystem fault variants and `BatchDomainFault(NonEmpty[SwitcherooDomainError])`,
 complete with an exhaustive catamorphism (`fold_switcheroo_error`), deterministic renderer
 (`format_switcheroo_error`), and lawful `Pretty` / `Eq` typeclass witnesses.
@@ -17,7 +17,7 @@ import typing
 from collections.abc import Callable
 
 import typing_extensions
-from ml_ecosystem_snapshots import (
+from ml_ecosystem_snapshots.errors import (
   SNAPSHOT_DOMAIN_ERROR_EQ,
   SnapshotDomainError,
   format_snapshot_error,
@@ -66,7 +66,7 @@ class CompilerDomainFault:
   """Domain fault embedding an upstream `ml_switcheroo_compiler.CompilerDomainError` variant.
 
   Attributes:
-      error: Closed `CompilerDomainError` value (any of its 11 algebraic variants).
+      error: Closed `CompilerDomainError` value (any of its 12 algebraic variants).
   """
 
   error: CompilerDomainError

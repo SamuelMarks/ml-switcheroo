@@ -28,12 +28,12 @@ class MermaidGenerator(cst.CSTVisitor):
       STYLES (str): The Mermaid style definition block applied to the graphs.
   """
 
-  # Branding Colors
+  # Branding Colors (WCAG 2.1 AA >= 4.5:1 Contrast)
   COLORS: typing.ClassVar[dict[str, str]] = {
-    "blue": "#4285f4",
-    "green": "#34a853",
+    "blue": "#1967d2",
+    "green": "#188038",
     "yellow": "#f9ab00",
-    "red": "#ea4335",
+    "red": "#c5221f",
     "navy": "#20344b",
     "white": "#ffffff",
     "halftone_blue": "#57caff",
@@ -95,12 +95,11 @@ class MermaidGenerator(cst.CSTVisitor):
 
     """
     node_id = f"n{uuid.uuid4().hex[:8]}"
-    # Clean label for mermaid compliance (escape quotes)
-    clean_label = label.replace('"', "'").replace("\n", " ").strip()
-
-    # Truncate overly long labels
-    if len(clean_label) > 40:
-      clean_label = clean_label[:37] + "..."
+    # Clean label for strict Mermaid compliance (escape HTML entities & quotes)
+    raw_clean = label.replace('"', "'").replace("\n", " ").strip()
+    if len(raw_clean) > 40:
+      raw_clean = raw_clean[:37] + "..."
+    clean_label = raw_clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     self.nodes.append(f'{node_id}["{clean_label}"]:::{style_class}')
 

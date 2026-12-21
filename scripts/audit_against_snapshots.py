@@ -1,6 +1,6 @@
-"""Audits framework mappings against actual extracted snapshots (`ml_ecosystem_snapshots` `v0.0.9`).
+"""Audits framework mappings against actual extracted snapshots (`ml_ecosystem_snapshots` `v0.0.11`).
 
-Validates that APIs and parameters mapped in ODL/JSON exist in the real snapshots.
+Validates that APIs and parameters mapped in ODL exist in the real snapshots.
 """
 
 from __future__ import annotations
@@ -94,24 +94,25 @@ def main() -> int:
   RegistryLoader(mgr).hydrate()
 
   snapshot_dirs = [Path(p) for p in args.snapshots_dir]
+  try:
+    snap_res = importlib.resources.files("ml_ecosystem_snapshots.snapshots")
+    snapshot_dirs.append(Path(str(snap_res)))
+  except (TypeError, OSError):
+    pass
+  try:
+    fw_res = importlib.resources.files("ml_ecosystem_snapshots.frameworks")
+    snapshot_dirs.append(Path(str(fw_res)))
+  except (TypeError, OSError):
+    pass
   snapshot_dirs.extend(
     [
       Path("../ml-ecosystem-snapshots/src/ml_ecosystem_snapshots/snapshots"),
       Path("../ml-ecosystem-snapshots/src/ml_ecosystem_snapshots/frameworks"),
       Path("../ml-ecosystem-snapshots/snapshots"),
       Path("../ml-ecosystem-snapshots"),
-      Path("../ml-framework-snapshots/src/ml_ecosystem_snapshots/snapshots"),
-      Path("../ml-framework-snapshots/snapshots"),
-      Path("../ml-framework-snapshots"),
       Path("../ml-switcheroo-ir"),
-      Path("src/ml_switcheroo/semantics"),
     ]
   )
-  try:
-    snap_res = importlib.resources.files("ml_ecosystem_snapshots.snapshots")
-    snapshot_dirs.append(Path(str(snap_res)))
-  except (TypeError, OSError):
-    pass
   snapshots = load_snapshots_multi(snapshot_dirs)
 
   grounding_engine: GroundingEngine | None = None

@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler` v0.0.4."""
+"""Strict type stubs for `ml_switcheroo_compiler` v0.0.6."""
 
 from ml_switcheroo_compiler import contracts as contracts
 from ml_switcheroo_compiler import tree_util as tree_util
@@ -46,6 +46,9 @@ from ml_switcheroo_compiler.contracts import (
 )
 from ml_switcheroo_compiler.contracts import (
   CheckedIso as CheckedIso,
+)
+from ml_switcheroo_compiler.contracts import (
+  ConvKernelLayout as ConvKernelLayout,
 )
 from ml_switcheroo_compiler.contracts import (
   DialectConversionOutput as DialectConversionOutput,
@@ -101,6 +104,9 @@ from ml_switcheroo_compiler.contracts import (
 from ml_switcheroo_compiler.contracts import (
   verify_frontend_dialect_laws as verify_frontend_dialect_laws,
 )
+from ml_switcheroo_compiler.core.config import (
+  EagerExecutionScope as EagerExecutionScope,
+)
 from ml_switcheroo_compiler.core.errors import (
   COMPILER_DOMAIN_ERROR_EQ as COMPILER_DOMAIN_ERROR_EQ,
 )
@@ -148,6 +154,12 @@ from ml_switcheroo_compiler.core.errors import (
 )
 from ml_switcheroo_compiler.core.errors import (
   ShapeDTypeFault as ShapeDTypeFault,
+)
+from ml_switcheroo_compiler.core.errors import (
+  VerificationError as VerificationError,
+)
+from ml_switcheroo_compiler.core.errors import (
+  VerificationFailureKind as VerificationFailureKind,
 )
 from ml_switcheroo_compiler.core.errors import (
   format_compiler_domain_error as format_compiler_domain_error,
@@ -252,7 +264,16 @@ from ml_switcheroo_compiler.transforms.typeclasses import (
   fixpoint_endo_pass as fixpoint_endo_pass,
 )
 from ml_switcheroo_compiler.transforms.typeclasses import (
+  lift_callable_to_typed_pass as lift_callable_to_typed_pass,
+)
+from ml_switcheroo_compiler.transforms.typeclasses import (
+  lift_endo_to_acyclic_pass as lift_endo_to_acyclic_pass,
+)
+from ml_switcheroo_compiler.transforms.typeclasses import (
   prove_full_graph_pipeline as prove_full_graph_pipeline,
+)
+from ml_switcheroo_compiler.transforms.typeclasses import (
+  typed_pass_to_proven_endo as typed_pass_to_proven_endo,
 )
 from ml_switcheroo_compiler.tree_util import (
   BOOL_ALL_MONOID as BOOL_ALL_MONOID,
@@ -430,6 +451,7 @@ __all__ = [
   "CodecError",
   "CompilerDomainError",
   "CompilerError",
+  "ConvKernelLayout",
   "CoreEagerDictionary",
   "CoreEagerTypeclass",
   "DialectConversionOutput",
@@ -437,6 +459,7 @@ __all__ = [
   "DialectLawSamples",
   "DifferentiableOpDictionary",
   "DistributedTopologyFault",
+  "EagerExecutionScope",
   "Eq",
   "Err",
   "FrontendDialectContract",
@@ -474,6 +497,8 @@ __all__ = [
   "TypedCompilerPass",
   "Valid",
   "Validation",
+  "VerificationError",
+  "VerificationFailureKind",
   "__version__",
   "build_graph_cotangent_monoid",
   "build_grounding_proof_pass",
@@ -491,6 +516,8 @@ __all__ = [
   "invert_checked_iso",
   "is_registered_pytree_node",
   "is_symbolic_zero_node",
+  "lift_callable_to_typed_pass",
+  "lift_endo_to_acyclic_pass",
   "parse_node_to_canonical_op",
   "prove_full_graph_pipeline",
   "raise_compiler_boundary",
@@ -514,6 +541,7 @@ __all__ = [
   "tree_unflatten",
   "tree_unflatten_result",
   "tree_util",
+  "typed_pass_to_proven_endo",
   "verify_backend_algebra_bundle",
   "verify_capability_bundle",
   "verify_checked_iso_laws",

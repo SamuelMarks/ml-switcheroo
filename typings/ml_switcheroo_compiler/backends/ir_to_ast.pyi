@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.backends.ir_to_ast` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.backends.ir_to_ast` (v0.0.6)."""
 
 import libcst as cst
 from ml_switcheroo_compiler.backends.typeclasses import CodeEmitterDictionary, GraphInputType

@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.compliance` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.compliance` (v0.0.10)."""
 
 import ast
 import typing

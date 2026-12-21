@@ -123,6 +123,66 @@ from ml_switcheroo.semantics.schema import StructuralTraits as StructuralTraits
 
 SNAPSHOT_DIR: Path | None = None
 
+_ADAPTER_SNAPSHOT_PREFIXES: typing.Final[dict[str, tuple[str, ...]]] = {
+  "cpp": ("cpp", "cpp_runtime"),
+  "html": ("html", "html_dsl"),
+  "ml_switcheroo_ir": ("ml_switcheroo_ir", "ir"),
+  "paxml": ("paxml", "pax"),
+  "ptx": ("ptx", "nvidia_ptx"),
+  "rdna": ("rdna", "amd_rdna"),
+  "wasm": ("wasm", "wasm_simd"),
+  "webgpu": ("webgpu", "wgsl"),
+}
+
+
+def _snapshot_version_sort_key(path: Path) -> tuple[tuple[int, int | str], ...]:
+  """Compute a natural semantic-version sort key for `<prefix>_v<version>.json` filenames.
+
+  Args:
+      path: Candidate snapshot JSON file path.
+
+  Returns:
+      Tuple of `(tag, value)` pairs ordering numeric version segments numerically.
+  """
+  stem = path.stem
+  ver_part = stem.rsplit("_v", 1)[-1] if "_v" in stem else stem
+  normalized = ver_part.replace("-", ".").replace("_", ".")
+  tokens: list[tuple[int, int | str]] = []
+  for part in normalized.split("."):
+    if part.isdigit():
+      tokens.append((1, int(part)))
+    else:
+      tokens.append((0, part))
+  return tuple(tokens)
+
+
+def _normalize_raw_ghost_item(cat_key: str, item: typing.Mapping[str, JsonValue]) -> dict[str, JsonValue]:
+  """Normalize raw Ghost Protocol v2 envelope fields before `hydrate_ghost_ref`.
+
+  Args:
+      cat_key: Envelope category name containing `item`.
+      item: Raw JSON dictionary entry from the snapshot envelope.
+
+  Returns:
+      Normalized copy with `api_path`, inferred `domain_type`, and lifted ISA `operand_signatures`.
+  """
+  norm_item: dict[str, JsonValue] = dict(item)
+  if "api_path" not in norm_item and isinstance(norm_item.get("name"), str):
+    norm_item["api_path"] = norm_item["name"]
+  if norm_item.get("domain_type") is None:
+    raw_kind = norm_item.get("kind")
+    kind_lower = raw_kind.lower() if isinstance(raw_kind, str) else ""
+    cat_lower = cat_key.lower()
+    if kind_lower == "instruction" or cat_lower in ("instructions", "isa"):
+      norm_item["domain_type"] = "instruction"
+    elif kind_lower == "operation" or cat_lower in ("operations", "mlir"):
+      norm_item["domain_type"] = "operation"
+  if norm_item.get("domain_type") in ("isa", "instruction") and norm_item.get("operand_signatures") is None:
+    dom_meta = norm_item.get("domain_metadata")
+    if isinstance(dom_meta, dict) and isinstance(dom_meta.get("operand_signatures"), list):
+      norm_item["operand_signatures"] = dom_meta["operand_signatures"]
+  return norm_item
+
 
 def resolve_snapshot_dir(snapshot_dir: Path | None = None) -> Path | None:
   """Resolve the snapshot directory from explicit argument, override, env var, or installed package.
@@ -184,7 +244,16 @@ def try_load_snapshot_for_adapter(
   resolved_dir = resolve_snapshot_dir(snapshot_dir)
   if resolved_dir is None or not resolved_dir.exists():
     return Err(SnapshotLoadError(f"Snapshot directory unavailable for '{fw_key}'."))
-  candidates = sorted(resolved_dir.glob(f"{fw_key}_v*.json"))
+  prefixes = _ADAPTER_SNAPSHOT_PREFIXES.get(fw_key, (fw_key,))
+  search_dirs: list[Path] = [resolved_dir]
+  nested_dir = resolved_dir / "snapshots"
+  if nested_dir.is_dir():
+    search_dirs.append(nested_dir)
+  matched: list[Path] = []
+  for candidate_dir in search_dirs:
+    for prefix in prefixes:
+      matched.extend(candidate_dir.glob(f"{prefix}_v*.json"))
+  candidates = sorted(matched, key=_snapshot_version_sort_key)
   if not candidates:
     return Err(SnapshotLoadError(f"No snapshot files matching '{fw_key}_v*.json' in {resolved_dir}."))
   target = candidates[-1]
@@ -265,9 +334,7 @@ class FrameworkSnapshot(BaseModel):
           cat_refs: list[GhostRef] = []
           for item in raw_list:
             if isinstance(item, dict):
-              norm_item = dict(item)
-              if "api_path" not in norm_item and isinstance(norm_item.get("name"), str):
-                norm_item["api_path"] = norm_item["name"]
+              norm_item = _normalize_raw_ghost_item(str(cat_key), item)
               hyd = hydrate_ghost_ref(norm_item)
               if isinstance(hyd, Ok):
                 cat_refs.append(hyd.value)
@@ -302,6 +369,19 @@ class FrameworkSnapshot(BaseModel):
         List of `GhostMlirRef` operation models.
     """
     return [ref for refs in self.categories.values() for ref in refs if isinstance(ref, GhostMlirRef)]
+
+  def elements(self) -> list[GhostRef]:
+    """Return all hydrated Ghost Protocol v2 document DSL entries (`categories['elements']` or `kind == 'element'`).
+
+    Returns:
+        List of `GhostRef` element and macro models.
+    """
+    return [
+      ref
+      for cat_key, refs in self.categories.items()
+      for ref in refs
+      if cat_key == "elements" or ref.kind.lower() == "element"
+    ]
 
 
 class SnapshotBackedAdapter:

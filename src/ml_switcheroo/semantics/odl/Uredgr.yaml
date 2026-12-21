@@ -1,6 +1,0 @@
-operation: Uredgr
-variants:
-  nvidia_sass:
-    api: UREDGR
-    args: {}
-std_args: []

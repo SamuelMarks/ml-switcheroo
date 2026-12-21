@@ -67,7 +67,7 @@ def test_jax_safetensors_io_methods() -> None:
 
 def test_save_safetensors_odl_grounding() -> None:
   """Validates SaveSafetensors.yaml ODL definition against static snapshot."""
-  odl_path = resolve_semantics_dir() / "odl" / "SaveSafetensors.yaml"
+  odl_path = resolve_semantics_dir() / "operations" / "SaveSafetensors.yaml"
   assert odl_path.exists(), f"Missing {odl_path}"
 
   with odl_path.open("r", encoding="utf-8") as f:
@@ -104,7 +104,8 @@ def test_save_safetensors_odl_grounding() -> None:
 
 def test_safetensors_snapshot_signatures() -> None:
   """Verifies parameter signatures from safetensors snapshot if available."""
-  snap_path = resolve_snapshots_dir() / "safetensors_v0.7.0.json"
+  candidates = sorted(resolve_snapshots_dir().glob("safetensors_v*.json"))
+  snap_path = candidates[-1] if candidates else (resolve_snapshots_dir() / "safetensors_v0.8.0.json")
   if not snap_path.exists():
     return
 

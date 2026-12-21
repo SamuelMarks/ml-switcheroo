@@ -1,7 +1,0 @@
-operation: VCmpNeI16
-variants:
-  rdna:
-    api: v_cmp_ne_i16
-    description: Auto-mapped instruction V_CMP_NE_I16
-    args: {}
-std_args: []

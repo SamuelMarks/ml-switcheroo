@@ -1,5 +1,6 @@
 """Sphinx configuration for ml-switcheroo documentation."""
 
+import importlib
 import inspect
 import os
 import sys
@@ -37,7 +38,7 @@ def _is_inspectable(
       obj: Candidate object.
 
   Returns:
-      True if non-None.
+      True if non-None and not a scalar primitive.
   """
   return obj is not None and not isinstance(obj, (int, float, bool))
 
@@ -47,27 +48,26 @@ def _is_inspectable(
 # Suppress Keras TF2ONNX np.object warning
 warnings.filterwarnings("ignore", category=FutureWarning, module="keras.src.export.tf2onnx_lib")
 
+# -- Path setup --------------------------------------------------------------
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__)), "src")))
+
+from ml_switcheroo import __version__ as _pkg_version  # noqa: E402
+
 # -- Project information -----------------------------------------------------
 project = "ml-switcheroo"
 author = "Samuel Marks"
 copyright = f"{datetime.now().year}, {author}"
-version = "0.0.6"
+version = _pkg_version
 release = version
-
-# -- Path setup --------------------------------------------------------------
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__)), "src")))
 
 # -- General configuration ---------------------------------------------------
 extensions = [
   "sphinx.ext.autodoc",
   "sphinx.ext.napoleon",
-  "sphinx.ext.linkcode",  # Using linkcode for GitHub source linking
-  "sphinx.ext.intersphinx",
+  "sphinx.ext.linkcode",
   "sphinxcontrib.autodoc_pydantic",
   "myst_parser",
-  "sphinxcontrib.mermaid",
-  "sphinx_copybutton",
-  "sphinx_material",
+  "sphinx_immaterial",
   "ml_switcheroo.sphinx_ext",
 ]
 
@@ -80,7 +80,7 @@ else:
   suppress_warnings.extend(["toc.not_readable", "search.index"])
 
 # -- AutoAPI Configuration ---------------------------------------------------
-autoapi_dirs = ["../src"]
+autoapi_dirs = ["../src/ml_switcheroo"]
 autoapi_type = "python"
 autoapi_root = "api"
 autoapi_options = [
@@ -92,10 +92,6 @@ autoapi_options = [
 ]
 # Strict ignore patterns
 autoapi_ignore = ["*migrations*", "*/tests/*", "*test_*.py", "*/sphinx_ext/*"]
-
-# -- Mermaid Configuration ---------------------------------------------------
-# Optional: Explicitly set the CDN version if rendering fails locally
-mermaid_version = "11.12.0"
 
 # -- MyST Parser Configuration -----------------------------------------------
 myst_enable_extensions = [
@@ -114,32 +110,58 @@ myst_enable_extensions = [
 myst_heading_anchors = 3
 
 # VITAL: This tells MyST to convert ```mermaid blocks into the \
-# '.. mermaid::' directive provided by sphinxcontrib-mermaid
+# '.. mermaid::' directive provided by ml_switcheroo.sphinx_ext
 myst_fence_as_directive = ["mermaid"]
 
-# -- Theme Configuration -----------------------------------------------------
-html_theme = "sphinx_material"
+# -- Theme Configuration (sphinx-immaterial) ---------------------------------
+html_theme = "sphinx_immaterial"
 html_title = "ml-switcheroo"
 html_short_title = "switcheroo"
 
 html_theme_options = {
-  "nav_title": "ml-switcheroo",
-  "color_primary": "blue",
-  "color_accent": "light-blue",
   "repo_url": "https://github.com/SamuelMarks/ml-switcheroo",
   "repo_name": "ml-switcheroo",
-  "globaltoc_depth": 2,
+  "font": {
+    "text": "Roboto",
+    "code": "JetBrains Mono",
+  },
+  "icon": {
+    "repo": "fontawesome/brands/github",
+  },
+  "features": [
+    "content.code.copy",
+    "navigation.sections",
+    "navigation.top",
+    "search.share",
+    "search.highlight",
+    "toc.follow",
+  ],
   "globaltoc_collapse": True,
-  "globaltoc_includehidden": True,
-  "master_doc": False,
-  "version_dropdown": False,
-  "table_classes": ["plain"],
+  "palette": [
+    {
+      "media": "(prefers-color-scheme: light)",
+      "scheme": "default",
+      "primary": "blue",
+      "accent": "light-blue",
+      "toggle": {
+        "icon": "material/brightness-7",
+        "name": "Switch to dark mode",
+      },
+    },
+    {
+      "media": "(prefers-color-scheme: dark)",
+      "scheme": "slate",
+      "primary": "blue",
+      "accent": "light-blue",
+      "toggle": {
+        "icon": "material/brightness-4",
+        "name": "Switch to light mode",
+      },
+    },
+  ],
 }
 
-html_sidebars = {"**": ["logo-text.html", "globaltoc.html", "localtoc.html", "searchbox.html"]}
-
 html_static_path = ["_static"]
-templates_path = ["_templates"]
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 if os.environ.get("BUILD_ALL_DOCS") != "1":
   exclude_patterns.extend(
@@ -156,6 +178,23 @@ if os.environ.get("BUILD_ALL_DOCS") != "1":
   )
 
 
+def _resolve_target_module(module_name: str) -> types.ModuleType | None:
+  """Retrieve or dynamically import ``module_name`` for source introspection.
+
+  Args:
+      module_name: Dotted Python module path.
+
+  Returns:
+      Loaded ``ModuleType`` instance, or ``None`` if unavailable.
+  """
+  if module_name in sys.modules:
+    return sys.modules[module_name]
+  try:
+    return importlib.import_module(module_name)
+  except (ImportError, SyntaxError, ValueError, TypeError, OSError, RuntimeError):
+    return None
+
+
 # -- Linkcode Resolution Logic -----------------------------------------------
 def linkcode_resolve(domain: str, info: dict[str, str]) -> str | None:
   """Determine a GitHub URL for the given Python object.
@@ -169,17 +208,11 @@ def linkcode_resolve(domain: str, info: dict[str, str]) -> str | None:
   Returns:
       The URL as a string, or None if it cannot be resolved.
   """
-  if domain != "py":
+  if domain != "py" or not info["module"]:
     return None
 
-  if not info["module"]:
-    return None
-
-  # Try to import the module to inspect it
-  mod = sys.modules.get(info["module"])
+  mod = _resolve_target_module(info["module"])
   if not mod:
-    # If not already imported, try importlib (though autoapi usually handles this via static analysis,
-    # linkcode requires runtime inspection for line numbers)
     return None
 
   # Traverse attributes to find the object
@@ -208,7 +241,6 @@ def linkcode_resolve(domain: str, info: dict[str, str]) -> str | None:
     return None
 
   # Get relative path to repo root
-  # assuming conf.py is in docs/ and project root is parent "../"
   root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
   try:
@@ -226,6 +258,7 @@ def linkcode_resolve(domain: str, info: dict[str, str]) -> str | None:
   return f"https://github.com/SamuelMarks/ml-switcheroo/blob/master/{rel_path}#L{lineno}-L{end_lineno}"
 
 
-napoleon_use_ivar = True
+napoleon_use_ivar = False
 napoleon_use_rtype = False
+napoleon_custom_sections: list[tuple[str, str]] = [("Attributes", "params_style")]
 suppress_warnings.append("config.cache")

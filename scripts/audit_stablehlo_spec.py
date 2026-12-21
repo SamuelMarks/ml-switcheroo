@@ -4,6 +4,7 @@ This script downloads the StableHLO spec and compares it with
 implemented operations to identify and output missing ones.
 """
 
+import importlib.resources as resources
 import json
 import logging
 import os
@@ -14,7 +15,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-import yaml
+from ml_ecosystem_snapshots.odl import get_odl_operations_dir
+from ml_switcheroo_types import Ok
+from pydantic import JsonValue
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+from ml_switcheroo.semantics.schema import parse_strict_odl_yaml_str
 
 
 def get_pip_cache_dir() -> Path:
@@ -165,6 +172,28 @@ def parse_stablehlo_ops(content: str) -> list[str]:
   return ops
 
 
+def load_snapshot_stablehlo_ops() -> list[str]:
+  """Load official StableHLO operation names from ``ml_ecosystem_snapshots`` (``stablehlo_v1.20.0.json``).
+
+  Returns:
+      Sorted list of StableHLO operation names without the ``stablehlo.`` dialect prefix.
+  """
+  ops: set[str] = set()
+  snap_path = resources.files("ml_ecosystem_snapshots.snapshots").joinpath("stablehlo_v1.20.0.json")
+  payload: JsonValue = json.loads(snap_path.read_text(encoding="utf-8"))
+  if isinstance(payload, dict):
+    cats = payload.get("categories")
+    if isinstance(cats, dict):
+      raw_ops = cats.get("operations")
+      if isinstance(raw_ops, list):
+        for entry in raw_ops:
+          if isinstance(entry, dict):
+            api_path = entry.get("api_path")
+            if isinstance(api_path, str) and api_path.startswith("stablehlo."):
+              ops.add(api_path[len("stablehlo.") :])
+  return sorted(ops)
+
+
 def _extract_stablehlo_op_from_file(yaml_path: Path) -> str | None:
   """Extract an implemented StableHLO operation name from a single ODL YAML file.
 
@@ -175,17 +204,16 @@ def _extract_stablehlo_op_from_file(yaml_path: Path) -> str | None:
       StableHLO operation name without ``stablehlo.`` prefix if found, otherwise ``None``.
   """
   try:
-    with open(yaml_path, "r", encoding="utf-8") as f:
-      data = yaml.safe_load(f)
-      if isinstance(data, dict):
-        variants = data.get("variants")
-        if isinstance(variants, dict) and "stablehlo" in variants:
-          shlo_var = variants["stablehlo"]
-          if isinstance(shlo_var, dict):
-            api = shlo_var.get("api", "")
-            if api.startswith("stablehlo."):
-              return str(api[len("stablehlo.") :])
-  except (OSError, yaml.YAMLError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+    parsed = parse_strict_odl_yaml_str(yaml_path.read_text(encoding="utf-8"))
+    if isinstance(parsed, Ok) and isinstance(parsed.value, dict):
+      variants = parsed.value.get("variants")
+      if isinstance(variants, dict) and "stablehlo" in variants:
+        shlo_var = variants["stablehlo"]
+        if isinstance(shlo_var, dict):
+          api = shlo_var.get("api", "")
+          if isinstance(api, str) and api.startswith("stablehlo."):
+            return api[len("stablehlo.") :]
+  except (OSError, ValueError, TypeError, RuntimeError) as exc:
     logging.getLogger(__name__).debug("Skipping unreadable ODL file %s: %s", yaml_path, exc)
   return None
 
@@ -256,7 +284,7 @@ def generate_reports(
 
 def main(
   spec_url: str = "https://raw.githubusercontent.com/openxla/stablehlo/main/docs/spec.md",
-  odl_dir: Path = Path("src/ml_switcheroo/semantics/odl"),
+  odl_dir: Path | None = None,
   json_output: Path = Path("audit_stablehlo.json"),
   md_output: Path = Path("audit_stablehlo.md"),
   content: str | None = None,
@@ -266,8 +294,8 @@ def main(
   """Main execution function for StableHLO specification audit.
 
   Args:
-      spec_url: URL to StableHLO specification.
-      odl_dir: Path to directory containing ODL definitions.
+      spec_url: URL to StableHLO specification (or ``'snapshot'`` to load ``stablehlo_v1.20.0.json``).
+      odl_dir: Optional path to directory containing ODL definitions (defaults to ``ml_ecosystem_snapshots.odl``).
       json_output: Path for JSON output.
       md_output: Path for Markdown output.
       content: Optional pre-loaded spec content string.
@@ -277,15 +305,23 @@ def main(
   Returns:
       Exit code (0 if all implemented, 1 if missing ops).
   """
-  if content is None:
-    try:
-      content = download_spec(spec_url, cache_path=cache_path, force_download=force_download)
-    except RuntimeError as e:
-      print(str(e))
-      return 1
+  local_legacy = Path("src/ml_switcheroo/semantics/odl")
+  resolved_odl_dir = (
+    odl_dir if odl_dir is not None else (local_legacy if local_legacy.exists() else get_odl_operations_dir())
+  )
 
-  ops = parse_stablehlo_ops(content)
-  implemented = load_implemented_stablehlo_ops(odl_dir)
+  if content is None and spec_url == "snapshot":
+    ops = load_snapshot_stablehlo_ops()
+  else:
+    if content is None:
+      try:
+        content = download_spec(spec_url, cache_path=cache_path, force_download=force_download)
+      except RuntimeError as e:
+        print(str(e))
+        return 1
+    ops = parse_stablehlo_ops(content)
+
+  implemented = load_implemented_stablehlo_ops(resolved_odl_dir)
   missing = sorted(list(set(ops) - implemented))
 
   generate_reports(ops, implemented, missing, json_output, md_output)

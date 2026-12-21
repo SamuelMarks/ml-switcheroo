@@ -5,15 +5,76 @@ interactive documentation, including:
 1.  **WASM Demo**: Embeds a client-side transpiler demo (Pyodide).
 2.  **Auto-Docs**: Automatically generates API reference pages for the
     Abstract Operations defined in the Semantic Knowledge Base.
-3.  **Visualization**: Injects assets for TikZ and AST rendering.
+3.  **Visualization**: Injects assets for TikZ and AST rendering on demo pages.
 """
 
+import os
+import typing
+
 import sphinx
+from docutils import nodes
 
 from ml_switcheroo import __version__
 from ml_switcheroo.sphinx_ext.autogen_ops import generate_op_docs
-from ml_switcheroo.sphinx_ext.directive import SwitcherooDemo
+from ml_switcheroo.sphinx_ext.directive import MermaidDiagramDirective, SwitcherooDemo
 from ml_switcheroo.sphinx_ext.hooks import add_static_path, copy_wheel_and_reqs
+
+MERMAID_JS_FILES: tuple[str, ...] = (
+  "mermaid.min.js",
+  "mermaid_render.js",
+)
+
+DEMO_CSS_FILES: tuple[str, ...] = (
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.css",
+  "https://tikzjax.com/v1/fonts.css",
+  "switcheroo_demo.css",
+  "trace_graph.css",
+)
+
+DEMO_JS_FILES: tuple[str, ...] = (
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/python/python.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/xml/xml.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/javascript/javascript.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/css/css.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/htmlmixed/htmlmixed.min.js",
+  "trace_render.js",
+  "webgpu_runner.js",
+  "wasm_runner.js",
+  "switcheroo_demo.js",
+)
+
+
+def inject_demo_page_assets(
+  app: "sphinx.application.Sphinx",
+  pagename: str,
+  templatename: str,
+  context: typing.Mapping[str, str | int | bool | None],
+  doctree: nodes.Node | None,
+) -> None:
+  """Conditionally register Mermaid and WASM demo CSS/JS assets on pages that require them.
+
+  Args:
+      app: Active Sphinx application instance.
+      pagename: Logical page name being rendered.
+      templatename: HTML template filename.
+      context: Jinja2 template rendering context dictionary.
+      doctree: Resolved Docutils document tree, if present.
+  """
+  _ = (pagename, templatename, doctree)
+  body = context.get("body")
+  if not isinstance(body, str):
+    return
+  has_demo = "switcheroo-wasm-root" in body
+  has_mermaid = "switcheroo-mermaid" in body
+  if has_demo or has_mermaid:
+    for mmd_js in MERMAID_JS_FILES:
+      app.add_js_file(mmd_js)
+  if has_demo:
+    for css_file in DEMO_CSS_FILES:
+      app.add_css_file(css_file)
+    for js_file in DEMO_JS_FILES:
+      app.add_js_file(js_file)
 
 
 def setup(app: "sphinx.application.Sphinx") -> dict[str, str | bool]:
@@ -30,48 +91,20 @@ def setup(app: "sphinx.application.Sphinx") -> dict[str, str | bool]:
   """
   # --- Directives ---
   app.add_directive("switcheroo_demo", SwitcherooDemo)
+  app.add_directive("mermaid", MermaidDiagramDirective)
 
-  # --- CodeMirror Assets (Editor) ---
-  # Base
-  app.add_css_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.css")
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/codemirror.min.js")
-
-  # Modes
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/python/python.min.js")
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/xml/xml.min.js")
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/javascript/javascript.min.js")
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/css/css.min.js")
-  app.add_js_file("https://cdnjs.cloudflare.com/ajax/libs/codemirror/6.65.7/mode/htmlmixed/htmlmixed.min.js")
-
-  # --- Mermaid JS (AST Visualizer) ---
-  # app.add_js_file("https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js")
-  app.add_js_file("https://cdn.jsdelivr.net/npm/mermaid@11.16.0/dist/mermaid.min.js")
-
-  # --- TikZJax (Graph Renderer) ---
-  # Use CDN for fonts to fix relative path issues
-  app.add_css_file("https://tikzjax.com/v1/fonts.css")
-  app.add_js_file(None, body="window.TIKZJAX_URL = '_static/tikzjax/tikzjax.js';")
-
-  # --- Local Extension Assets ---
-  app.add_css_file("switcheroo_demo.css")
-  app.add_css_file("trace_graph.css")
-  app.add_js_file("trace_render.js")
-  app.add_js_file("webgpu_runner.js")
-  app.add_js_file("wasm_runner.js")
-  app.add_js_file("switcheroo_demo.js")
-
-  # --- Docs UI Assets (Feature 3) ---
+  # --- Docs UI Assets (Operation Vertical Tabs) ---
   app.add_css_file("op_tabs.css")
   app.add_js_file("op_tabs.js")
-
-  import os
 
   # --- Build Hooks ---
   # 1. Register static path
   app.connect("builder-inited", add_static_path)
-  # 2. Copy WASM Wheel
+  # 2. Inject heavy interactive demo assets only on pages containing switcheroo_demo
+  app.connect("html-page-context", inject_demo_page_assets)
+  # 3. Copy WASM Wheel
   app.connect("build-finished", copy_wheel_and_reqs)
-  # 3. Generate Operation Docs (Feature 4)
+  # 4. Generate Operation Docs
   if os.environ.get("BUILD_ALL_DOCS") == "1":
     app.connect("builder-inited", generate_op_docs)
 

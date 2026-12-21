@@ -114,6 +114,7 @@ def test_load_modules_and_invoke_graph_pass_fallbacks(monkeypatch: pytest.Monkey
     assert _load_compiler_passes_module() is stub_passes
     assert _load_pass_manager_module() is stub_pm
 
+  assert "propagate_shapes_and_constants" in run_canonicalization_passes(g)
   with mock.patch("importlib.import_module", side_effect=ImportError("missing")):
     assert _load_compiler_passes_module() is None
     assert _load_pass_manager_module() is None

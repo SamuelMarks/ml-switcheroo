@@ -1,10 +1,12 @@
 """Documentation Page Renderer.
 
 This module converts the dictionary View Model (produced by `DocContextBuilder`)
-into final ReStructuredText (RST) content. It embeds custom HTML/CSS/JS logic to
-create an interactive "Vertical Tabs" layout for displaying framework variants side-by-side.
+into final ReStructuredText (RST) content. It embeds WAI-ARIA compliant HTML/CSS/JS
+logic to create an interactive, keyboard-accessible "Vertical Tabs" layout for
+displaying framework variants side-by-side.
 """
 
+import html
 import re
 import textwrap
 import typing
@@ -18,8 +20,9 @@ class OpPageRenderer:
   def _sanitize_description(self, desc: str) -> str:
     """Sanitize operation description for ReStructuredText safety.
 
-    Escapes unescaped asterisks outside of code/math backticks to prevent
-    docutils inline emphasis/strong warnings, and ensures balanced backticks.
+    Escapes unescaped asterisks and trailing identifier underscores outside
+    of code/math backticks, escapes targetless backtick hyperlink suffixes,
+    and ensures balanced backticks.
 
     Args:
         desc: Raw description string.
@@ -34,7 +37,23 @@ class OpPageRenderer:
     parts = desc.split("`")
     for i in range(0, len(parts), 2):
       parts[i] = re.sub(r"(?<!\\)\*", r"\*", parts[i])
-    return "`".join(parts)
+      parts[i] = re.sub(r"(\w)_(?=\s|$|[.,;:!?)])", r"\1\\_", parts[i])
+    sanitized = "`".join(parts)
+    if ".. _" not in desc:
+      sanitized = re.sub(r"`_(?=\s|$|[.,;:!?)])", r"`\\_", sanitized)
+    return sanitized
+
+  def _slugify_id(self, raw_value: str) -> str:
+    """Convert an arbitrary framework key or display name into a valid HTML5 ID token.
+
+    Args:
+        raw_value: Raw framework identifier or display label.
+
+    Returns:
+        Whitespace-free ASCII slug safe for HTML `id` and ARIA IDREF attributes.
+    """
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_value).strip("-")
+    return slug if slug else "fw"
 
   def render_rst(self, context: typing.Mapping[str, RuntimeTensorOrValue]) -> str:
     """Generate the full .rst content for the operation.
@@ -44,7 +63,6 @@ class OpPageRenderer:
 
     Returns:
         str: ReStructuredText source string.
-
     """
     op_name = str(context["name"])
     raw_desc = context.get("description", "")
@@ -54,10 +72,11 @@ class OpPageRenderer:
     raw_variants = context.get("variants", [])
     variants = [v for v in raw_variants if isinstance(v, dict)] if isinstance(raw_variants, list) else []
 
-    # 1. Header Block
-    underline = "=" * len(op_name)
+    # 1. Header Block (escape trailing underscore so Docutils does not treat e.g. Abs_ as a link)
+    rst_title = f"{op_name[:-1]}\\_" if op_name.endswith("_") else op_name
+    underline = "=" * len(rst_title)
     rst = [
-      f"{op_name}",
+      rst_title,
       underline,
       "",
       desc,
@@ -74,11 +93,10 @@ class OpPageRenderer:
       rst.append(f"``{op_name}({args_str})``")
       rst.append("")
 
-    # 3. Variants (Interactive HTML Block)
+    # 3. Variants (Interactive Accessible HTML Block)
     if variants:
       rst.append(".. raw:: html")
       rst.append("")
-      # Must indent HTML content for the raw directive
       html_block = self._render_html_tabs(variants)
       indented_html = textwrap.indent(html_block, "    ")
       rst.append(indented_html)
@@ -89,71 +107,76 @@ class OpPageRenderer:
     return "\n".join(rst)
 
   def _render_html_tabs(self, variants: typing.Sequence[typing.Mapping[str, RuntimeTensorOrValue]]) -> str:
-    """Generate the HTML structure for the vertical tabs UI.
-
-    Structure:
-      <div class="op-tabs-container">
-        <div class="op-tabs-nav">
-           <button...>Framework Name</button>
-        </div>
-        <div class="op-tabs-content">
-           <div class="op-tab-pane">Details...</div>
-        </div>
-      </div>
+    """Generate WAI-ARIA compliant HTML structure for the vertical tabs UI.
 
     Args:
-        variants: List ofvariant dictionaries.
+        variants: Sequence of framework variant dictionaries.
 
     Returns:
         str: HTML block string.
-
     """
-    nav_buttons = []
-    panes = []
+    nav_buttons: list[str] = []
+    panes: list[str] = []
 
     for idx, v in enumerate(variants):
-      is_active = "active" if idx == 0 else ""
-      fw_label = v["framework"]
-      api = v["api"]
-      impl_type = v.get("implementation_type", "Unknown")
+      is_first = idx == 0
+      active_cls = " active" if is_first else ""
+      aria_selected = "true" if is_first else "false"
+      tab_index = "0" if is_first else "-1"
+      hidden_attr = "" if is_first else " hidden"
+
+      raw_fw = str(v["framework"])
+      key_val = v.get("key")
+      raw_key = key_val if isinstance(key_val, str) and key_val else raw_fw
+      raw_api = str(v["api"])
+      raw_impl = str(v.get("implementation_type", "Unknown"))
       link = v.get("doc_url")
 
-      # Build Button
-      btn = f'<button class="op-tab-btn {is_active}" onclick="openOpTab(event, \'{fw_label}_{idx}\')">{fw_label}</button>'
+      slug = self._slugify_id(raw_key)
+      tab_id = f"op-tab-{slug}-{idx}"
+      panel_id = f"op-panel-{slug}-{idx}"
+
+      fw_escaped = html.escape(raw_fw, quote=True)
+      api_escaped = html.escape(raw_api, quote=True)
+      impl_escaped = html.escape(raw_impl, quote=True)
+
+      btn = (
+        f'<button type="button" role="tab" id="{tab_id}" class="op-tab-btn{active_cls}" '
+        f'aria-selected="{aria_selected}" aria-controls="{panel_id}" tabindex="{tab_index}" '
+        f"onclick=\"openOpTab(event, '{panel_id}')\">{fw_escaped}</button>"
+      )
       nav_buttons.append(btn)
 
-      # Build Pane Content
-      details = []
-      details.append(f"<h4>{fw_label}</h4>")
+      details: list[str] = [
+        f"<h4>{fw_escaped}</h4>",
+        f'<div class="op-detail-row"><span class="label">API:</span> <code>{api_escaped}</code></div>',
+        f'<div class="op-detail-row"><span class="label">Strategy:</span> <span>{impl_escaped}</span></div>',
+      ]
 
-      # API String
-      details.append(f'<div class="op-detail-row"><span class="label">API:</span> <code>{api}</code></div>')
-
-      # Implementation Type
-      details.append(f'<div class="op-detail-row"><span class="label">Strategy:</span> <span>{impl_type}</span></div>')
-
-      # Link
       if isinstance(link, str) and link:
+        safe_link = html.escape(link, quote=True)
+        aria_doc = html.escape(
+          f"Official {raw_fw} documentation for {raw_api} (opens in new tab)",
+          quote=True,
+        )
         details.append(
-          f'<div class="op-detail-row"><a href="{link}" target="_blank" class="op-doc-link">Official Docs ↗</a></div>'
+          f'<div class="op-detail-row"><a href="{safe_link}" target="_blank" rel="noopener noreferrer" '
+          f'class="op-doc-link" aria-label="{aria_doc}">Official Docs <span aria-hidden="true">↗</span></a></div>'
         )
 
-      # Add more debugging details if needed (raw_def keys)
-      # e.g. arguments mapping table could go here in v2
-
-      pane = f'<div id="{fw_label}_{idx}" class="op-tab-pane {is_active}">{"".join(details)}</div>'
+      pane = (
+        f'<div role="tabpanel" id="{panel_id}" aria-labelledby="{tab_id}" tabindex="0" '
+        f'class="op-tab-pane{active_cls}"{hidden_attr}>{"".join(details)}</div>'
+      )
       panes.append(pane)
 
     return f"""
 <div class="op-tabs-container">
-  <div class="op-tabs-nav">
+  <div class="op-tabs-nav" role="tablist" aria-label="Framework implementations" aria-orientation="vertical">
     {"".join(nav_buttons)}
   </div>
   <div class="op-tabs-content">
     {"".join(panes)}
   </div>
-
-  <!-- Load JS Logic only once per page ideally, but safe to exist globally -->
-  <script src="../_static/op_tabs.js"></script>
 </div>
 """

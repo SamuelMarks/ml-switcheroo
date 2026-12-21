@@ -11,7 +11,7 @@ import dataclasses
 from collections.abc import Iterable
 
 import libcst as cst
-from ml_ecosystem_snapshots import GroundingBatchFault
+from ml_ecosystem_snapshots.errors import GroundingBatchFault
 from ml_switcheroo_ir import Err, Monoid, NonEmpty, Ok, Result
 from ml_switcheroo_ir.typeclasses import dict_monoid, last_semigroup
 from typing_extensions import override

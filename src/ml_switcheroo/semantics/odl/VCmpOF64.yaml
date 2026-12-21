@@ -1,7 +1,0 @@
-operation: VCmpOF64
-variants:
-  rdna:
-    api: v_cmp_o_f64
-    description: Auto-mapped instruction V_CMP_O_F64
-    args: {}
-std_args: []

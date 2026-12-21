@@ -17,9 +17,11 @@ class Directive:
 
   Attributes:
       has_content: Whether the directive accepts body content lines.
+      content: Body content lines parsed inside the directive block.
   """
 
   has_content: bool
+  content: StringList
 
   def __init__(
     self,

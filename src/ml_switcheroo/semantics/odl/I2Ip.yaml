@@ -1,6 +1,0 @@
-operation: I2Ip
-variants:
-  nvidia_sass:
-    api: I2IP
-    args: {}
-std_args: []

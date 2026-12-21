@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.grounding.engine` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.grounding.engine` (v0.0.10)."""
 
 import typing_extensions
 from ml_ecosystem_snapshots.models import ExtendedGhostRef

@@ -10,7 +10,6 @@ import inspect
 import pathlib
 import typing
 
-from ml_switcheroo.generated_tests import runtime as _runtime_mod
 from ml_switcheroo.generated_tests.templates import get_template
 
 if typing.TYPE_CHECKING:
@@ -42,17 +41,24 @@ def get_required_packages(imp_str: str) -> list[str]:
   return list(dict.fromkeys(packages))
 
 
-# The static part of the runtime helper that does not depend on available frameworks.
-_SHARED_RUNTIME_LOGIC = (
-  "\n# --- Determinism ---\n"
-  + inspect.getsource(_runtime_mod.ensure_determinism)
-  + "\n# --- Verification Logic ---\n"
-  + inspect.getsource(_runtime_mod._verify_with_chex)
-  + "\n"
-  + inspect.getsource(_runtime_mod._verify_leaf_arrays)
-  + "\n"
-  + inspect.getsource(_runtime_mod.verify_results).replace("def verify_results(\n  ref:", "def verify_results(ref:")
-)
+def _build_shared_runtime_logic() -> str:
+  """Render the framework-independent helper source block from ``ml_switcheroo.generated_tests.runtime``.
+
+  Returns:
+      Concatenated Python source text for determinism and result-verification helpers.
+  """
+  from ml_switcheroo.generated_tests import runtime as _runtime_mod
+
+  return (
+    "\n# --- Determinism ---\n"
+    + inspect.getsource(_runtime_mod.ensure_determinism)
+    + "\n# --- Verification Logic ---\n"
+    + inspect.getsource(_runtime_mod._verify_with_chex)
+    + "\n"
+    + inspect.getsource(_runtime_mod._verify_leaf_arrays)
+    + "\n"
+    + inspect.getsource(_runtime_mod.verify_results).replace("def verify_results(\n  ref:", "def verify_results(ref:")
+  )
 
 
 def ensure_runtime_module(
@@ -121,6 +127,6 @@ def ensure_runtime_module(
     "from ml_switcheroo.enums import RuntimeTensorOrValue\n\n"
   )
   code += imports_str + "\n"
-  code += _SHARED_RUNTIME_LOGIC
+  code += _build_shared_runtime_logic()
 
   runtime_path.write_text(code, encoding="utf-8")

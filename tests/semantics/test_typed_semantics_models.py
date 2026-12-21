@@ -48,7 +48,7 @@ def test_framework_variant_legacy_alias_normalization() -> None:
   """Verify FrameworkVariant normalizes imports, output_select, rule, and replace_With_graph keys."""
   already_typed = FrameworkVariant(api="torch.abs")
   assert FrameworkVariant.model_validate(already_typed).api == "torch.abs"
-  with pytest.raises(ValueError, match="Input should be a valid dictionary"):
+  with pytest.raises(ValueError, match="FrameworkVariant"):
     FrameworkVariant.model_validate("not_a_dict")
 
   raw_legacy: dict[str, JsonValue] = {
@@ -62,8 +62,8 @@ def test_framework_variant_legacy_alias_normalization() -> None:
   assert v.api == "jnp.abs"
   assert v.required_imports == ["import jax.numpy as jnp"]
   assert v.output_select_index == 1
-  assert len(v.dispatch_rules) == 1
-  assert isinstance(v.dispatch_rules[0], Rule)
+  assert len(v.rules) == 1
+  assert isinstance(v.rules[0], Rule)
   assert v.replace_with_graph == [{"id": "n0"}]
 
 
@@ -90,10 +90,10 @@ def test_typed_merging_and_overlay_sync_branches() -> None:
   # _prepare_validated_op with OperationDef (both internal and external)
   base_op = OperationDef(operation="CustomOp", variants={"torch": FrameworkVariant(api="torch.custom")})
   internal_op, internal_dict = _prepare_validated_op("CustomOp", base_op, is_internal=True)
-  assert internal_op.is_internal is True
+  assert (internal_op.model_extra or {}).get("_is_internal") is True
   assert internal_dict["_is_internal"] is True
   ext_op, ext_dict = _prepare_validated_op("CustomOp", base_op, is_internal=False)
-  assert ext_op.is_internal is False
+  assert bool((ext_op.model_extra or {}).get("_is_internal", False)) is False
   assert "_is_internal" not in ext_dict
 
   # merge_tier_with_models: non-dict no-op, __frameworks__, __patterns__, OperationDef, duplicate op
@@ -499,7 +499,7 @@ def test_polymorphic_query_helpers() -> None:
   assert query_variant(empty, "Add", "jax") is None
   assert query_framework_traits(empty, "jax") == FrameworkTraits()
 
-  op_instance = OperationDef(operation="DirectOp", std_args=["a"], metadata={"target_type": "Float32"}, variants={})
+  op_instance = OperationDef(operation="DirectOp", std_args=["a"], extras={"target_type": "Float32"}, variants={})
   var_instance = FrameworkVariant(api="jnp.direct")
   ft_instance = FrameworkTraits(extends="numpy")
 

@@ -1,9 +1,0 @@
-operation: tree_map_params
-variants:
-  flax_nnx:
-    api: optax.tree_map_params
-    args: {}
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-std_args: []

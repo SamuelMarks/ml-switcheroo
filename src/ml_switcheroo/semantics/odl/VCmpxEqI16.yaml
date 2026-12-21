@@ -1,7 +1,0 @@
-operation: VCmpxEqI16
-variants:
-  rdna:
-    api: v_cmpx_eq_i16
-    description: Auto-mapped instruction V_CMPX_EQ_I16
-    args: {}
-std_args: []

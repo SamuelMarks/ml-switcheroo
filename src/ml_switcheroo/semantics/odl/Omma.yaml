@@ -1,6 +1,0 @@
-operation: Omma
-variants:
-  nvidia_sass:
-    api: OMMA
-    args: {}
-std_args: []

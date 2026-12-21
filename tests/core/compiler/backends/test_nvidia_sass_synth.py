@@ -164,59 +164,33 @@ def test_nvidia_sass_synth_record_usage_not_zero() -> None:
 
 
 def test_nvidia_sass_synth_macros_missing(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Verify `NvidiaSassSynthesizer` handles nvidia SASS synth macros missing as expected.
+  """Verify `NvidiaSassSynthesizer` handles missing macro manifest cleanly.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for modifying attributes or environment.
   """
-  # Hit 173->exit
-  import os
+  from ml_switcheroo_types import Err
 
-  monkeypatch.setattr(os.path, "exists", lambda x: False)
+  import ml_switcheroo.core.compiler.isa.synthesizer as isa_synth_mod
+
+  monkeypatch.setattr(isa_synth_mod, "load_compiler_manifest", lambda _name: Err("missing"))
   synth = NvidiaSassSynthesizer(None)
   assert synth.macro_registry == {}
 
 
 def test_nvidia_sass_synth_macros_attr_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path) -> None:
-  """Verify `NvidiaSassSynthesizer` handles nvidia SASS synth macros attr missing as expected.
+  """Verify `NvidiaSassSynthesizer` ignores unknown macro functions in override `macros_json_path`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture for modifying attributes or environment.
       tmp_path: Pytest temporary directory path fixture.
   """
-  # Hit 178->177
   import json
-  import os
 
+  _ = monkeypatch
   f = tmp_path / "macros.json"
   f.write_text(json.dumps({"test_op": "missing_macro_func"}))
-
-  def mock_dirname(p: str) -> str:
-    """Mock dirname.
-
-    Args:
-        p: Input `p` parameter value (`str`).
-
-    Returns:
-        Resulting `str` from mock dirname.
-    """
-    return str(tmp_path)
-
-  def mock_exists(p: str) -> bool:
-    """Mock exists.
-
-    Args:
-        p: Input `p` parameter value (`str`).
-
-    Returns:
-        Resulting `bool` from mock exists.
-    """
-    return p == str(f)
-
-  monkeypatch.setattr(os.path, "dirname", mock_dirname)
-  monkeypatch.setattr(os.path, "exists", mock_exists)
-
-  synth = NvidiaSassSynthesizer(None)
+  synth = NvidiaSassSynthesizer(None, macros_json_path=str(f))
   assert synth.macro_registry == {}
 
 

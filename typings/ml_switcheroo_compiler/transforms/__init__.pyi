@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.transforms` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.transforms` (v0.0.6)."""
 
 from ml_switcheroo_compiler.transforms.pass_manager import PassManager as PassManager
 from ml_switcheroo_compiler.transforms.typeclasses import (

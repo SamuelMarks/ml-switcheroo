@@ -3,8 +3,8 @@ Ideas
 
 ## Delivered Ideas (Now in Core)
 
-* **Dynamic Shape Tracing & On-Device Execution**: Implemented via `src/ml_switcheroo/core/runtime_tracer.py`, `src/ml_switcheroo/core/ir_bridge/`, and `RuntimeAnnotationPass`, using the portable `zero-*`, `ml-switcheroo-ir` v0.0.9 (`SymExpr`, `Polynomial`, cumulative `ProvenGraph`), and `ml-switcheroo-compiler` v0.0.4 (`CanonicalOp`, `BackendAlgebraBundle`, `FrontendDialectContract`, `CheckedIso`) ecosystem to trace shapes, resolve lazy constructors, and compute `jvp`/`vjp`/`grad`/`jacobian` autodiff passes without requiring `torch.fx` or heavy host binaries.
-* **External Snapshot Registry**: Implemented via `ml-ecosystem-snapshots` v0.0.9 (certified `ProvenSnapshot[FullyCertifiedSnapshotPhase]` Ghost Protocol v2 envelopes, SQLite FTS5 symbol indexing, and versioned wheel releases).
+* **Dynamic Shape Tracing & On-Device Execution**: Implemented via `src/ml_switcheroo/core/runtime_tracer.py`, `src/ml_switcheroo/core/ir_bridge/`, and `RuntimeAnnotationPass`, using the portable `zero-*`, `ml-switcheroo-ir` v0.0.11 (`SymExpr`, `Polynomial`, cumulative `ProvenGraph`), and `ml-switcheroo-compiler` v0.0.6 (`CanonicalOp`, `BackendAlgebraBundle`, `FrontendDialectContract`, `CheckedIso`) ecosystem to trace shapes, resolve lazy constructors, and compute `jvp`/`vjp`/`grad`/`jacobian` autodiff passes without requiring `torch.fx` or heavy host binaries.
+* **External Snapshot Registry**: Implemented via `ml-ecosystem-snapshots` v0.0.10 (certified `ProvenSnapshot[FullyCertifiedSnapshotPhase]` Ghost Protocol v2 envelopes, SQLite FTS5 symbol indexing, and versioned wheel releases).
 * **Type Inference & Algebraic Effect Engine**: Implemented via `SymbolTable` (`SYMBOL_TYPE_BOUNDED_LATTICE` in `src/ml_switcheroo/analysis/`), `SwitcherooDomainError` (`src/ml_switcheroo/errors.py`), and `CompileM` (`src/ml_switcheroo/core/monad.py`).
 
 ## Future Ideas & Explorations

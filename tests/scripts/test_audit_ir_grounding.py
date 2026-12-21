@@ -32,32 +32,20 @@ def test_audit_ir_grounding_pass() -> None:
 
 def test_hydrate_ir_snapshot_sibling_and_installed_paths() -> None:
   """Verify `_hydrate_ir_snapshot` hydrates IR definitions with and without sibling repo path."""
-  import sys
-  from unittest.mock import patch
+  import importlib.resources as resources
 
-  from scripts.snapshots.loader import _hydrate_ir_snapshot
+  from scripts.snapshots.loader import _hydrate_ir_snapshot, _index_ir_package_ast
 
   flat: dict[str, dict[str, dict[str, JsonValue]]] = {}
-  with patch("pathlib.Path.exists", return_value=False):
-    _hydrate_ir_snapshot(flat)
+  _hydrate_ir_snapshot(flat)
   assert "ir" in flat
   assert "Add" in flat["ir"]
+  assert "switcheroo_types" in flat
 
-  sibling_ir_src = str(
-    Path("scripts/snapshots/loader.py").resolve().parent.parent.parent.parent / "ml-switcheroo-ir" / "src"
-  )
-  cleaned_path = [p for p in sys.path if p != sibling_ir_src]
-  flat_sibling: dict[str, dict[str, dict[str, JsonValue]]] = {}
-  with (
-    patch("pathlib.Path.exists", return_value=True),
-    patch.object(sys, "path", cleaned_path),
-  ):
-    _hydrate_ir_snapshot(flat_sibling)
-    assert sibling_ir_src in sys.path
-    # Second call exercises the `str(sibling_ir_src) not in sys.path` False branch
-    _hydrate_ir_snapshot(flat_sibling)
-  assert "ir" in flat_sibling
-  assert "Add" in flat_sibling["ir"]
+  ir_dir = Path(str(resources.files("ml_switcheroo_ir")))
+  only_ir: dict[str, dict[str, JsonValue]] = {}
+  _index_ir_package_ast(ir_dir, only_ir, types_pkg_dir=None)
+  assert "LogicalGraph" in only_ir or "ml_switcheroo_ir.LogicalGraph" in only_ir
 
 
 def test_audit_ir_grounding_targets_in_report() -> None:

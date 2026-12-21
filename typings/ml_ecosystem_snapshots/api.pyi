@@ -1,6 +1,7 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.api` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.api` (v0.0.10)."""
 
 import typing
+from pathlib import Path
 
 from ml_ecosystem_snapshots.errors import SnapshotDomainError
 from ml_ecosystem_snapshots.network_env import CompressionFormat
@@ -98,6 +99,26 @@ def extract_all_snapshots(
       `Valid(dict[framework, ProvenSnapshot[EnvelopeValidPhase]])` or `Invalid(NonEmpty[SnapshotDomainError])`.
   """
 
+def load_framework_aliases(path: Path | None = ...) -> Result[SnapshotDomainError, dict[str, str]]:
+  """Load canonical short framework import aliases (`jnp -> jax.numpy`, `nn -> torch.nn`, etc.).
+
+  Args:
+      path: Optional explicit path override; defaults to bundled `snapshots/aliases.json`.
+
+  Returns:
+      `Ok(dict[str, str])` mapping short alias names to canonical module paths, or `Err(SnapshotDomainError)`.
+  """
+
+def load_priority_scores(path: Path | None = ...) -> Result[SnapshotDomainError, dict[str, int]]:
+  """Load base abstract-operation priority overrides from bundled `snapshots/priority_scores.json`.
+
+  Args:
+      path: Optional explicit path override; defaults to bundled `snapshots/priority_scores.json`.
+
+  Returns:
+      `Ok(dict[str, int])` mapping abstract operation IDs to score adjustments, or `Err(SnapshotDomainError)`.
+  """
+
 __all__ = [
   "COLLECTOR_REGISTRY",
   "FRAMEWORK_COLLECTORS",
@@ -111,6 +132,8 @@ __all__ = [
   "extract_version_with_griffe",
   "get_available_frameworks",
   "get_pkg_version",
+  "load_framework_aliases",
+  "load_priority_scores",
   "make_lazy_collector",
   "validate_snapshot_envelope",
   "write_snapshot",

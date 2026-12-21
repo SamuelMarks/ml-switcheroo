@@ -437,6 +437,23 @@ class ResolutionEngine:
     return None
 
   @staticmethod
+  def _normalize_raw_variant_dict(raw_var: typing.Mapping[str, OdlSpecValue]) -> dict[str, OdlSpecValue]:
+    """Normalize legacy ``dispatch_rules`` and ``casts`` keys on a raw variant mapping.
+
+    Args:
+        raw_var: Raw variant configuration mapping.
+
+    Returns:
+        Copied dictionary with ``dispatch_rules -> rules`` and ``casts -> type_cast_map`` normalized.
+    """
+    norm = dict(raw_var)
+    if "dispatch_rules" in norm and "rules" not in norm and norm["dispatch_rules"] is not None:
+      norm["rules"] = norm.pop("dispatch_rules")
+    if "casts" in norm and "type_cast_map" not in norm and norm["casts"] is not None:
+      norm["type_cast_map"] = norm.pop("casts")
+    return norm
+
+  @staticmethod
   def _coerce_operation_def(op_name: str, raw_dict: typing.Mapping[str, OdlSpecValue]) -> OperationDef | None:
     """Validate a raw operation dictionary into an ``OperationDef`` on demand.
 
@@ -450,6 +467,12 @@ class ResolutionEngine:
     payload = dict(raw_dict)
     payload.setdefault("operation", op_name)
     payload.setdefault("variants", {})
+    raw_vars = payload.get("variants")
+    if isinstance(raw_vars, typing.Mapping):
+      payload["variants"] = {
+        str(k): (ResolutionEngine._normalize_raw_variant_dict(v) if isinstance(v, typing.Mapping) else v)
+        for k, v in raw_vars.items()
+      }
     try:
       return OperationDef.model_validate(payload)
     except pydantic.ValidationError:
@@ -714,7 +737,7 @@ class ResolutionEngine:
       if not isinstance(raw_override, dict):
         return None
       try:
-        return FrameworkVariant.model_validate(raw_override)
+        return FrameworkVariant.model_validate(cls._normalize_raw_variant_dict(raw_override))
       except pydantic.ValidationError:
         return None
 
@@ -743,7 +766,7 @@ class ResolutionEngine:
     raw_fallback = cls.resolve_variant(manager, op_name, target_framework)
     if isinstance(raw_fallback, dict):
       try:
-        validated = FrameworkVariant.model_validate(raw_fallback)
+        validated = FrameworkVariant.model_validate(cls._normalize_raw_variant_dict(raw_fallback))
         typed_vcache[cache_key] = validated
         return validated
       except pydantic.ValidationError:
@@ -991,7 +1014,7 @@ def query_variant(
     return raw
   if isinstance(raw, dict):
     try:
-      return FrameworkVariant.model_validate(raw)
+      return FrameworkVariant.model_validate(ResolutionEngine._normalize_raw_variant_dict(raw))
     except pydantic.ValidationError:
       return None
   return None

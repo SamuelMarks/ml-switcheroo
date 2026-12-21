@@ -15,7 +15,7 @@ from ml_switcheroo_ir import Invalid, Valid, Validation
 from ml_switcheroo_ir.typeclasses import collect_unit_validations, tuple_monoid
 from pydantic import JsonValue
 
-from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, ParameterDef
+from ml_switcheroo.core.dsl import DirectCallRewrite, FrameworkVariant, OperationDef, ParameterDef
 from ml_switcheroo.enums import RuntimeTensorOrValue
 
 
@@ -365,6 +365,23 @@ def _extract_source_arg_map(
   return {str(k): str(v) for k, v in raw_src_args.items() if v is not None} if isinstance(raw_src_args, dict) else {}
 
 
+def _resolve_variant_inject_defaults(variant: FrameworkVariant) -> bool:
+  """Return whether ``variant`` enables standard argument default injection.
+
+  Args:
+      variant: Target ``FrameworkVariant`` specification.
+
+  Returns:
+      ``False`` when ``inject_defaults`` is disabled via ``model_extra`` or ``DirectCallRewrite``, else ``True``.
+  """
+  extra_flag = (variant.model_extra or {}).get("inject_defaults")
+  if isinstance(extra_flag, bool):
+    return extra_flag
+  if isinstance(variant.rewrite, DirectCallRewrite):
+    return variant.rewrite.inject_defaults
+  return True
+
+
 def _build_normalization_maps(
   op_details: OperationDef | typing.Mapping[str, RuntimeTensorOrValue],
   target_impl: FrameworkVariant | typing.Mapping[str, RuntimeTensorOrValue],
@@ -400,7 +417,7 @@ def _build_normalization_maps(
       pack_as_type=target_impl.pack_as.value,
       target_inject_map=dict(target_impl.inject_args) if target_impl.inject_args else {},
       kwargs_map=dict(target_impl.kwargs_map) if target_impl.kwargs_map else {},
-      should_inject_defaults=bool(target_impl.inject_defaults),
+      should_inject_defaults=_resolve_variant_inject_defaults(target_impl),
     )
 
   raw_tgt_args = target_impl.get("args", {})
@@ -665,6 +682,8 @@ def validate_call_arguments(
       std_names.append(spec.name)
       if spec.is_variadic:
         has_variadic = True
+    elif isinstance(spec, tuple):
+      std_names.append(spec[0])
     else:
       std_names.append(spec)
 

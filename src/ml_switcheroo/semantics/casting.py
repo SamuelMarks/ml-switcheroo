@@ -115,12 +115,19 @@ class TypeCaster:
         Resolved target dtype expression string.
     """
     if target_variant is not None:
-      if arg_name is not None and target_variant.casts and arg_name in target_variant.casts:
-        return target_variant.casts[arg_name]
+      cast_map = target_variant.type_cast_map
+      if cast_map is None:
+        raw_casts = (target_variant.model_extra or {}).get("casts")
+        if isinstance(raw_casts, dict):
+          cast_map = {str(k): str(v) for k, v in raw_casts.items() if isinstance(v, str)}
+      if arg_name is not None and cast_map and arg_name in cast_map:
+        return cast_map[arg_name]
       if target_variant.output_cast:
         return target_variant.output_cast
     aligned = self.cast(source_type, source_framework, target_framework)
-    if aligned == source_type and op_def is not None and op_def.return_type and op_def.return_type != "Any":
+    if (
+      aligned == source_type and op_def is not None and op_def.return_type and op_def.return_type not in ("Any", "Tensor")
+    ):
       return op_def.return_type
     return aligned
 

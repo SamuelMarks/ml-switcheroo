@@ -1,6 +1,0 @@
-operation: Preexit
-variants:
-  nvidia_sass:
-    api: PREEXIT
-    args: {}
-std_args: []

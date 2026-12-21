@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.frameworks.ir` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.frameworks.ir` (v0.0.10)."""
 
 from ml_ecosystem_snapshots.utils import LivePythonTarget
 from ml_switcheroo_ir.schema.ghost import GhostRef, SemanticTier

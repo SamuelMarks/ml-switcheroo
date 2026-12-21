@@ -151,6 +151,7 @@ def test_copy_wheel_and_reqs_local_grab(tmp_path: Path) -> None:
       [
         "cdd @ git+https://github.com/offscale/cdd-python.git@master ; platform_system!='Emscripten'",
         "cdd @ https://github.com/offscale/cdd-python/releases/download/v0.0.99/cdd-0.0.99-py3-none-any.whl ; platform_system=='Emscripten'",
+        "griffe @ git+https://github.com/SamuelMarks/griffe.git@rest",
         "ml-ir @ git+https://github.com/SamuelMarks/ml-switcheroo-ir.git",
         "custom @ local_path",
         "numpy",
@@ -196,6 +197,7 @@ def test_copy_wheel_and_reqs_local_grab(tmp_path: Path) -> None:
     assert (static_dst / "cdd-0.0.99-py3-none-any.whl").exists()
     saved_reqs = (static_dst / "requirements.txt").read_text().splitlines()
     assert saved_reqs.count("cdd @ cdd-0.0.99-py3-none-any.whl") == 1
+    assert "griffe" in saved_reqs
     assert not any("git+" in line for line in saved_reqs)
     assert "custom @ local_path" in saved_reqs
     assert "numpy" in saved_reqs
@@ -424,8 +426,8 @@ def test_pinned_wheels_and_stale_purge(tmp_path: Path) -> None:
   (root_dir / "requirements.txt").write_text(
     nl.join(
       [
-        "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.9/ml_switcheroo_ir-0.0.9-py3-none-any.whl",
-        "ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/v0.0.4/ml_switcheroo_compiler-0.0.4-py3-none-any.whl",
+        "ml-switcheroo-ir @ https://github.com/SamuelMarks/ml-switcheroo-ir/releases/download/v0.0.11/ml_switcheroo_ir-0.0.11-py3-none-any.whl",
+        "ml-switcheroo-compiler @ https://github.com/SamuelMarks/ml-switcheroo-compiler/releases/download/v0.0.6/ml_switcheroo_compiler-0.0.6-py3-none-any.whl",
         "zero-torch @ https://github.com/SamuelMarks/zero-pytorch/releases/download/v2.10.0/zero_pytorch-2.10.0-py3-none-any.whl",
       ]
     )
@@ -444,20 +446,20 @@ def test_pinned_wheels_and_stale_purge(tmp_path: Path) -> None:
   with patch("subprocess.run", return_value=None):
     assert find_local_wheel(root_dir, "ml-switcheroo-ir") is None
 
-  # When build produces exact pinned 0.0.9 wheel -> selected
+  # When build produces exact pinned 0.0.11 wheel -> selected
   def build_pinned(*args: list[JsonValue], **kwargs: dict[str, JsonValue]) -> None:
-    """Create pinned 0.0.9 wheel during simulated build.
+    """Create pinned 0.0.11 wheel during simulated build.
 
     Args:
         args: Positional subprocess arguments.
         kwargs: Keyword subprocess arguments.
     """
-    (ir_dist / "ml_switcheroo_ir-0.0.9-py3-none-any.whl").write_text("fresh", encoding="utf-8")
+    (ir_dist / "ml_switcheroo_ir-0.0.11-py3-none-any.whl").write_text("fresh", encoding="utf-8")
 
   with patch("subprocess.run", side_effect=build_pinned):
     built_pin = find_local_wheel(root_dir, "ml-switcheroo-ir")
     assert built_pin is not None
-    assert built_pin.name == "ml_switcheroo_ir-0.0.9-py3-none-any.whl"
+    assert built_pin.name == "ml_switcheroo_ir-0.0.11-py3-none-any.whl"
 
   # Remove sibling repo to test pre-staged static_dst bundling + stale wheel purging
   import shutil
@@ -466,7 +468,7 @@ def test_pinned_wheels_and_stale_purge(tmp_path: Path) -> None:
   static_dst = tmp_path / "static_staged"
   static_dst.mkdir()
   (static_dst / "ml_switcheroo_ir-0.0.8-py3-none-any.whl").write_text("old-ir", encoding="utf-8")
-  (static_dst / "ml_switcheroo_ir-0.0.9-py3-none-any.whl").write_text("new-ir", encoding="utf-8")
+  (static_dst / "ml_switcheroo_ir-0.0.11-py3-none-any.whl").write_text("new-ir", encoding="utf-8")
   (static_dst / "zero_mlx-0.0.1rc1-py3-none-any.whl").write_text("old-mlx", encoding="utf-8")
   (static_dst / "zero_mlx-0.1.0-py3-none-any.whl").write_text("new-mlx", encoding="utf-8")
   (static_dst / "unversioned.whl").write_text("unversioned", encoding="utf-8")
@@ -475,7 +477,7 @@ def test_pinned_wheels_and_stale_purge(tmp_path: Path) -> None:
 
   bundled = bundle_on_device_wheels(root_dir, static_dst, "ml_switcheroo-0.0.6-py3-none-any.whl")
   assert bundled == [
-    "ml_switcheroo_ir-0.0.9-py3-none-any.whl",
+    "ml_switcheroo_ir-0.0.11-py3-none-any.whl",
     "zero_mlx-0.1.0-py3-none-any.whl",
     "ml_switcheroo-0.0.6-py3-none-any.whl",
   ]

@@ -203,3 +203,13 @@ def test_visualizer_empty_stack_and_import_from_edge_cases() -> None:
   res = gen.visit_ImportFrom(mock_imp_from)
   assert res is False
   assert gen.stack == []
+
+
+def test_visualizer_escapes_html_entities() -> None:
+  """Verify `MermaidGenerator` escapes `&`, `<`, and `>` in node labels."""
+  code: str = 'x = "<img src=1 & y>"'
+  tree: cst.Module = cst.parse_module(code)
+  gen: MermaidGenerator = MermaidGenerator()
+  mermaid: str = gen.generate(tree)
+  assert "&lt;img src=1 &amp; y&gt;" in mermaid
+  assert "<img" not in mermaid

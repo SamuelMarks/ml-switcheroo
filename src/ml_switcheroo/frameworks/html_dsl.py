@@ -16,6 +16,7 @@ from ml_switcheroo.frameworks.base import (
   DialectCapabilities,
   FrameworkAdapter,
   FrameworkSnapshot,
+  GhostRef,
   ImportConfig,
   InitMode,
   PythonImportable,
@@ -48,9 +49,23 @@ class HtmlDSLAdapter(
 
   def __init__(self) -> None:
     """Initialize the HTML DSL Framework Adapter."""
-    self._snapshot = SnapshotBackedAdapter("html", is_live_available=False, loader=lambda _: FrameworkSnapshot())
+    self._snapshot = SnapshotBackedAdapter("html", is_live_available=False)
     self._mode: InitMode = self._snapshot.mode
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  def get_element_specs(self) -> dict[str, GhostRef]:
+    """Return Ghost Protocol v2 `GhostRef` (`kind == 'element'`) records from `html_dsl` snapshots.
+
+    Returns:
+        Dictionary mapping HTML DSL element names and API paths to `GhostRef` models.
+    """
+    if self._snapshot_data is None:
+      return {}
+    out: dict[str, GhostRef] = {}
+    for ref in self._snapshot_data.elements():
+      out[ref.name] = ref
+      out[ref.api_path or ref.name] = ref
+    return out
 
   @property
   @override

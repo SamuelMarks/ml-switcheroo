@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.contracts.conversion_pipeline` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.contracts.conversion_pipeline` (v0.0.6)."""
 
 import dataclasses
 import typing
@@ -8,7 +8,16 @@ from ml_switcheroo_compiler.backends.typeclasses import CodeEmitterTypeclass
 from ml_switcheroo_compiler.contracts.frontend_dialect import FrontendDialectContract, TensorTree
 from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_compiler.core.tensor import Tensor
-from ml_switcheroo_ir import AcyclicSortedPhase, Eq, NonEmpty, ProvenGraph, Result, Validation
+from ml_switcheroo_ir import (
+  AcyclicSortedPhase,
+  Eq,
+  FullyVerifiedPhase,
+  NonEmpty,
+  ProvenGraph,
+  Result,
+  TensorSpec,
+  Validation,
+)
 
 SrcTensorT = typing.TypeVar("SrcTensorT")
 SrcDTypeT = typing.TypeVar("SrcDTypeT")
@@ -105,9 +114,28 @@ def verify_dialect_conversion_commutativity(
       `Valid(None)` when forward outputs commute, else `Invalid(NonEmpty[CompilerDomainError])`.
   """
 
+def trace_functionalized_module_to_proven_graph(
+  contract: FrontendDialectContract[SrcTensorT, SrcDTypeT, SrcDeviceT, SrcModuleT, SrcRNGT],
+  module: SrcModuleT,
+  input_specs: Sequence[TensorSpec],
+  name: str = ...,
+) -> Result[CompilerDomainError, ProvenGraph[FullyVerifiedPhase]]:
+  """Trace a functionalized frontend module into a `ProvenGraph[FullyVerifiedPhase]`.
+
+  Args:
+      contract: Frontend dialect contract owning `module`.
+      module: Stateful or functional frontend module instance.
+      input_specs: Ordered input tensor specifications for `pure_forward`.
+      name: Name assigned to the traced `LogicalGraph`.
+
+  Returns:
+      `Ok(ProvenGraph[FullyVerifiedPhase])` or `Err(CompilerDomainError)`.
+  """
+
 __all__ = [
   "DialectConversionOutput",
   "convert_between_dialects",
   "convert_tensor_between_dialects",
+  "trace_functionalized_module_to_proven_graph",
   "verify_dialect_conversion_commutativity",
 ]

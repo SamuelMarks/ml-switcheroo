@@ -86,7 +86,11 @@ def transform_casting(node: cst.Call, ctx: HookContext) -> cst.Call:
   op_model = query_operation(ctx.semantics, op_id)
   if op_model is None:
     return node
-  raw_tgt_type = op_model.metadata.get("target_type")
+  raw_tgt_type = op_model.extras.get("target_type")
+  if not isinstance(raw_tgt_type, str):
+    extra_meta = (op_model.model_extra or {}).get("metadata")
+    if isinstance(extra_meta, dict):
+      raw_tgt_type = extra_meta.get("target_type")
   target_type_id: str | None = str(raw_tgt_type) if isinstance(raw_tgt_type, str) and raw_tgt_type else None
 
   # Fallback: Infer type from Op ID if metadata missing (e.g. CastFloat -> Float32)

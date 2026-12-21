@@ -1,6 +1,0 @@
-operation: Membar
-variants:
-  nvidia_sass:
-    api: MEMBAR
-    args: {}
-std_args: []

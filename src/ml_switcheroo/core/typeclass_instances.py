@@ -11,16 +11,16 @@ Provides lawful `ml_switcheroo_ir` witness instances for:
 from __future__ import annotations
 
 from ml_switcheroo_ir import EndoRewrite as EndoRewrite
-from ml_switcheroo_ir import Eq, Ord, Pretty
+from ml_switcheroo_ir import Eq, Pretty
 from ml_switcheroo_ir import RecursiveFold as RecursiveFold
 from ml_switcheroo_ir.typeclasses import (
-  INT_ORD,
   STR_EQ,
-  STR_ORD,
   contramap_eq,
-  contramap_ord,
-  lexical_pair_ord,
 )
+from ml_switcheroo_types import EQ_SEMANTIC_TIER as EQ_SEMANTIC_TIER
+from ml_switcheroo_types import ORD_SEMANTIC_TIER as ORD_SEMANTIC_TIER
+from ml_switcheroo_types import semantic_tier_precedence as semantic_tier_precedence
+from ml_switcheroo_types import semantic_tier_sort_key as semantic_tier_sort_key
 
 from ml_switcheroo.core.compiler.backends.cpp.cst import (
   CPP_NODE_ENDO_REWRITE as CPP_NODE_ENDO_REWRITE,
@@ -116,49 +116,6 @@ from ml_switcheroo.core.tikz.nodes import (
 from ml_switcheroo.core.tikz.nodes import (
   TikzGraph,
 )
-from ml_switcheroo.enums import SemanticTier
-
-_SEMANTIC_TIER_PRECEDENCE: dict[SemanticTier, int] = {
-  SemanticTier.NEURAL: 3,
-  SemanticTier.LAYER: 3,
-  SemanticTier.MODEL: 3,
-  SemanticTier.ARRAY_API: 2,
-  SemanticTier.NEURAL_OPS: 2,
-  SemanticTier.ACTIVATION: 2,
-  SemanticTier.LOSS: 2,
-  SemanticTier.OPTIMIZER: 2,
-  SemanticTier.SCHEDULER: 2,
-  SemanticTier.INITIALIZER: 2,
-  SemanticTier.METRIC: 2,
-  SemanticTier.DATALOADER: 1,
-  SemanticTier.UTIL: 1,
-  SemanticTier.EXTRAS: 1,
-}
-
-
-def semantic_tier_precedence(tier: SemanticTier) -> int:
-  """Return the overlay precedence rank for `tier` (higher wins).
-
-  Args:
-      tier: `SemanticTier` enum member.
-
-  Returns:
-      Integer precedence rank (`1` for extras/utilities, `2` for math/ops, `3` for neural/layers).
-  """
-  return _SEMANTIC_TIER_PRECEDENCE.get(tier, 0)
-
-
-def semantic_tier_sort_key(tier: SemanticTier) -> tuple[int, str]:
-  """Project `tier` to a total, injective `(precedence, value)` pair for `Ord[SemanticTier]`.
-
-  Args:
-      tier: `SemanticTier` enum member.
-
-  Returns:
-      `(precedence_rank, canonical_tier_value)` tuple.
-  """
-  return (semantic_tier_precedence(tier), tier.value)
-
 
 PRETTY_TRIVIA: Pretty[Trivia] = Pretty(render=lambda trivia: trivia.to_text())
 PRETTY_CST_NODE: Pretty[CSTNode] = Pretty(render=lambda node: node.to_text())
@@ -175,12 +132,6 @@ EQ_MLIR_NODE: Eq[MlirNode] = contramap_eq(STR_EQ, lambda node: node.to_text())
 EQ_LATEX_NODE: Eq[LatexNode] = contramap_eq(STR_EQ, lambda node: node.to_latex())
 EQ_HTML_NODE: Eq[HtmlNode] = contramap_eq(STR_EQ, lambda node: node.to_html())
 EQ_TIKZ_GRAPH: Eq[TikzGraph] = contramap_eq(STR_EQ, lambda graph: graph.to_text())
-
-ORD_SEMANTIC_TIER: Ord[SemanticTier] = contramap_ord(
-  lexical_pair_ord(INT_ORD, STR_ORD),
-  semantic_tier_sort_key,
-)
-EQ_SEMANTIC_TIER: Eq[SemanticTier] = ORD_SEMANTIC_TIER.eq_witness
 
 __all__ = [
   "CONFORMED_LOGICAL_GRAPH_EQ",

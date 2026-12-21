@@ -36,7 +36,36 @@ def test_sphinx_directive() -> None:
   """Verify `SwitcherooDemo` handles sphinx directive as expected."""
   from docutils.statemachine import StringList
 
-  from ml_switcheroo.sphinx_ext.directive import SwitcherooDemo
+  from ml_switcheroo.sphinx_ext.directive import MermaidDiagramDirective, SwitcherooDemo
+
+  empty_mmd = MermaidDiagramDirective(
+    name="mermaid",
+    arguments=[],
+    options={},
+    content=StringList(["   "], source=""),
+    lineno=1,
+    content_offset=1,
+    block_text="",
+    state=MagicMock(),
+    state_machine=MagicMock(),
+  )
+  assert empty_mmd.run() == []
+
+  valid_mmd = MermaidDiagramDirective(
+    name="mermaid",
+    arguments=[],
+    options={},
+    content=StringList(["flowchart TD", "A --> B & C"], source=""),
+    lineno=1,
+    content_offset=1,
+    block_text="",
+    state=MagicMock(),
+    state_machine=MagicMock(),
+  )
+  mmd_nodes = valid_mmd.run()
+  assert len(mmd_nodes) == 1
+  assert "switcheroo-mermaid" in str(mmd_nodes[0])
+  assert "A --&gt; B &amp; C" in str(mmd_nodes[0])
 
   d: SwitcherooDemo = SwitcherooDemo(
     name="switcheroo_demo",

@@ -1,7 +1,0 @@
-operation: SCmpEqI32
-variants:
-  rdna:
-    api: s_cmp_eq_i32
-    description: Auto-mapped instruction S_CMP_EQ_I32
-    args: {}
-std_args: []

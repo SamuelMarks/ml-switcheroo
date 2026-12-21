@@ -18,10 +18,11 @@ import re
 import typing
 from pathlib import Path
 
-import yaml
+from ml_ecosystem_snapshots.odl import dump_odl_yaml_str
 from pydantic import JsonValue
 
 from ml_switcheroo.enums import RuntimeTensorOrValue
+from ml_switcheroo.tools.injector_spec import _to_json_value
 from ml_switcheroo.utils.console import log_error, log_info
 
 OnnxParsedDef = dict[
@@ -288,8 +289,8 @@ class OnnxSpecImporter:
     for op_name, entry in odl_entries.items():
       safe_name = op_name.replace("/", "_")
       target_file = out_dir / f"{safe_name}.yaml"
-      with open(target_file, "w", encoding="utf-8") as f:
-        yaml.dump(entry, f, sort_keys=False, indent=2)
+      json_payload: dict[str, JsonValue] = {str(k): _to_json_value(v) for k, v in entry.items()}
+      target_file.write_text(dump_odl_yaml_str(json_payload), encoding="utf-8")
       count += 1
 
     return count

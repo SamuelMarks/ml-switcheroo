@@ -152,17 +152,77 @@ def mock_snapshot_dir(tmp_path: pathlib.Path) -> pathlib.Path:
 
 
 def test_load_snapshot_sorts_versions(mock_snapshot_dir: pathlib.Path) -> None:
-  """Verify ``load_snapshot_for_adapter`` selects the highest lexical version file.
+  """Verify ``load_snapshot_for_adapter`` selects the highest semantic version file and supports nested ``snapshots/``.
 
   Args:
       mock_snapshot_dir: Temporary directory populated with versioned snapshot files.
   """
-  (mock_snapshot_dir / "testfw_v1.0.json").write_text(json.dumps({"version": "1.0"}), encoding="utf-8")
-  (mock_snapshot_dir / "testfw_v2.0.json").write_text(json.dumps({"version": "2.0"}), encoding="utf-8")
-  (mock_snapshot_dir / "testfw_v1.5.json").write_text(json.dumps({"version": "1.5"}), encoding="utf-8")
+  from ml_switcheroo.frameworks.base import (
+    FrameworkSnapshot,
+    _normalize_raw_ghost_item,
+    _snapshot_version_sort_key,
+  )
+
+  (mock_snapshot_dir / "testfw_v1.9.0.json").write_text(json.dumps({"version": "1.9.0"}), encoding="utf-8")
+  (mock_snapshot_dir / "testfw_v1.20.0_cpu.json").write_text(json.dumps({"version": "1.20.0_cpu"}), encoding="utf-8")
+  (mock_snapshot_dir / "testfw_v1.5.0.json").write_text(json.dumps({"version": "1.5.0"}), encoding="utf-8")
   with patch("ml_switcheroo.frameworks.base.SNAPSHOT_DIR", mock_snapshot_dir):
     result = load_snapshot_for_adapter("testfw")
-  assert result["version"] == "2.0"
+  assert result["version"] == "1.20.0_cpu"
+  assert _snapshot_version_sort_key(Path("noversion.json")) == ((0, "noversion"),)
+
+  nested_root = mock_snapshot_dir / "pkg_root"
+  nested_snaps = nested_root / "snapshots"
+  nested_snaps.mkdir(parents=True)
+  (nested_snaps / "amd_rdna_v23.1.8.json").write_text(
+    json.dumps(
+      {
+        "version": "23.1.8",
+        "categories": {
+          "instructions": [
+            {
+              "name": "v_dual_fmac_f32",
+              "kind": "instruction",
+              "domain_metadata": {"operand_signatures": [["VGPR", "VGPR", "VGPR"]]},
+            },
+            {
+              "name": "v_nop",
+              "kind": "instruction",
+              "domain_type": "instruction",
+            },
+          ],
+          "operations": [
+            {
+              "name": "arith.addf",
+              "kind": "operation",
+            }
+          ],
+          "elements": [
+            {
+              "name": "div",
+              "api_path": "html_dsl.div",
+              "kind": "element",
+            },
+            {
+              "name": "frac",
+              "api_path": "latex_dsl.frac",
+              "kind": "function",
+            },
+          ],
+        },
+      }
+    ),
+    encoding="utf-8",
+  )
+  with patch("ml_switcheroo.frameworks.base.SNAPSHOT_DIR", nested_root):
+    rdna_raw = load_snapshot_for_adapter("rdna")
+  assert rdna_raw["version"] == "23.1.8"
+  hydrated = FrameworkSnapshot.from_raw(rdna_raw)
+  assert len(hydrated.isa_instructions()) == 2
+  assert hydrated.isa_instructions()[0].operand_signatures == [["VGPR", "VGPR", "VGPR"]]
+  assert len(hydrated.mlir_operations()) == 1
+  assert len(hydrated.elements()) == 2
+  assert _normalize_raw_ghost_item("isa", {"name": "NOP"})["domain_type"] == "instruction"
 
 
 def test_load_snapshot_missing_dir() -> None:

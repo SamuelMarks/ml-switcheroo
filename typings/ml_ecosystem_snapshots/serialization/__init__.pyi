@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.serialization` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.serialization` (v0.0.10)."""
 
 from ml_ecosystem_snapshots.network_env import CompressionFormat as CompressionFormat
 from ml_ecosystem_snapshots.network_env import parse_compression_format as parse_compression_format

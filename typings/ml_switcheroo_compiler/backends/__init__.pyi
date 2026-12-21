@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.backends` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.backends` (v0.0.6)."""
 
 from ml_switcheroo_compiler.backends.base_generator import (
   BaseGenerator as BaseGenerator,

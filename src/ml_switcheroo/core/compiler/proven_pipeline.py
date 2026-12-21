@@ -1,4 +1,4 @@
-"""Cumulative Covariant Phantom Proof Pipeline (`ProvenGraph[Phase]`) for `ml_switcheroo_ir` v0.0.9.
+"""Cumulative Covariant Phantom Proof Pipeline (`ProvenGraph[Phase]`) for `ml_switcheroo_ir` v0.0.11.
 
 Provides pure `Result[IrDomainError, ...]` and applicative `Validation[NonEmpty[...], ...]`
 combinators upgrading computation graphs through the cumulative phase hierarchy:
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import typing
 
-from ml_ecosystem_snapshots import EnvelopeAndHydratedPhase, ProvenSnapshot
 from ml_ecosystem_snapshots.grounding import ground_proven_graph
+from ml_ecosystem_snapshots.proofs import EnvelopeAndHydratedPhase, ProvenSnapshot
 from ml_switcheroo_ir import (
   AcyclicAndSchemaPhase,
   AcyclicSchemaShardingPhase,

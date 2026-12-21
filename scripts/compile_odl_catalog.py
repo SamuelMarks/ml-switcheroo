@@ -12,8 +12,12 @@ import sys
 import typing
 from pathlib import Path
 
-import yaml
-from ml_switcheroo_ir import Err
+from ml_ecosystem_snapshots.odl import (
+  dump_odl_yaml_str,
+  get_odl_operations_dir,
+  load_all_odl_operations,
+)
+from ml_switcheroo_ir import Err, Ok
 from pydantic import JsonValue, ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -25,7 +29,7 @@ from ml_switcheroo.semantics.overlay_monoid import (
   decode_json_path,
   encode_json_path,
 )
-from ml_switcheroo.semantics.schema import SemanticsFile
+from ml_switcheroo.semantics.schema import SemanticsFile, parse_strict_odl_yaml_str
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -42,11 +46,14 @@ def _load_odl_directory(odl_dir: Path) -> dict[str, dict[str, JsonValue]]:
   catalog: dict[str, dict[str, JsonValue]] = {}
   for yaml_path in sorted(odl_dir.glob("*.yaml")):
     try:
-      with open(yaml_path, "r", encoding="utf-8") as f:
-        data = yaml.safe_load(f)
-    except (OSError, yaml.YAMLError, ValueError, RuntimeError) as exc:
+      parsed = parse_strict_odl_yaml_str(yaml_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError) as exc:
       logging.getLogger(__name__).debug("Skipping unreadable ODL YAML %s: %s", yaml_path, exc)
       continue
+    if isinstance(parsed, Err):
+      logging.getLogger(__name__).debug("Skipping malformed ODL YAML %s: %s", yaml_path, parsed.error)
+      continue
+    data = parsed.value
 
     if not isinstance(data, dict):
       continue
@@ -100,10 +107,9 @@ def export_docs_catalog(odl_dir: Path, output_yaml: Path) -> int:
       Number of operations exported.
   """
   catalog = _load_odl_directory(odl_dir)
-  ordered_ops = [catalog[key] for key in sorted(catalog.keys())]
+  ordered_ops: list[JsonValue] = [catalog[key] for key in sorted(catalog.keys())]
   output_yaml.parent.mkdir(parents=True, exist_ok=True)
-  with open(output_yaml, "w", encoding="utf-8") as f:
-    yaml.safe_dump(ordered_ops, f, sort_keys=True, indent=2)
+  output_yaml.write_text(dump_odl_yaml_str(ordered_ops), encoding="utf-8")
   return len(ordered_ops)
 
 
@@ -120,12 +126,12 @@ def verify_docs_catalog(odl_dir: Path, docs_yaml: Path) -> bool:
   if not docs_yaml.is_file():
     return False
   try:
-    with open(docs_yaml, "r", encoding="utf-8") as f:
-      loaded = yaml.safe_load(f)
-  except (OSError, yaml.YAMLError, ValueError, RuntimeError):
+    parsed = parse_strict_odl_yaml_str(docs_yaml.read_text(encoding="utf-8"))
+  except (OSError, ValueError, RuntimeError):
     return False
-  if not isinstance(loaded, list):
+  if isinstance(parsed, Err) or not isinstance(parsed.value, list):
     return False
+  loaded = parsed.value
   catalog = _load_odl_directory(odl_dir)
   expected = [catalog[key] for key in sorted(catalog.keys())]
   return loaded == expected
@@ -174,25 +180,32 @@ def decompile_catalog(json_path: Path, output_dir: Path) -> int:
     if not isinstance(op_spec, dict):
       continue
     target_yaml = output_dir / f"{op_name}.yaml"
-    with open(target_yaml, "w", encoding="utf-8") as f:
-      yaml.dump(op_spec, f, sort_keys=False, indent=2)
+    target_yaml.write_text(dump_odl_yaml_str(op_spec), encoding="utf-8")
     count += 1
 
   return count
 
 
-def _run_verify_mode(odl_dir: Path, output_json: Path, docs_yaml: Path | None) -> int:
-  """Execute ``--verify-only`` checks for JSON and optional docs YAML catalogs.
+def _run_verify_mode(odl_dir: Path, output_json: Path | None, docs_yaml: Path | None) -> int:
+  """Execute ``--verify-only`` checks for bundled ``ml_ecosystem_snapshots.odl`` or explicit JSON/docs catalogs.
 
   Args:
       odl_dir: Path to discrete ODL YAML directory.
-      output_json: Path to compiled JSON catalog.
+      output_json: Optional path to compiled JSON catalog.
       docs_yaml: Optional path to generated docs YAML catalog.
 
   Returns:
       Exit code (0 on success, 1 on mismatch).
   """
-  ok = verify_roundtrip(odl_dir, output_json)
+  ok = (
+    verify_roundtrip(odl_dir, output_json)
+    if output_json is not None
+    else (
+      isinstance(load_all_odl_operations(), Ok)
+      if odl_dir == get_odl_operations_dir()
+      else bool(_load_odl_directory(odl_dir))
+    )
+  )
   if ok and docs_yaml is not None:
     ok = verify_docs_catalog(odl_dir, docs_yaml)
   if ok:
@@ -215,14 +228,14 @@ def main(args: typing.Sequence[str] | None = None) -> int:
   parser.add_argument(
     "--odl-dir",
     type=Path,
-    default=Path("src/ml_switcheroo/semantics/odl"),
+    default=get_odl_operations_dir(),
     help="Path to ODL YAML files",
   )
   parser.add_argument(
     "--output-json",
     type=Path,
-    default=Path("src/ml_switcheroo/semantics/odl.json"),
-    help="Path to target compiled JSON catalog",
+    default=None,
+    help="Optional path to target compiled JSON catalog",
   )
   parser.add_argument(
     "--docs-yaml",
@@ -237,7 +250,9 @@ def main(args: typing.Sequence[str] | None = None) -> int:
   )
   parsed = parser.parse_args(args)
 
-  if parsed.verify_only:
+  if parsed.verify_only or parsed.output_json is None:
+    if not parsed.verify_only and parsed.docs_yaml is not None:
+      export_docs_catalog(parsed.odl_dir, parsed.docs_yaml)
     return _run_verify_mode(parsed.odl_dir, parsed.output_json, parsed.docs_yaml)
 
   count = compile_catalog(parsed.odl_dir, parsed.output_json, validate=True)

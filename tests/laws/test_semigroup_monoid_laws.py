@@ -13,7 +13,7 @@ from ml_switcheroo.analysis.symbol_types import (
   UnknownSymbolType,
   union_symbol_types,
 )
-from ml_switcheroo.core.dsl import FrameworkVariant
+from ml_switcheroo.core.dsl import FrameworkVariant, framework_variant_from_rewrite
 from ml_switcheroo.core.monad import DIAGNOSTIC_LOG_MONOID, DiagnosticLog
 from ml_switcheroo.semantics.overlay_monoid import (
   KNOWLEDGE_OVERLAY_MONOID,
@@ -207,7 +207,7 @@ def test_variant_rewrite_roundtrip_via_framework_variant() -> None:
     Args:
         rw: Generated `VariantRewrite` sum member.
     """
-    fv = FrameworkVariant.from_rewrite(rw)
+    fv = framework_variant_from_rewrite(rw)
     reloaded = FrameworkVariant.model_validate(fv.model_dump(exclude_none=True))
     assert reloaded.rewrite == fv.rewrite
 

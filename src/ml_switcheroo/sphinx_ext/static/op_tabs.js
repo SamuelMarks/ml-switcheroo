@@ -1,37 +1,92 @@
 /**
- * op_tabs.js
+ * @fileoverview Accessible switching and keyboard navigation logic for the
+ * Vertical Framework Tabs documentation UI (`role="tablist"`).
  *
- * Handles switching logic for the Vertical Tabs documentation UI.
- * Designed to support multiple tab containers on a single page if needed,
- * though typically operation pages are singular.
+ * Supports multiple `.op-tabs-container` instances per page, mouse clicks,
+ * and WAI-ARIA keyboard navigation (`ArrowDown`, `ArrowUp`, `ArrowRight`,
+ * `ArrowLeft`, `Home`, `End`).
  */
 
-function openOpTab(evt, tabName) {
-    // 1. Traverse up to the container to scope queries
-    // This allows multiple tab groups on one page safely
-    var container = evt.currentTarget.closest(".op-tabs-container");
+/**
+ * Activates a specific tab button and its associated tabpanel within its container.
+ *
+ * @param {HTMLElement} tabBtn - The `<button role="tab">` element to activate.
+ * @param {string} [explicitPanelId] - Optional panel ID override.
+ * @param {boolean} [moveFocus=false] - Whether to move DOM focus to `tabBtn`.
+ * @returns {void}
+ */
+function activateOpTabElement(tabBtn, explicitPanelId, moveFocus = false) {
+    if (!tabBtn) return;
+    const container = tabBtn.closest(".op-tabs-container");
     if (!container) return;
 
-    var i, tabcontent, tablinks;
+    const panelId = explicitPanelId || tabBtn.getAttribute("aria-controls") || "";
+    const tabs = container.querySelectorAll(".op-tab-btn");
+    const panes = container.querySelectorAll(".op-tab-pane");
 
-    // 2. Hide all tab panes in THIS container
-    tabcontent = container.getElementsByClassName("op-tab-pane");
-    for (i = 0; i < tabcontent.length; i++) {
-        tabcontent[i].style.display = "none";
-        tabcontent[i].classList.remove("active");
+    tabs.forEach((btn) => {
+        const isCurrent = btn === tabBtn;
+        btn.classList.toggle("active", isCurrent);
+        btn.setAttribute("aria-selected", isCurrent ? "true" : "false");
+        btn.setAttribute("tabindex", isCurrent ? "0" : "-1");
+    });
+
+    panes.forEach((pane) => {
+        const isTarget = pane.id === panelId;
+        pane.classList.toggle("active", isTarget);
+        pane.hidden = !isTarget;
+        pane.style.display = isTarget ? "block" : "none";
+    });
+
+    if (moveFocus) {
+        tabBtn.focus();
+    }
+}
+
+/**
+ * Event handler invoked when clicking a framework tab button.
+ *
+ * @param {Event} evt - DOM click event.
+ * @param {string} tabName - Target panel element ID.
+ * @returns {void}
+ */
+function openOpTab(evt, tabName) {
+    if (!evt || !evt.currentTarget) return;
+    activateOpTabElement(evt.currentTarget, tabName, false);
+}
+
+document.addEventListener("keydown", (evt) => {
+    const target = evt.target;
+    if (!(target instanceof HTMLElement) || !target.classList.contains("op-tab-btn")) {
+        return;
+    }
+    const nav = target.closest(".op-tabs-nav");
+    if (!nav) return;
+
+    const tabs = Array.from(nav.querySelectorAll(".op-tab-btn"));
+    if (tabs.length === 0) return;
+
+    const currentIdx = tabs.indexOf(target);
+    if (currentIdx === -1) return;
+
+    let nextIdx = -1;
+    if (evt.key === "ArrowDown" || evt.key === "ArrowRight") {
+        nextIdx = (currentIdx + 1) % tabs.length;
+    } else if (evt.key === "ArrowUp" || evt.key === "ArrowLeft") {
+        nextIdx = (currentIdx - 1 + tabs.length) % tabs.length;
+    } else if (evt.key === "Home") {
+        nextIdx = 0;
+    } else if (evt.key === "End") {
+        nextIdx = tabs.length - 1;
     }
 
-    // 3. Deactivate all buttons in THIS container
-    tablinks = container.getElementsByClassName("op-tab-btn");
-    for (i = 0; i < tablinks.length; i++) {
-        tablinks[i].classList.remove("active");
+    if (nextIdx !== -1) {
+        evt.preventDefault();
+        const nextBtn = tabs[nextIdx];
+        activateOpTabElement(nextBtn, nextBtn.getAttribute("aria-controls") || "", true);
     }
+});
 
-    // 4. Activate current selection
-    var targetPane = container.querySelector(`[id="${tabName}"]`);
-    if (targetPane) {
-        targetPane.style.display = "block";
-        targetPane.classList.add("active");
-    }
-    evt.currentTarget.classList.add("active");
+if (typeof window !== "undefined") {
+    window.openOpTab = openOpTab;
 }

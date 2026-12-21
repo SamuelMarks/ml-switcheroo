@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.core.tensor` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.core.tensor` (v0.0.6)."""
 
 import typing
 from collections.abc import Sequence

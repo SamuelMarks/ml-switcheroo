@@ -34,6 +34,6 @@ def test_handle_define_missing_malformed_invalid_and_valid(tmp_path: Path, monke
   source_path.write_text(valid_yaml, encoding="utf-8")
 
   assert handle_define(source_path) == 0
-  target_path = dest_dir / "odl" / "MyOp.yaml"
+  target_path = dest_dir / "operations" / "MyOp.yaml"
   assert target_path.exists()
-  assert target_path.read_text(encoding="utf-8") == valid_yaml
+  assert yaml.safe_load(target_path.read_text(encoding="utf-8")) == yaml.safe_load(valid_yaml)

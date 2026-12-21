@@ -611,3 +611,59 @@ def test_parse_proven_snapshot_variants(tmp_path: Path) -> None:
     )
     == []
   )
+
+  # Exercise v0.0.10 list returns, is_mandatory=None, inferred domain_type/operand_signatures, and elements()
+  arg_none_mand = SnapshotArgument.model_validate({"name": "x", "is_mandatory": None})
+  assert arg_none_mand.is_mandatory is False
+
+  op_list_ret_with_type = SnapshotOperation.model_validate(
+    {
+      "name": "arith.addf",
+      "kind": "operation",
+      "returns": [{"name": "result", "type": "AnyFloat"}],
+      "returns_type": "AnyFloat",
+      "domain_metadata": {"dialect": "arith"},
+    }
+  )
+  assert op_list_ret_with_type.returns == "AnyFloat"
+  assert op_list_ret_with_type.domain_type == "operation"
+
+  op_list_ret_no_type = SnapshotOperation.model_validate(
+    {
+      "name": "multi_res",
+      "kind": "operation",
+      "returns": [{"name": "r0", "type": "f32"}, {"name": "r1", "type": ""}, "i32", "", 123],
+      "returns_type": None,
+    }
+  )
+  assert op_list_ret_no_type.returns == "f32, i32"
+
+  op_list_ret_empty = SnapshotOperation.model_validate(
+    {
+      "name": "void_op",
+      "kind": "operation",
+      "returns": [{"name": "r0"}],
+      "returns_type": None,
+    }
+  )
+  assert op_list_ret_empty.returns is None
+
+  op_isa_inferred = SnapshotOperation.model_validate(
+    {
+      "name": "v_dual_add_f32",
+      "kind": "instruction",
+      "domain_metadata": {"operand_signatures": [["VGPR", "VGPR", "VGPR"], "skip"]},
+    }
+  )
+  assert op_isa_inferred.domain_type == "instruction"
+  assert op_isa_inferred.operand_signatures == [["VGPR", "VGPR", "VGPR"]]
+
+  elem_op = SnapshotOperation(name="div", kind="element")
+  macro_elem_op = SnapshotOperation(name="frac", kind="function")
+  dsl_snap = FrameworkSnapshot(
+    framework_name="latex_dsl",
+    version="0.0.6",
+    operations=[elem_op, macro_elem_op, plain_op],
+    categories={"elements": [macro_elem_op]},
+  )
+  assert dsl_snap.elements() == [elem_op, macro_elem_op]

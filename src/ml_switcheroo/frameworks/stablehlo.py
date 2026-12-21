@@ -42,8 +42,8 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
 
   def __init__(self) -> None:
     """Initialize the StableHLO adapter with typed `FrameworkSnapshot` storage."""
-    self._snapshot = SnapshotBackedAdapter("stablehlo", is_live_available=True)
-    self._mode: InitMode = self._snapshot.mode
+    self._snapshot = SnapshotBackedAdapter("stablehlo", is_live_available=False)
+    self._mode: InitMode = InitMode.LIVE
     self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
 
   def get_operation_specs(self) -> dict[str, GhostMlirRef]:

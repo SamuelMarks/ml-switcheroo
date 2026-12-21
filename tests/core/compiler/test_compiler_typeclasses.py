@@ -458,7 +458,7 @@ def test_codec_error_and_evaluator_error_branches() -> None:
   assert isinstance(proven_err_res, Err)
   assert isinstance(proven_err_res.error, CompilerDomainFault)
 
-  yaml_err = decode_with_domain_codec(CONFORMED_IR_YAML_CODEC, "::: [invalid yaml")
+  yaml_err = decode_with_domain_codec(CONFORMED_IR_YAML_CODEC, "- not_a_mapping\n- second_item")
   assert isinstance(yaml_err, Err)
 
   bytes_err = decode_with_domain_codec(CONFORMED_IR_BYTES_CODEC, b"\xff\xfeinvalid")
@@ -847,7 +847,7 @@ def test_compiler_typeclasses_and_bridge_100pct_branches(monkeypatch: pytest.Mon
   assert isinstance(sharded_res, Ok)
   assert isinstance(non_ir_ground(sharded_res.value), Ok)
   assert isinstance(prove_conformed_full_pipeline(proven.thaw(), snapshots_path={"ai.onnx": {"Input", "Relu"}}), Ok)
-  assert isinstance(prove_conformed_full_pipeline(proven.thaw(), snapshots_path={"ai.onnx": {"Add"}}), Err)
+  assert isinstance(prove_conformed_full_pipeline(proven.thaw(), snapshots_path="__empty_manifest__"), Err)
 
   # 3. _coerce_pytree_floats & _unflatten_frozen_tensor_archive & repeat register_traced_module_pytree
   non_empty_archive = FrozenTensorArchive.from_dict({"w": (1.0, 2.0)})

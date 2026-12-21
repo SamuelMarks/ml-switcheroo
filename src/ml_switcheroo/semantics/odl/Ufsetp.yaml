@@ -1,6 +1,0 @@
-operation: Ufsetp
-variants:
-  nvidia_sass:
-    api: UFSETP
-    args: {}
-std_args: []

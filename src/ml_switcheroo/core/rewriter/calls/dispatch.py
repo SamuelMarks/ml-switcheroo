@@ -115,7 +115,9 @@ def _extract_dispatch_context(
   if isinstance(details, OperationDef):
     src_var = details.variants.get(src_fw)
     src_args = {str(k): str(v) for k, v in src_var.args.items() if v is not None} if (src_var and src_var.args) else {}
-    return src_args, [p.name if isinstance(p, ParameterDef) else p for p in details.std_args]
+    return src_args, [
+      p.name if isinstance(p, ParameterDef) else (p[0] if isinstance(p, tuple) else p) for p in details.std_args
+    ]
 
   raw_variants = details.get("variants")
   source_variant = raw_variants.get(src_fw, {}) if isinstance(raw_variants, dict) else {}

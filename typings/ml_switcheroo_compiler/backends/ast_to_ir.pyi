@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.backends.ast_to_ir` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.backends.ast_to_ir` (v0.0.6)."""
 
 import libcst as cst
 from ml_switcheroo_compiler.core.errors import CompilerDomainError

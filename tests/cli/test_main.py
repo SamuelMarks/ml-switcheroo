@@ -65,7 +65,7 @@ def test_main_real_file_commands(
   op_yaml = tmp_path / "op.yaml"
   op_yaml.write_text(yaml.dump({"operation": "CliTestOp", "description": "Op.", "variants": {}}), encoding="utf-8")
   assert main(["define", str(op_yaml)]) == 0
-  assert (sem_dir / "odl" / "CliTestOp.yaml").exists()
+  assert (sem_dir / "operations" / "CliTestOp.yaml").exists()
 
   # 3. `gen-weight-script`: real Torch -> JAX weight migration script generation & failure case
   model_py = tmp_path / "model.py"

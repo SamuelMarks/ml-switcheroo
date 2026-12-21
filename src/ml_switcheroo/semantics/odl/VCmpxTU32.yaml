@@ -1,7 +1,0 @@
-operation: VCmpxTU32
-variants:
-  rdna:
-    api: v_cmpx_t_u32
-    description: Auto-mapped instruction V_CMPX_T_U32
-    args: {}
-std_args: []

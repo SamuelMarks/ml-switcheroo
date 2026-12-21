@@ -1,6 +1,0 @@
-operation: Fmnmx3
-variants:
-  nvidia_sass:
-    api: FMNMX3
-    args: {}
-std_args: []

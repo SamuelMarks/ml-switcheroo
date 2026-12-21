@@ -1,4 +1,4 @@
-"""Snapshot Regression and Diff Checking Utility (`ml_ecosystem_snapshots` `v0.0.9`).
+"""Snapshot Regression and Diff Checking Utility (`ml_ecosystem_snapshots` `v0.0.10`).
 
 Compares upstream framework snapshots or dynamic extracts using `diff_snapshots`,
 `DIFF_RESULT_MONOID`, and `DIFF_CHANGELOG_PRETTY` to identify API removals, breaking

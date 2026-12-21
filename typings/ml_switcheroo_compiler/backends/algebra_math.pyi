@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.backends.algebra_math` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.backends.algebra_math` (v0.0.6)."""
 
 import dataclasses
 import typing

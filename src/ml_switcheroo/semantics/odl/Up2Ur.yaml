@@ -1,6 +1,0 @@
-operation: Up2Ur
-variants:
-  nvidia_sass:
-    api: UP2UR
-    args: {}
-std_args: []

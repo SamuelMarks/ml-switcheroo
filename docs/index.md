@@ -14,34 +14,33 @@ Try it right in your browser! The engine runs entirely client-side using WebAsse
 %%{init: {'flowchart': {'rankSpacing': 50, 'nodeSpacing': 20, 'padding': 35}}}%%
 flowchart TD
 
-%% --- 1. Font & Node Styling ---
+%% --- 1. Font & Node Styling (WCAG 2.1 AA >= 4.5:1 Contrast) ---
 
-%% Level 0: Red (Representations)
-    classDef l0Node fill: #ea4335, stroke: #ff7daf, stroke-width: 2px, color: white, font-family: 'Google Sans Normal', font-size: 16px, rx: 5px, ry: 5px;
+%% Level 0: Red (Representations) - 5.64:1
+    classDef l0Node fill: #c5221f, stroke: #ff7daf, stroke-width: 2px, color: #ffffff, font-family: 'Roboto', sans-serif, font-size: 16px, rx: 5px, ry: 5px;
 
-%% Level 1: Blue (Frameworks)
-    classDef l1Node fill: #4285f4, stroke: #57caff, stroke-width: 2px, color: white, font-family: 'Google Sans Normal', font-size: 16px, rx: 5px, ry: 5px;
+%% Level 1: Blue (Frameworks) - 5.38:1
+    classDef l1Node fill: #1967d2, stroke: #57caff, stroke-width: 2px, color: #ffffff, font-family: 'Roboto', sans-serif, font-size: 16px, rx: 5px, ry: 5px;
 
-%% Level 2: Green (Numerical)
-    classDef l2Node fill: #34a853, stroke: #5cdb6d, stroke-width: 2px, color: white, font-family: 'Google Sans Normal', font-size: 16px, rx: 5px, ry: 5px;
+%% Level 2: Green (Numerical) - 5.05:1
+    classDef l2Node fill: #188038, stroke: #5cdb6d, stroke-width: 2px, color: #ffffff, font-family: 'Roboto', sans-serif, font-size: 16px, rx: 5px, ry: 5px;
 
-%% Level 3: Yellow (Intermediate)
-    classDef l3Node fill: #f9ab00, stroke: #ffd427, stroke-width: 2px, color: white, font-family: 'Google Sans Normal', font-size: 16px, rx: 5px, ry: 5px;
+%% Level 3: Yellow (Intermediate) - 9.35:1
+    classDef l3Node fill: #f9ab00, stroke: #d98200, stroke-width: 2px, color: #1f1f1f, font-family: 'Roboto', sans-serif, font-size: 16px, rx: 5px, ry: 5px;
 
-%% Level 4: Teal (Native & Web)
-    classDef l4Node fill: #00897b, stroke: #80cbc4, stroke-width: 2px, color: white, font-family: 'Roboto Mono Normal', font-size: 14px, rx: 3px, ry: 3px;
+%% Level 4: Teal (Native & Web) - 6.57:1
+    classDef l4Node fill: #00695c, stroke: #80cbc4, stroke-width: 2px, color: #ffffff, font-family: 'JetBrains Mono', monospace, font-size: 14px, rx: 3px, ry: 3px;
 
-%% Level 5: Navy (Hardware ASM) - Roboto Mono
-    classDef asmNode fill: #20344b, stroke: #57caff, stroke-width: 2px, color: white, font-family: 'Roboto Mono Normal', font-size: 14px, rx: 2px, ry: 2px;
+%% Level 5: Navy (Hardware ASM) - JetBrains Mono
+    classDef asmNode fill: #20344b, stroke: #57caff, stroke-width: 2px, color: #ffffff, font-family: 'JetBrains Mono', monospace, font-size: 14px, rx: 2px, ry: 2px;
 
 %% --- 2. Subgraph Styling ---
-%% White backgrounds to ensure text readability + visual grouping
-    classDef containerL0 fill: white, stroke: #ea4335, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
-    classDef containerL1 fill: white, stroke: #4285f4, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
-    classDef containerL2 fill: white, stroke: #34a853, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
-    classDef containerL3 fill: white, stroke: #f9ab00, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
-    classDef containerL4 fill: white, stroke: #00897b, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
-    classDef containerHW fill: white, stroke: #20344b, stroke-width: 3px, color: #20344b, font-family: 'Google Sans Medium', font-size: 20px;
+    classDef containerL0 fill: #ffffff, stroke: #c5221f, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
+    classDef containerL1 fill: #ffffff, stroke: #1967d2, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
+    classDef containerL2 fill: #ffffff, stroke: #188038, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
+    classDef containerL3 fill: #ffffff, stroke: #d98200, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
+    classDef containerL4 fill: #ffffff, stroke: #00695c, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
+    classDef containerHW fill: #ffffff, stroke: #20344b, stroke-width: 3px, color: #20344b, font-family: 'Roboto', sans-serif, font-size: 20px;
 
 %% --- 3. Diagram Structure ---
 
@@ -115,7 +114,7 @@ IDEAS
 ```
 
 ```{toctree}
-:maxdepth: 3
+:maxdepth: 2
 :caption: Reference
 
 api/index

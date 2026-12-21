@@ -1,6 +1,6 @@
-"""Parser and Cumulative Certification Pipeline for Ghost Protocol v2 & `ProvenSnapshot` (`v0.0.9`).
+"""Parser and Cumulative Certification Pipeline for Ghost Protocol v2 & `ProvenSnapshot` (`v0.0.10`).
 
-Integrates ``ml_ecosystem_snapshots`` ``v0.0.9`` codecs, semigroups, and cumulative proof witnesses:
+Integrates ``ml_ecosystem_snapshots`` ``v0.0.10`` codecs, semigroups, and cumulative proof witnesses:
 
 - ``SNAPSHOT_ENVELOPE_JSON_CODEC`` and ``GHOST_REF_JSON_CODEC`` wire serialization
 - ``GHOST_REF_CONSOLIDATION_SEMIGROUP`` alias/overload consolidation
@@ -15,23 +15,11 @@ import json
 import typing
 from pathlib import Path
 
-from ml_ecosystem_snapshots import (
-  GHOST_REF_CONSOLIDATION_SEMIGROUP,
-  GHOST_REF_JSON_CODEC,
-  SNAPSHOT_ENVELOPE_JSON_CODEC,
-  DeterministicSnapshotPhase,
-  EnvelopeAndHydratedPhase,
-  EnvelopeValidPhase,
-  FullyCertifiedSnapshotPhase,
+from ml_ecosystem_snapshots.errors import (
   HydrationBatchFault,
-  ProvenSnapshot,
   SnapshotDomainError,
   SnapshotEnvelopeFault,
   SnapshotNotFoundFault,
-  certify_snapshot_pipeline,
-  prove_envelope_valid,
-  upgrade_to_deterministic,
-  upgrade_to_hydrated,
 )
 from ml_ecosystem_snapshots.models import (
   ExtendedGhostRef,
@@ -41,8 +29,24 @@ from ml_ecosystem_snapshots.models import (
   GhostRef,
   SnapshotEnvelope,
 )
+from ml_ecosystem_snapshots.proofs import (
+  DeterministicSnapshotPhase,
+  EnvelopeAndHydratedPhase,
+  EnvelopeValidPhase,
+  FullyCertifiedSnapshotPhase,
+  ProvenSnapshot,
+  certify_snapshot_pipeline,
+  prove_envelope_valid,
+  upgrade_to_deterministic,
+  upgrade_to_hydrated,
+)
 from ml_ecosystem_snapshots.serialization import hydrate_ghost_ref
-from ml_ecosystem_snapshots.typeclasses import ghost_ref_canonical_key
+from ml_ecosystem_snapshots.typeclasses import (
+  GHOST_REF_CONSOLIDATION_SEMIGROUP,
+  GHOST_REF_JSON_CODEC,
+  SNAPSHOT_ENVELOPE_JSON_CODEC,
+  ghost_ref_canonical_key,
+)
 from ml_switcheroo_ir import Err, Invalid, NonEmpty, Ok, Result, Valid, Validation
 from ml_switcheroo_ir.typeclasses import traverse_validation_ne
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
@@ -98,6 +102,8 @@ class SnapshotArgument(BaseModel):
         Normalized argument dictionary.
     """
     out: dict[str, JsonValue] = dict(data)
+    if out.get("is_mandatory") is None:
+      out["is_mandatory"] = False
     if out.get("annotation") is not None and out.get("type_hint") is None:
       out["type_hint"] = str(out["annotation"])
     if out.get("type_hint") is not None and out.get("annotation") is None:
@@ -106,6 +112,59 @@ class SnapshotArgument(BaseModel):
     if raw_default is not None and not isinstance(raw_default, str):
       out["default"] = str(raw_default)
     return out
+
+
+_OpFieldValue: typing.TypeAlias = JsonValue | SnapshotArgument | list[SnapshotArgument]
+
+
+def _format_operation_returns(raw_returns: _OpFieldValue, raw_returns_type: _OpFieldValue) -> str | None:
+  """Normalize wire `returns` (string or list of `GhostResult` dicts) and `returns_type` into `str | None`.
+
+  Args:
+      raw_returns: Raw `returns` field from a serialized `GhostRef` or JSON envelope.
+      raw_returns_type: Raw `returns_type` field from a serialized `GhostRef` or JSON envelope.
+
+  Returns:
+      Canonical string representation of the operation return type, or `None`.
+  """
+  if isinstance(raw_returns, str):
+    return raw_returns
+  if isinstance(raw_returns, list):
+    if isinstance(raw_returns_type, str) and raw_returns_type:
+      return raw_returns_type
+    parts: list[str] = []
+    for item in raw_returns:
+      if isinstance(item, dict):
+        item_type = item.get("type")
+        if isinstance(item_type, str) and item_type:
+          parts.append(item_type)
+      elif isinstance(item, str) and item:
+        parts.append(item)
+    return ", ".join(parts) if parts else None
+  if raw_returns_type is not None:
+    return str(raw_returns_type)
+  return None
+
+
+def _infer_operation_domain_metadata(out: dict[str, _OpFieldValue]) -> None:
+  """Populate omitted `domain_type` and `operand_signatures` from `kind` and `domain_metadata`.
+
+  Args:
+      out: Mutable dictionary of raw `SnapshotOperation` fields being normalized.
+  """
+  raw_kind = out.get("kind")
+  if out.get("domain_type") is None and isinstance(raw_kind, str):
+    kind_lower = raw_kind.lower()
+    if kind_lower == "instruction":
+      out["domain_type"] = "instruction"
+    elif kind_lower == "operation":
+      out["domain_type"] = "operation"
+  raw_dom_meta = out.get("domain_metadata")
+  if out.get("operand_signatures") is None and isinstance(raw_dom_meta, dict):
+    raw_sigs = raw_dom_meta.get("operand_signatures")
+    if isinstance(raw_sigs, list):
+      parsed_sigs: list[JsonValue] = [[str(tok) for tok in sig] for sig in raw_sigs if isinstance(sig, list)]
+      out["operand_signatures"] = parsed_sigs
 
 
 class SnapshotOperation(BaseModel):
@@ -157,12 +216,9 @@ class SnapshotOperation(BaseModel):
   @classmethod
   def _normalize_operation_fields(
     cls,
-    data: (
-      dict[str, JsonValue | SnapshotArgument | list[SnapshotArgument]]
-      | typing.Mapping[str, JsonValue | SnapshotArgument | list[SnapshotArgument]]
-    ),
-  ) -> dict[str, JsonValue | SnapshotArgument | list[SnapshotArgument]]:
-    """Normalize Ghost Protocol v2 `params`, `returns_type`, `api_path`, `is_public`, and `fields`.
+    data: dict[str, _OpFieldValue] | typing.Mapping[str, _OpFieldValue],
+  ) -> dict[str, _OpFieldValue]:
+    """Normalize Ghost Protocol v2 `params`, `returns`, `api_path`, `is_public`, `domain_type`, and `fields`.
 
     Args:
         data: Raw dictionary of operation properties.
@@ -170,11 +226,11 @@ class SnapshotOperation(BaseModel):
     Returns:
         Normalized operation dictionary.
     """
-    out: dict[str, JsonValue | SnapshotArgument | list[SnapshotArgument]] = dict(data)
+    out: dict[str, _OpFieldValue] = dict(data)
     if "arguments" not in out and isinstance(out.get("params"), list):
       out["arguments"] = out["params"]
-    if out.get("returns") is None and out.get("returns_type") is not None:
-      out["returns"] = str(out["returns_type"])
+    out["returns"] = _format_operation_returns(out.get("returns"), out.get("returns_type"))
+    _infer_operation_domain_metadata(out)
     if not out.get("api_path") and isinstance(out.get("name"), str):
       out["api_path"] = out["name"]
     if out.get("is_public") is None:
@@ -189,7 +245,7 @@ class SnapshotOperation(BaseModel):
 
   @classmethod
   def from_ghost_ref(cls, ref: GhostRef) -> SnapshotOperation:
-    """Convert an upstream `v0.0.9` `GhostRef` (`GhostPythonRef` / `GhostIsaRef` / `GhostMlirRef`) into `SnapshotOperation`.
+    """Convert an upstream `v0.0.10` `GhostRef` (`GhostPythonRef` / `GhostIsaRef` / `GhostMlirRef`) into `SnapshotOperation`.
 
     Args:
         ref: Hydrated `GhostRef` or specialized v2 subclass.
@@ -354,6 +410,15 @@ class FrameworkSnapshot(BaseModel):
         List of MLIR dialect `SnapshotOperation` entries.
     """
     return [op for op in self.operations if op.domain_type in ("mlir", "operation") or op.kind.lower() == "operation"]
+
+  def elements(self) -> list[SnapshotOperation]:
+    """Return all Ghost Protocol v2 document DSL entries (`categories['elements']` or `kind == 'element'`).
+
+    Returns:
+        List of document DSL `SnapshotOperation` entries.
+    """
+    elem_cat = self.categories.get("elements", [])
+    return [op for op in self.operations if op.kind.lower() == "element" or op in elem_cat]
 
 
 def consolidate_snapshot_ghost_refs(refs: typing.Sequence[GhostRef]) -> tuple[GhostRef, ...]:
@@ -569,7 +634,7 @@ def parse_snapshot_string(json_data: str) -> FrameworkSnapshot:
 
 
 def parse_proven_snapshot(snapshot: ProvenSnapshot[EnvelopeValidPhase] | SnapshotEnvelope) -> FrameworkSnapshot:
-  """Convert a `v0.0.9` `ProvenSnapshot` or `SnapshotEnvelope` into a `FrameworkSnapshot`.
+  """Convert a `v0.0.10` `ProvenSnapshot` or `SnapshotEnvelope` into a `FrameworkSnapshot`.
 
   Args:
       snapshot: `ProvenSnapshot` (any covariant phase `>= EnvelopeValidPhase`) or `SnapshotEnvelope`.

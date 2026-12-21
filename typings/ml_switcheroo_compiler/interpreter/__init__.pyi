@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.interpreter` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.interpreter` (v0.0.6)."""
 
 from ml_switcheroo_compiler.interpreter.evaluator import evaluate_graph as evaluate_graph
 from ml_switcheroo_compiler.interpreter.typeclass_evaluator import (

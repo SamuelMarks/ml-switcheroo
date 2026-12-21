@@ -1,6 +1,0 @@
-operation: Shr
-variants:
-  nvidia_sass:
-    api: SHR
-    args: {}
-std_args: []

@@ -1,6 +1,0 @@
-operation: BitwiseOp
-variants:
-  nvidia_sass:
-    api: LOP
-    args: {}
-std_args: []

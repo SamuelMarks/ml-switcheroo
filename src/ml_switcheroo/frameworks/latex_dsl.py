@@ -14,10 +14,13 @@ from ml_switcheroo.frameworks.base import (
   CustomSyntaxDialect,
   DialectCapabilities,
   FrameworkAdapter,
+  FrameworkSnapshot,
+  GhostRef,
   ImportConfig,
   InitMode,
   OperationDef,
   PythonImportable,
+  SnapshotBackedAdapter,
   StandardMap,
   register_framework,
 )
@@ -46,7 +49,24 @@ class LatexDSLAdapter(
   _mode: InitMode = InitMode.GHOST
 
   def __init__(self) -> None:
-    """Initialize the LaTeX DSL adapter."""
+    """Initialize the LaTeX DSL adapter with snapshot-backed element specifications."""
+    self._snapshot = SnapshotBackedAdapter("latex_dsl", is_live_available=False)
+    self._mode: InitMode = self._snapshot.mode
+    self._snapshot_data: FrameworkSnapshot | None = self._snapshot.snapshot
+
+  def get_element_specs(self) -> dict[str, GhostRef]:
+    """Return Ghost Protocol v2 `GhostRef` (`kind == 'element'`) records from `latex_dsl` snapshots.
+
+    Returns:
+        Dictionary mapping LaTeX DSL element names and API paths to `GhostRef` models.
+    """
+    if self._snapshot_data is None:
+      return {}
+    out: dict[str, GhostRef] = {}
+    for ref in self._snapshot_data.elements():
+      out[ref.name] = ref
+      out[ref.api_path or ref.name] = ref
+    return out
 
   @property
   @override

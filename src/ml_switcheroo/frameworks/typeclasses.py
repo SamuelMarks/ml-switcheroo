@@ -450,7 +450,7 @@ class CustomSyntaxDialect(typing.Protocol):
 
 @typing.runtime_checkable
 class DialectContractBearing(typing.Protocol):
-  """Protocol for executable tensor dialects providing a `v0.0.4` `FrontendDialectContract`."""
+  """Protocol for executable tensor dialects providing a `v0.0.6` `FrontendDialectContract`."""
 
   @property
   def dialect_contract(self) -> ExecutableDialectContract:

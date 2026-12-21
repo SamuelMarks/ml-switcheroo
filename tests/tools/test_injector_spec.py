@@ -36,7 +36,7 @@ def test_injector_writes_new_and_updates_existing_odl_files(
   assert inj_new.tier == SemanticTier.NEURAL
   assert inj_new.found is True
 
-  target_yaml = tmp_path / "odl" / "LogSoftmax.yaml"
+  target_yaml = tmp_path / "operations" / "LogSoftmax.yaml"
   assert target_yaml.exists()
   loaded = yaml.safe_load(target_yaml.read_text(encoding="utf-8"))
   assert loaded == {
@@ -67,7 +67,7 @@ def test_injector_writes_new_and_updates_existing_odl_files(
   inj_slash = StandardsInjector(op_slash, tier=SemanticTier.EXTRAS)
   assert inj_slash.inject(dry_run=False) is True
   assert inj_slash.tier == SemanticTier.EXTRAS
-  assert (tmp_path / "odl" / "io_save_checkpoint.yaml").exists()
+  assert (tmp_path / "operations" / "io_save_checkpoint.yaml").exists()
 
 
 def test_serialize_op_and_args_edge_cases() -> None:

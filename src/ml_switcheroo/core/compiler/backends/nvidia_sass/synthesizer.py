@@ -3,7 +3,6 @@
 This module provides the "Middle-End" logic for the NVIDIA_SASS compiler pipeline.
 """
 
-import os
 import typing
 
 import libcst as cst
@@ -58,11 +57,19 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
   LABEL_COMMENT_PREFIX: str = "NvidiaSassLabel"
   EMIT_BEGIN_END_COMMENTS_IN_PY: bool = True
 
-  def __init__(self, semantics: "SemanticsManager | SemanticsProtocol | None" = None) -> None:
+  def __init__(
+    self,
+    semantics: "SemanticsManager | SemanticsProtocol | None" = None,
+    *,
+    macros_yaml_path: str = "",
+    macros_json_path: str = "",
+  ) -> None:
     """Initialize the NVIDIA SASS synthesizer with a 255-register allocator and SASS macros.
 
     Args:
-        semantics: SemanticsManager instance used to resolve operation variants.
+        semantics: ``SemanticsManager`` instance used to resolve operation variants.
+        macros_yaml_path: Optional override YAML macro registry path for testing.
+        macros_json_path: Optional override JSON macro registry path for testing.
     """
     if semantics is None:
       from ml_switcheroo.semantics.manager import SemanticsManager
@@ -85,9 +92,10 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
     super().__init__(
       semantics=semantics,
       allocator=allocator,
-      macros_yaml_path=os.path.join(os.path.dirname(__file__), "macros.yaml"),
-      macros_json_path=os.path.join(os.path.dirname(__file__), "macros.json"),
+      macros_yaml_path=macros_yaml_path,
+      macros_json_path=macros_json_path,
       macro_module=sass_macros,
+      manifest_name="nvidia_sass_macros",
     )
 
   @override

@@ -1,29 +1,33 @@
 """File Loading Logic for Semantic Knowledge Base.
 
-This module handles the discovery and deserialization of JSON specification files
-(The Hub) and Snapshot overlays (The Spokes). It delegates the actual data
-combination logic to `ml_switcheroo.semantics.merging`.
-
-Updates:
-- Removed early exit if semantics directory is missing, enabling Snapshots to load independently.
-- Using explicit path resolution imports.
+Delegates default ODL loading (``operations/*.yaml``, ``pending_standards.yaml``,
+``quarantine.yaml``) to ``ml_ecosystem_snapshots.odl`` while preserving custom
+directory overrides and spoke snapshot overlays (``*_map.json``) for isolated tests.
 """
+
+from __future__ import annotations
 
 import functools
 import logging
 import typing
 from pathlib import Path
 
+from ml_ecosystem_snapshots.odl import (
+  get_odl_operations_dir,
+  get_odl_root_dir,
+  load_all_odl_operations,
+  load_odl_pending_standards,
+  load_odl_quarantine,
+)
 from ml_ecosystem_snapshots.utils import (
   parse_docstring_with_griffe,
   resolve_griffe_parser,
   strip_sphinx_roles,
 )
-from ml_switcheroo_ir import Err
-from ml_switcheroo_ir.schema.ghost import SemanticTier
+from ml_switcheroo_types import Err, Ok, SemanticTier
 from pydantic import JsonValue
 
-import ml_switcheroo
+from ml_switcheroo.core.compiler.isa import load_amd_rdna_isa_catalog, load_nvidia_sass_isa_catalog
 from ml_switcheroo.core.dsl import OperationDef
 from ml_switcheroo.enums import InspectedSymbol
 from ml_switcheroo.exceptions import SemanticLoadError
@@ -44,7 +48,7 @@ from ml_switcheroo.semantics.overlay_monoid import (
   overlay_from_tier_dict,
 )
 from ml_switcheroo.semantics.paths import resolve_semantics_dir, resolve_snapshots_dir
-from ml_switcheroo.semantics.schema import FrameworkTraits
+from ml_switcheroo.semantics.schema import FrameworkTraits, OperationDataModel, parse_strict_odl_yaml_str
 from ml_switcheroo.types import PartialProtocol
 
 if typing.TYPE_CHECKING:
@@ -79,18 +83,17 @@ logger = logging.getLogger(__name__)
 _DEFAULT_SEM_DIR: Path = resolve_semantics_dir()
 _PARSED_YAML_CACHE: list[tuple[int, JsonValue]] | None = None
 
+DISCOVERED_FILENAMES = {"k_discovered.yaml"}
+
 
 def clean_sphinx_roles(text: str | None) -> str | None:
   """Strip Sphinx cross-referencing roles from text using standard utility.
 
-  Transforms roles such as `:class:`~torch.Tensor`` or `:func:`relu``
-  into clean representations (e.g. `torch.Tensor` or `relu`).
-
   Args:
-      text: The input text containing potential Sphinx roles.
+      text: Input text containing potential Sphinx roles.
 
   Returns:
-      Cleaned text with Sphinx roles stripped, or None if input is None.
+      Cleaned text with Sphinx roles stripped, or ``None`` if input is ``None``.
   """
   r = strip_sphinx_roles(text)
   return str(r) if r is not None else None
@@ -100,11 +103,11 @@ def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> 
   """Parse a docstring using unified Griffe parser extraction.
 
   Args:
-      docstring: The docstring text to parse.
-      parser_name: Optional starting parser ('rest', 'google', 'numpy').
+      docstring: Docstring text to parse.
+      parser_name: Optional starting parser (``'rest'``, ``'google'``, ``'numpy'``).
 
   Returns:
-      List of parsed Griffe DocstringSection objects.
+      List of parsed Griffe ``DocstringSection`` objects.
 
   Raises:
       SemanticLoadError: If Griffe docstring extraction does not return a list.
@@ -112,18 +115,17 @@ def parse_docstring_sections(docstring: str, parser_name: str | None = None) -> 
   res = parse_docstring_with_griffe(docstring, parser_name)
   if not isinstance(res, list):
     raise SemanticLoadError(f"Expected list from parse_docstring_with_griffe, got {type(res).__name__}.")
-  out: list[InspectedSymbol] = [sec for sec in res]
-  return out
+  return list(res)
 
 
 def get_docstring_parser(parser_name: str) -> InspectedSymbol:
-  """Resolve a parser identifier into a valid Griffe Parser instance.
+  """Resolve a parser identifier into a valid Griffe ``Parser`` instance.
 
   Args:
-      parser_name: The parser name ('rest', 'sphinx', 'google', 'numpy', 'auto').
+      parser_name: Parser name (``'rest'``, ``'sphinx'``, ``'google'``, ``'numpy'``, ``'auto'``).
 
   Returns:
-      A Griffe Parser instance or None.
+      Griffe ``Parser`` instance or ``None``.
   """
   res: InspectedSymbol = resolve_griffe_parser(parser_name)
   return res
@@ -153,7 +155,7 @@ def sanitize_content_descriptions(content: typing.Mapping[str, JsonValue]) -> di
 
 
 def clean_content_descriptions(content: JsonValueLike) -> None:
-  """Clean Sphinx roles in operation descriptions across a content mapping.
+  """Clean Sphinx roles in operation descriptions across a mutable content mapping.
 
   Args:
       content: Dictionary or collection of operation definitions.
@@ -168,65 +170,186 @@ def clean_content_descriptions(content: JsonValueLike) -> None:
         op_data["description"] = cleaned or ""
 
 
-# Filenames to treat as discovered/consensus content
-DISCOVERED_FILENAMES = {"k_discovered.yaml"}
+def _restore_variant_meta_from_yaml(op_key: str, dumped: dict[str, JsonValue]) -> None:
+  """Restore ``inject_defaults`` and ``missing_message`` flags from the raw ODL YAML when present.
+
+  Args:
+      op_key: Operation stem matching ``<op_key>.yaml`` inside ``ml_ecosystem_snapshots/odl/operations``.
+      dumped: Mutable dumped operation dictionary to enrich in place.
+  """
+  yaml_path = get_odl_operations_dir() / f"{op_key}.yaml"
+  if not yaml_path.is_file():
+    return
+  raw_text = yaml_path.read_text(encoding="utf-8")
+  if "inject_defaults:" not in raw_text and "missing_message:" not in raw_text:
+    return
+  parsed_raw = parse_strict_odl_yaml_str(raw_text)
+  if not isinstance(parsed_raw, Ok) or not isinstance(parsed_raw.value, dict):
+    return
+  raw_vars = parsed_raw.value.get("variants")
+  dumped_vars = dumped.get("variants")
+  if not isinstance(raw_vars, dict) or not isinstance(dumped_vars, dict):
+    return
+  for fw_key, raw_var in raw_vars.items():
+    tgt_var = dumped_vars.get(fw_key)
+    if isinstance(raw_var, dict) and isinstance(tgt_var, dict):
+      for meta_key in ("inject_defaults", "missing_message"):
+        if meta_key in raw_var:
+          tgt_var[meta_key] = raw_var[meta_key]
+
+
+def _build_isa_tier_entries() -> dict[str, JsonValue]:
+  """Build tier-30 operation entries for grounded NVIDIA SASS and AMD RDNA ISA mnemonics.
+
+  Returns:
+      Dictionary mapping ISA instruction names to semantic operation dictionaries.
+  """
+  isa_ops: dict[str, JsonValue] = {}
+  for _fw_key, catalog in (
+    ("nvidia_sass", load_nvidia_sass_isa_catalog()),
+    ("rdna", load_amd_rdna_isa_catalog()),
+  ):
+    for inst_name, meta in catalog.items():
+      doc = meta.get("docstring")
+      isa_ops[inst_name] = {
+        "operation": inst_name,
+        "description": doc if isinstance(doc, str) else "",
+        "std_args": [],
+        "variants": {},
+      }
+  return isa_ops
+
+
+def _operation_data_to_dict(op_model: OperationDataModel, op_key: str = "") -> dict[str, JsonValue]:
+  """Project a validated ``OperationDataModel`` into a normalized raw operation dictionary.
+
+  Args:
+      op_model: Validated ``OperationDataModel`` from ``ml_ecosystem_snapshots.odl``.
+      op_key: Optional operation stem used to restore raw variant flags.
+
+  Returns:
+      Normalized ``dict[str, JsonValue]`` with ``extras`` flattened to top level.
+  """
+  dumped = op_model.model_dump(mode="json", by_alias=True, exclude_none=True)
+  dumped.pop("extras", None)
+  for ek, ev in op_model.extras.items():
+    dumped.setdefault(ek, ev)
+  if op_key:
+    _restore_variant_meta_from_yaml(op_key, dumped)
+  return dumped
+
+
+def _classify_filename_priority(fname: str) -> int:
+  """Classify an ODL YAML filename into its numeric semantic tier loading priority.
+
+  Args:
+      fname: Filename with ``.yaml`` suffix.
+
+  Returns:
+      Priority integer (``10`` for Array API, ``20`` for Neural/Discovered, ``30`` for Extras).
+  """
+  if "array" in fname:
+    return 10
+  if "neural" in fname or fname in DISCOVERED_FILENAMES:
+    return 20
+  return 30
+
+
+def _load_bundled_odl_tiers() -> list[tuple[int, JsonValue]]:
+  """Load bundled ``operations/*.yaml``, ``pending_standards.yaml``, and ``quarantine.yaml`` via ``ml_ecosystem_snapshots.odl``.
+
+  Returns:
+      Ordered list of ``(priority, content_dict)`` pairs ready for tier merging or overlay folding.
+  """
+  entries: list[tuple[int, JsonValue]] = []
+  tier_buckets: dict[int, dict[str, JsonValue]] = {10: {}, 20: {}, 30: {}}
+  fw_blocks: list[dict[str, JsonValue]] = []
+
+  ops_res = load_all_odl_operations()
+  if isinstance(ops_res, Ok):
+    for op_key, op_model in sorted(ops_res.value.items()):
+      if "__frameworks__" in op_model.extras and not op_model.variants:
+        fw_blocks.append(dict(op_model.extras))
+      else:
+        prio = _classify_filename_priority(f"{op_key}.yaml")
+        tier_buckets[prio][op_key] = _operation_data_to_dict(op_model, op_key)
+
+  for inst_key, inst_entry in _build_isa_tier_entries().items():
+    tier_buckets[30].setdefault(inst_key, inst_entry)
+
+  entries.extend((prio, sanitize_content_descriptions(tier_buckets[prio])) for prio in (10, 20, 30) if tier_buckets[prio])
+  entries.extend((30, fw_blk) for fw_blk in fw_blocks)
+
+  pending_res = load_odl_pending_standards()
+  if isinstance(pending_res, Ok):
+    pending_dump = pending_res.value.model_dump(mode="json", by_alias=True, exclude_none=True)
+    entries.append((30, sanitize_content_descriptions(pending_dump)))
+
+  quarantine_res = load_odl_quarantine()
+  if isinstance(quarantine_res, Ok):
+    entries.append((30, sanitize_content_descriptions(quarantine_res.value)))
+
+  return entries
+
+
+def _wrap_atomic_yaml_dict(yaml_content: JsonValue) -> JsonValue:
+  """Wrap an atomic single-operation YAML dictionary into ``{op_name: yaml_content}``.
+
+  Args:
+      yaml_content: Parsed YAML document root value.
+
+  Returns:
+      Keyed dictionary ``{operation_name: yaml_content}`` for atomic operation YAMLs, else ``yaml_content``.
+  """
+  if (
+    isinstance(yaml_content, dict)
+    and "operation" in yaml_content
+    and isinstance(yaml_content["operation"], str)
+    and len(yaml_content) < 10
+    and not any(isinstance(v, dict) for k, v in yaml_content.items() if k not in ("variants", "std_args"))
+  ):
+    return {yaml_content["operation"]: yaml_content}
+  return yaml_content
 
 
 class KnowledgeBaseLoader:
-  """Handle the I/O operations for populating the SemanticsManager."""
+  """Handle the I/O operations for populating the ``SemanticsManager``."""
 
-  def __init__(self, manager: "ml_switcheroo.semantics.manager.SemanticsManager") -> None:
+  def __init__(self, manager: ml_switcheroo.semantics.manager.SemanticsManager) -> None:
     """Initialize the loader.
 
     Args:
-        manager: The parent SemanticsManager instance to populate.
-
+        manager: Parent ``SemanticsManager`` instance to populate.
     """
     self.mgr = manager
 
   def load_knowledge_graph(self) -> None:
-    """Scan the semantics directory for JSON specifications.
-
-    Loads files in priority order:
-    1. Array API (Math) - Priority 10
-    2. Neural Net (Layers) - Priority 20
-    3. Discovered/Extras - Priority 30
-    """
+    """Load ODL specifications (via ``ml_ecosystem_snapshots.odl`` or custom override path) and spoke overlays."""
     global _PARSED_YAML_CACHE
     base_path = resolve_semantics_dir()
 
-    # FIX: Do not return early if semantics dir missing.
-    # Overlays (Snapshots) might still exist and need loading.
     if base_path.exists():
       if base_path == _DEFAULT_SEM_DIR and _PARSED_YAML_CACHE is not None:
         for priority, cached_content in _PARSED_YAML_CACHE:
-          tier = infer_tier_from_priority(priority)
-          self._load_tier_content(cached_content, tier)
+          self._load_tier_content(cached_content, infer_tier_from_priority(priority))
+      elif base_path == get_odl_root_dir():
+        built_bundled = _load_bundled_odl_tiers()
+        for priority, tier_dict in built_bundled:
+          self._load_tier_content(tier_dict, infer_tier_from_priority(priority))
+        _PARSED_YAML_CACHE = built_bundled
       else:
-        all_files = list(base_path.rglob("*.yaml"))
-        prioritized_files: list[tuple[int, Path]] = []
-
-        for fpath in all_files:
-          fname = fpath.name
-          if fname == "schema.yaml":
-            continue
-          priority = 30
-          if "array" in fname:
-            priority = 10
-          elif "neural" in fname or fname in DISCOVERED_FILENAMES:
-            priority = 20
-          prioritized_files.append((priority, fpath))
-
-        # Sort by priority
+        prioritized_files: list[tuple[int, Path]] = [
+          (_classify_filename_priority(fpath.name), fpath)
+          for fpath in base_path.rglob("*.yaml")
+          if fpath.name != "schema.yaml"
+        ]
         prioritized_files.sort(key=lambda x: (x[0], x[1].name))
         built_cache: list[tuple[int, JsonValue]] = []
-
         for priority, fpath in prioritized_files:
           self._load_prioritized_spec_file(priority, fpath, built_cache)
         if base_path == _DEFAULT_SEM_DIR:
           _PARSED_YAML_CACHE = built_cache
 
-    # Load Overlays after specs (or even if specs missing)
     self._load_overlays()
 
   def _load_prioritized_spec_file(
@@ -242,25 +365,15 @@ class KnowledgeBaseLoader:
         fpath: Path to the YAML or JSON specification file.
         built_cache: Mutable list accumulating ``(priority, content)`` entries for caching.
     """
-    import yaml
-
     try:
       content: JsonValue
       if fpath.suffix == ".yaml":
-        with open(fpath, "r", encoding="utf-8") as f:
-          yaml_content = yaml.load(f, Loader=yaml.SafeLoader)
-          # Wrap it back into a dict keyed by operation name since atomic yamls are just the op definition
-          if (
-            isinstance(yaml_content, dict)
-            and "operation" in yaml_content
-            and isinstance(yaml_content["operation"], str)
-            and len(yaml_content) < 10
-            and not any(isinstance(v, dict) for k, v in yaml_content.items() if k not in ["variants", "std_args"])
-          ):
-            op_name = yaml_content["operation"]
-            content = {op_name: yaml_content}
-          else:
-            content = yaml_content
+        raw_text = fpath.read_text(encoding="utf-8")
+        parsed_yaml = parse_strict_odl_yaml_str(raw_text)
+        if isinstance(parsed_yaml, Err):
+          logger.warning("⚠️ Error loading %s: %s", fpath.name, parsed_yaml.error)
+          return
+        content = _wrap_atomic_yaml_dict(parsed_yaml.value)
       else:
         decoded_json = decode_json_path(JSON_OBJECT_CODEC, fpath)
         if isinstance(decoded_json, Err):
@@ -268,10 +381,9 @@ class KnowledgeBaseLoader:
           return
         content = sanitize_content_descriptions(decoded_json.value)
       built_cache.append((priority, content))
-      tier = infer_tier_from_priority(priority)
-      self._load_tier_content(content, tier)
-    except (OSError, yaml.YAMLError, KeyError, ValueError, TypeError, AttributeError) as e:
-      logger.warning("⚠️ Error loading %s: %s", fpath.name, e)
+      self._load_tier_content(content, infer_tier_from_priority(priority))
+    except (OSError, KeyError, ValueError, TypeError) as exc:
+      logger.warning("⚠️ Error loading %s: %s", fpath.name, exc)
 
   def _load_overlay_file(self, fpath: Path) -> None:
     """Read and merge a single snapshot overlay JSON file via ``JSON_OBJECT_CODEC``.
@@ -285,8 +397,8 @@ class KnowledgeBaseLoader:
       return
     try:
       self._load_overlay_content(sanitize_content_descriptions(decoded.value), fpath.name)
-    except (KeyError, ValueError, TypeError) as e:
-      logger.warning("⚠️ Error loading overlay %s: %s", fpath.name, e)
+    except (KeyError, ValueError, TypeError) as exc:
+      logger.warning("⚠️ Error loading overlay %s: %s", fpath.name, exc)
 
   def _load_overlays(self) -> None:
     """Scan the snapshots directory for framework mapping overlays."""
@@ -294,8 +406,7 @@ class KnowledgeBaseLoader:
     if not snap_dir.exists():
       return
 
-    mapping_files = list(snap_dir.glob("*_map.json"))
-    for fpath in mapping_files:
+    for fpath in snap_dir.glob("*_map.json"):
       self._load_overlay_file(fpath)
 
   def _typed_store(self) -> TypedSemanticsStore | None:
@@ -317,9 +428,8 @@ class KnowledgeBaseLoader:
     """Merge a specification dictionary into the manager.
 
     Args:
-        content: The JSON content.
-        tier: The Semantic Tier classification.
-
+        content: Specification content dictionary.
+        tier: Semantic tier classification.
     """
     clean_content_descriptions(content)
     store = self._typed_store()
@@ -347,9 +457,8 @@ class KnowledgeBaseLoader:
     """Merge a snapshot overlay into the manager.
 
     Args:
-        content: The JSON content.
-        filename: The source filename (used for metadata inference).
-
+        content: Overlay dictionary content.
+        filename: Source filename used for metadata inference.
     """
     clean_content_descriptions(content)
     merge_overlay_data(
@@ -364,46 +473,36 @@ class KnowledgeBaseLoader:
 
   @staticmethod
   def _read_yaml_overlay(priority: int, fpath: Path) -> KnowledgeOverlay | None:
-    """Parse a single YAML specification file into a `KnowledgeOverlay` or `None` on error.
+    """Parse a single YAML specification file into a ``KnowledgeOverlay`` or ``None`` on error.
 
     Args:
-        priority: Numeric tier priority (`10`, `20`, `30`).
+        priority: Numeric tier priority (``10``, ``20``, ``30``).
         fpath: Path to the YAML file.
 
     Returns:
-        Parsed `KnowledgeOverlay` or `None` if unreadable/non-dict.
+        Parsed ``KnowledgeOverlay`` or ``None`` if unreadable or non-dict.
     """
-    import yaml
-
     try:
-      with open(fpath, "r", encoding="utf-8") as handle:
-        loaded = yaml.load(handle, Loader=yaml.SafeLoader)
-    except (OSError, yaml.YAMLError, ValueError, TypeError):
+      raw_text = fpath.read_text(encoding="utf-8")
+    except OSError:
       return None
-
-    if (
-      isinstance(loaded, dict)
-      and "operation" in loaded
-      and isinstance(loaded["operation"], str)
-      and len(loaded) < 10
-      and not any(isinstance(v, dict) for k, v in loaded.items() if k not in ["variants", "std_args"])
-    ):
-      spec_dict: dict[str, JsonValue] = {loaded["operation"]: loaded}
-    elif isinstance(loaded, dict):
-      spec_dict = loaded
-    else:
+    parsed = parse_strict_odl_yaml_str(raw_text)
+    if isinstance(parsed, Err):
       return None
-    return overlay_from_tier_dict(sanitize_content_descriptions(spec_dict), infer_tier_from_priority(priority))
+    wrapped = _wrap_atomic_yaml_dict(parsed.value)
+    if not isinstance(wrapped, dict):
+      return None
+    return overlay_from_tier_dict(sanitize_content_descriptions(wrapped), infer_tier_from_priority(priority))
 
   @staticmethod
   def _read_spoke_overlay(fpath: Path) -> KnowledgeOverlay | None:
-    """Parse a single spoke snapshot JSON file via ``JSON_OBJECT_CODEC`` into a `KnowledgeOverlay`.
+    """Parse a single spoke snapshot JSON file via ``JSON_OBJECT_CODEC`` into a ``KnowledgeOverlay``.
 
     Args:
-        fpath: Path to `*_map.json` snapshot overlay file.
+        fpath: Path to ``*_map.json`` snapshot overlay file.
 
     Returns:
-        Parsed `KnowledgeOverlay` or `None` if unreadable/non-dict.
+        Parsed ``KnowledgeOverlay`` or ``None`` if unreadable or non-dict.
     """
     decoded_spoke = decode_json_path(JSON_OBJECT_CODEC, fpath)
     if isinstance(decoded_spoke, Err):
@@ -411,27 +510,34 @@ class KnowledgeBaseLoader:
     return overlay_from_spoke_dict(sanitize_content_descriptions(decoded_spoke.value), fpath.name)
 
   def load_reduced_overlay(self) -> KnowledgeOverlay:
-    """Load hub YAML/JSON specifications and spoke snapshots via `KNOWLEDGE_OVERLAY_MONOID`.
+    """Load hub YAML specifications and spoke snapshots via ``KNOWLEDGE_OVERLAY_MONOID``.
 
     Returns:
-        Combined immutable `KnowledgeOverlay` folded via `functools.reduce`.
+        Combined immutable ``KnowledgeOverlay`` folded via ``functools.reduce``.
     """
     overlays: list[KnowledgeOverlay] = []
     base_path = resolve_semantics_dir()
     if base_path.exists():
-      prioritized_files: list[tuple[int, Path]] = []
-      for fpath in base_path.rglob("*.yaml"):
-        if fpath.name == "schema.yaml":
-          continue
-        priority = (
-          10 if "array" in fpath.name else (20 if ("neural" in fpath.name or fpath.name in DISCOVERED_FILENAMES) else 30)
+      if base_path == get_odl_root_dir():
+        bundled = (
+          _PARSED_YAML_CACHE
+          if (base_path == _DEFAULT_SEM_DIR and _PARSED_YAML_CACHE is not None)
+          else _load_bundled_odl_tiers()
         )
-        prioritized_files.append((priority, fpath))
-      prioritized_files.sort(key=lambda x: (x[0], x[1].name))
-      for priority, fpath in prioritized_files:
-        parsed_yaml = self._read_yaml_overlay(priority, fpath)
-        if parsed_yaml is not None:
-          overlays.append(parsed_yaml)
+        for priority, tier_dict in bundled:
+          if isinstance(tier_dict, dict):
+            overlays.append(overlay_from_tier_dict(tier_dict, infer_tier_from_priority(priority)))
+      else:
+        prioritized_files: list[tuple[int, Path]] = [
+          (_classify_filename_priority(fpath.name), fpath)
+          for fpath in base_path.rglob("*.yaml")
+          if fpath.name != "schema.yaml"
+        ]
+        prioritized_files.sort(key=lambda x: (x[0], x[1].name))
+        for priority, fpath in prioritized_files:
+          parsed_yaml = self._read_yaml_overlay(priority, fpath)
+          if parsed_yaml is not None:
+            overlays.append(parsed_yaml)
 
     snap_dir = resolve_snapshots_dir()
     if snap_dir.exists():

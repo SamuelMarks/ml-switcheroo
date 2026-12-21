@@ -1,9 +1,10 @@
-"""Sphinx Directive for embedding the WASM Demo.
+"""Sphinx Directives for embedding the WASM Demo and Mermaid Diagrams.
 
-Contains the `SwitcherooDemo`
-class which ties the scanning and rendering logic
-into a Docutils node.
+Contains `SwitcherooDemo` and `MermaidDiagramDirective`, rendering interactive
+transpiler controls and accessible client-side Mermaid diagram containers.
 """
+
+import html
 
 from docutils import nodes
 from docutils.parsers.rst import Directive
@@ -11,6 +12,35 @@ from typing_extensions import override
 
 from ml_switcheroo.sphinx_ext.registry import scan_registry
 from ml_switcheroo.sphinx_ext.rendering import render_demo_html
+
+
+class MermaidDiagramDirective(Directive):
+  """Sphinx Directive rendering fenced ``mermaid`` diagrams into ``.switcheroo-mermaid`` blocks.
+
+  Emits ``<div class="switcheroo-mermaid">`` rather than ``<pre class="mermaid">`` so
+  ``sphinx-immaterial``'s closed-Shadow-DOM ``pre.mermaid`` hook does not race with or
+  override diagram styles.
+
+  Attributes:
+      has_content: Whether the directive accepts nested diagram source lines.
+  """
+
+  has_content: bool = True
+
+  @override
+  def run(self) -> list[nodes.raw]:
+    """Render the Mermaid diagram body into an HTML-escaped ``.switcheroo-mermaid`` raw node.
+
+    Returns:
+        Single-element list containing the ``nodes.raw`` HTML node, or an empty list when
+        the directive body contains only whitespace.
+    """
+    diagram_src = "\n".join(self.content).strip()
+    if not diagram_src:
+      return []
+    escaped_src = html.escape(diagram_src, quote=False)
+    rendered = f'<div class="switcheroo-mermaid" role="img" aria-label="Architecture diagram">{escaped_src}</div>'
+    return [nodes.raw("", rendered, format="html")]
 
 
 class SwitcherooDemo(Directive):

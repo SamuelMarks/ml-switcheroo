@@ -1,9 +1,0 @@
-operation: layers
-variants:
-  flax_nnx:
-    api: nnx.helpers.Sequential.layers
-    args: {}
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-std_args: []

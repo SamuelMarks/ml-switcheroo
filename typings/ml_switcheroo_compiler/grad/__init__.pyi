@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.grad` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.grad` (v0.0.6)."""
 
 from ml_switcheroo_compiler.grad.typeclasses import (
   SCALAR_TANGENT_EQ as SCALAR_TANGENT_EQ,

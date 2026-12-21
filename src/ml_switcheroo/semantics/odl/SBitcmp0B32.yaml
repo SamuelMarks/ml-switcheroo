@@ -1,7 +1,0 @@
-operation: SBitcmp0B32
-variants:
-  rdna:
-    api: s_bitcmp0_b32
-    description: Auto-mapped instruction S_BITCMP0_B32
-    args: {}
-std_args: []

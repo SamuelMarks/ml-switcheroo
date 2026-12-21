@@ -1,9 +1,11 @@
-"""Strict type stubs for `ml_ecosystem_snapshots` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots` (v0.0.10)."""
 
 from ml_ecosystem_snapshots.api import consolidate_aliases as consolidate_aliases
 from ml_ecosystem_snapshots.api import extract_all_snapshots as extract_all_snapshots
 from ml_ecosystem_snapshots.api import extract_snapshot as extract_snapshot
 from ml_ecosystem_snapshots.api import extract_snapshot_isolated as extract_snapshot_isolated
+from ml_ecosystem_snapshots.api import load_framework_aliases as load_framework_aliases
+from ml_ecosystem_snapshots.api import load_priority_scores as load_priority_scores
 from ml_ecosystem_snapshots.api import write_snapshot as write_snapshot
 from ml_ecosystem_snapshots.compliance import ComplianceReport as ComplianceReport
 from ml_ecosystem_snapshots.compliance import audit_module_sources as audit_module_sources
@@ -158,6 +160,8 @@ __all__ = [
   "extract_snapshot_isolated",
   "format_snapshot_error",
   "ground_proven_graph",
+  "load_framework_aliases",
+  "load_priority_scores",
   "parse_api_path",
   "parse_category_name",
   "parse_framework_id",

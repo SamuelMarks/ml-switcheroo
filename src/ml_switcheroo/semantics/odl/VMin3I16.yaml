@@ -1,7 +1,0 @@
-operation: VMin3I16
-variants:
-  rdna:
-    api: v_min3_i16
-    description: Auto-mapped instruction V_MIN3_I16
-    args: {}
-std_args: []

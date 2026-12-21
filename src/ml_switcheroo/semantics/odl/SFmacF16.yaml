@@ -1,7 +1,0 @@
-operation: SFmacF16
-variants:
-  rdna:
-    api: s_fmac_f16
-    description: Auto-mapped instruction S_FMAC_F16
-    args: {}
-std_args: []

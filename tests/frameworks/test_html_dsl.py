@@ -62,3 +62,8 @@ def test_html_dsl_adapter_properties_traits_and_definitions() -> None:
     pre_defs = HtmlDSLAdapter().definitions
     assert pre_defs["Module"].api == "custom.Module"
     assert pre_defs["Conv2d"].api == "custom.Conv2d"
+
+  elem_specs = adapter.get_element_specs()
+  assert len(elem_specs) >= 48
+  adapter._snapshot_data = None
+  assert adapter.get_element_specs() == {}

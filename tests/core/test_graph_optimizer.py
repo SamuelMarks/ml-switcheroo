@@ -44,9 +44,7 @@ def test_graph_optimizer_no_patterns_and_no_match() -> None:
   assert actions_empty == ()
   assert len(proven_empty.graph.nodes) == 5
 
-  unmatched = GraphOptimizer(
-    [PatternDef(name="LinearReLU", sequence=["Linear", "ReLU"], replace_with="LinearReLU", description="test")]
-  )
+  unmatched = GraphOptimizer([PatternDef(name="LinearReLU", sequence=["Linear", "ReLU"], replace_with="LinearReLU")])
   proven_unmatched, actions_unmatched = unmatched.optimize_with_provenance(proven_empty)
   assert actions_unmatched == ()
   assert len(proven_unmatched.graph.nodes) == 5
@@ -64,9 +62,7 @@ def test_graph_optimizer_single_and_isolated_fusion_with_provenance() -> None:
     std_args=["x"],
     variants={},
   )
-  patterns = [
-    PatternDef(name="CBR", sequence=["Conv2d", "BatchNorm", "ReLU"], replace_with="Conv2dBNReLU", description="test")
-  ]
+  patterns = [PatternDef(name="CBR", sequence=["Conv2d", "BatchNorm", "ReLU"], replace_with="Conv2dBNReLU")]
   opt = GraphOptimizer(patterns, semantics=sem)
   proven_res, actions = opt.optimize_with_provenance(g)
   res = proven_res.graph
@@ -133,9 +129,7 @@ def test_graph_optimizer_partial_chain_double_fusion_and_id_sanitization() -> No
       LogicalEdge("l2", "out"),
     ],
   )
-  res = GraphOptimizer(
-    [PatternDef(name="2d", sequence=["Linear", "ReLU"], replace_with="LinearReLU", description="test")]
-  ).optimize(g)
+  res = GraphOptimizer([PatternDef(name="2d", sequence=["Linear", "ReLU"], replace_with="LinearReLU")]).optimize(g)
   assert {"in", "p_2d_l1", "p_2d_l1_2", "l2", "out"} == set(res.nodes.keys())
   edges = [(e.source, e.target) for e in res.edges]
   assert edges == [("in", "p_2d_l1_2"), ("p_2d_l1_2", "l2"), ("l2", "out")]

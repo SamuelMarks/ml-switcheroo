@@ -11,7 +11,7 @@ def test_op_return_type_default() -> None:
     std_args=[],
     variants={"torch": FrameworkVariant(api="foo")},
   )
-  assert op.return_type == "Any"
+  assert op.return_type == "Tensor"
 
 
 def test_op_return_type_explicit() -> None:

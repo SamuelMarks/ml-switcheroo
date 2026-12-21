@@ -1,7 +1,0 @@
-operation: VCmpNleF64
-variants:
-  rdna:
-    api: v_cmp_nle_f64
-    description: Auto-mapped instruction V_CMP_NLE_F64
-    args: {}
-std_args: []

@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.contracts.frontend_dialect` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.contracts.frontend_dialect` (v0.0.6)."""
 
 import dataclasses
 import enum
@@ -29,6 +29,83 @@ class SpatialLayout(str, enum.Enum):
 
   NCHW = "NCHW"
   NHWC = "NHWC"
+
+class ConvKernelLayout(str, enum.Enum):
+  """Canonical 2-D convolution filter weight layout convention declared by a framework dialect.
+
+  Attributes:
+      HWIO: Height-Width-InChannels-OutChannels layout (JAX/Flax/Keras/TF).
+      OIHW: OutChannels-InChannels-Height-Width layout (PyTorch/ONNX).
+      OHWI: OutChannels-Height-Width-InChannels layout (MLX).
+  """
+
+  HWIO = "HWIO"
+  OIHW = "OIHW"
+  OHWI = "OHWI"
+
+DialectRuntimeId: typing.TypeAlias = str
+
+def dialect_default_spatial_layout(dialect: DialectRuntimeId) -> SpatialLayout:
+  """Return the canonical 4-D spatial activation layout (`NCHW` or `NHWC`) for `dialect`.
+
+  Args:
+      dialect: Frontend dialect identifier.
+
+  Returns:
+      `SpatialLayout.NCHW` for PyTorch/ONNX, else `SpatialLayout.NHWC`.
+  """
+
+def dialect_default_conv_kernel_layout(dialect: DialectRuntimeId) -> ConvKernelLayout:
+  """Return the canonical 4-D convolution kernel layout (`HWIO`, `OIHW`, or `OHWI`) for `dialect`.
+
+  Args:
+      dialect: Frontend dialect identifier.
+
+  Returns:
+      `ConvKernelLayout` matching `dialect`.
+  """
+
+def permute_4d_activation(tensor: Tensor, src: SpatialLayout, dst: SpatialLayout) -> Tensor:
+  """Permute a 4-D activation tensor between `SpatialLayout.NHWC` and `SpatialLayout.NCHW`.
+
+  Args:
+      tensor: 4-D activation tensor.
+      src: Source spatial layout.
+      dst: Destination spatial layout.
+
+  Returns:
+      Layout-permuted 4-D activation tensor.
+  """
+
+def permute_4d_conv_kernel(tensor: Tensor, src: ConvKernelLayout, dst: ConvKernelLayout) -> Tensor:
+  """Permute a 4-D 2-D convolution filter tensor between `HWIO`, `OIHW`, and `OHWI`.
+
+  Args:
+      tensor: 4-D convolution kernel tensor.
+      src: Source kernel layout.
+      dst: Destination kernel layout.
+
+  Returns:
+      Layout-permuted 4-D convolution kernel tensor.
+  """
+
+def permute_flattened_spatial_linear_weight(
+  tensor: Tensor,
+  spatial_hwc: tuple[int, int, int],
+  src: SpatialLayout,
+  dst: SpatialLayout,
+) -> Tensor:
+  """Permute a 2-D `Linear` weight matrix following a flattened spatial feature map.
+
+  Args:
+      tensor: 2-D dense projection weight matrix.
+      spatial_hwc: Pre-flatten `(height, width, channels)` dimensions.
+      src: Spatial layout that produced `tensor`'s flattened feature axis.
+      dst: Target spatial layout for the flattened feature axis.
+
+  Returns:
+      2-D weight matrix with its flattened spatial feature axis reordered from `src` to `dst`.
+  """
 
 class StateParadigm(str, enum.Enum):
   """Module parameter and mutable buffer management paradigm of a frontend dialect."""
@@ -173,8 +250,10 @@ def verify_frontend_dialect_laws(
   """
 
 __all__ = [
+  "ConvKernelLayout",
   "DialectEqualityWitnesses",
   "DialectLawSamples",
+  "DialectRuntimeId",
   "FrontendDialectContract",
   "FunctionalizedModule",
   "PureForwardFn",
@@ -182,6 +261,11 @@ __all__ = [
   "SpatialLayout",
   "StateParadigm",
   "TensorTree",
+  "dialect_default_conv_kernel_layout",
+  "dialect_default_spatial_layout",
+  "permute_4d_activation",
+  "permute_4d_conv_kernel",
+  "permute_flattened_spatial_linear_weight",
   "tensor_tree_leaves",
   "tensor_tree_map",
   "verify_frontend_dialect_laws",

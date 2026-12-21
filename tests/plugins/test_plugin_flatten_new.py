@@ -58,7 +58,7 @@ def get_context(
     target_framework: str = "numpy"
 
   active_variant: FrameworkVariant = (
-    variant if variant is not None else FrameworkVariant(api=api_name, op_type=OpType(op_type))
+    variant if variant is not None else FrameworkVariant.model_validate({"api": api_name, "op_type": OpType(op_type)})
   )
 
   class _ScopedHookContext(HookContext):

@@ -4,7 +4,6 @@ import ast
 import importlib.resources
 import json
 import re
-import sys
 import typing
 from pathlib import Path
 
@@ -251,6 +250,25 @@ def _augment_jax_aliases(fw_snap: dict[str, dict[str, JsonValue]]) -> None:
     "jax.vjp",
     {"api_path": "jax.vjp", "params": [{"name": "fun"}, {"name": "primals", "kind": "VAR_POSITIONAL"}]},
   )
+  ufunc_params: list[JsonValue] = [
+    {"name": "func"},
+    {"name": "nin"},
+    {"name": "nout"},
+    {"name": "name", "default": "None"},
+    {"name": "nargs", "default": "None"},
+    {"name": "identity", "default": "None"},
+    {"name": "call", "default": "None"},
+    {"name": "reduce", "default": "None"},
+    {"name": "accumulate", "default": "None"},
+    {"name": "reduceat", "default": "None"},
+    {"name": "at", "default": "None"},
+  ]
+  ufunc_entry = fw_snap.get("jax.numpy.ufunc")
+  if isinstance(ufunc_entry, dict) and not ufunc_entry.get("params"):
+    ufunc_entry["params"] = list(ufunc_params)
+  else:
+    fw_snap.setdefault("jax.numpy.ufunc", {"api_path": "jax.numpy.ufunc", "params": list(ufunc_params)})
+  fw_snap.setdefault("jnp.ufunc", fw_snap["jax.numpy.ufunc"])
 
 
 def _augment_mlx_aliases(fw_snap: dict[str, dict[str, JsonValue]]) -> None:
@@ -447,7 +465,7 @@ def _index_ir_symbol(
     "params": [],
   }
   ir_snap.setdefault(full_path, entry)
-  if mod_path == "ml_switcheroo_ir":
+  if mod_path in ("ml_switcheroo_ir", "ml_switcheroo_types"):
     ir_snap.setdefault(qualified_suffix, entry)
     ir_snap.setdefault(f"sw_ir.{qualified_suffix}", entry)
     ir_snap.setdefault(f"ir.{qualified_suffix}", entry)
@@ -516,7 +534,7 @@ def _collect_ir_module_stmt(
     isinstance(stmt, ast.ImportFrom)
     and stmt.level == 0
     and stmt.module is not None
-    and stmt.module.startswith("ml_switcheroo_ir")
+    and stmt.module.startswith(("ml_switcheroo_ir", "ml_switcheroo_types"))
   ):
     for alias in stmt.names:
       bound = alias.asname or alias.name
@@ -525,12 +543,17 @@ def _collect_ir_module_stmt(
         reexports[(mod_path, bound)] = (stmt.module, alias.name)
 
 
-def _index_ir_package_ast(ir_pkg_dir: Path, ir_snap: dict[str, dict[str, JsonValue]]) -> None:
-  """Parse ``ml_switcheroo_ir`` package modules via AST to index submodules, methods, and witness fields.
+def _index_ir_package_ast(
+  ir_pkg_dir: Path,
+  ir_snap: dict[str, dict[str, JsonValue]],
+  types_pkg_dir: Path | None = None,
+) -> None:
+  """Parse ``ml_switcheroo_types`` and ``ml_switcheroo_ir`` modules via AST to index submodules, methods, and witnesses.
 
   Args:
       ir_pkg_dir: Filesystem root directory of the installed ``ml_switcheroo_ir`` package.
       ir_snap: Mutable flattened ``ir`` snapshot dictionary.
+      types_pkg_dir: Optional filesystem root directory of the installed ``ml_switcheroo_types`` package.
   """
   class_members: dict[str, set[str]] = {}
   class_bases: dict[str, set[str]] = {}
@@ -538,16 +561,22 @@ def _index_ir_package_ast(ir_pkg_dir: Path, ir_snap: dict[str, dict[str, JsonVal
   symbol_types: dict[tuple[str, str], str] = {}
   reexports: dict[tuple[str, str], tuple[str, str]] = {}
 
-  for py_file in sorted(ir_pkg_dir.rglob("*.py")):
-    rel_parts = py_file.relative_to(ir_pkg_dir).with_suffix("").parts
-    mod_parts = ("ml_switcheroo_ir", *rel_parts[:-1]) if rel_parts[-1] == "__init__" else ("ml_switcheroo_ir", *rel_parts)
-    mod_path = ".".join(mod_parts)
-    syms = module_symbols.setdefault(mod_path, set())
-    tree = ast.parse(py_file.read_text(encoding="utf-8"))
-    for stmt in tree.body:
-      _collect_ir_module_stmt(stmt, mod_path, syms, symbol_types, class_bases, class_members, reexports)
+  pkg_roots: list[tuple[str, Path]] = []
+  if types_pkg_dir is not None and types_pkg_dir.is_dir():
+    pkg_roots.append(("ml_switcheroo_types", types_pkg_dir))
+  pkg_roots.append(("ml_switcheroo_ir", ir_pkg_dir))
 
-  for _ in range(4):
+  for root_name, pkg_dir in pkg_roots:
+    for py_file in sorted(pkg_dir.rglob("*.py")):
+      rel_parts = py_file.relative_to(pkg_dir).with_suffix("").parts
+      mod_parts = (root_name, *rel_parts[:-1]) if rel_parts[-1] == "__init__" else (root_name, *rel_parts)
+      mod_path = ".".join(mod_parts)
+      syms = module_symbols.setdefault(mod_path, set())
+      tree = ast.parse(py_file.read_text(encoding="utf-8"))
+      for stmt in tree.body:
+        _collect_ir_module_stmt(stmt, mod_path, syms, symbol_types, class_bases, class_members, reexports)
+
+  for _ in range(6):
     for cls_name, bases in class_bases.items():
       for base_cls in bases:
         class_members.setdefault(cls_name, set()).update(class_members.get(base_cls, set()))
@@ -565,19 +594,13 @@ def _index_ir_package_ast(ir_pkg_dir: Path, ir_snap: dict[str, dict[str, JsonVal
 
 
 def _hydrate_ir_snapshot(flat_snapshots: dict[str, dict[str, dict[str, JsonValue]]]) -> None:
-  """Hydrate the 'ir' framework snapshot from live ``ml_switcheroo_ir`` schemas and exports.
-
-  Prioritizes sibling ``../ml-switcheroo-ir/src`` when present on disk so local IR updates
-  are audited immediately without requiring a wheel reinstall.
+  """Hydrate the ``ir`` and ``switcheroo_types`` snapshots from installed ``ml_switcheroo_types`` & ``ml_switcheroo_ir``.
 
   Args:
       flat_snapshots: Target dictionary mapping framework names to lookup dicts.
   """
-  sibling_ir_src = Path(__file__).resolve().parent.parent.parent.parent / "ml-switcheroo-ir" / "src"
-  if sibling_ir_src.exists() and str(sibling_ir_src) not in sys.path:
-    sys.path.insert(0, str(sibling_ir_src))
-
   import ml_switcheroo_ir
+  import ml_switcheroo_types
   from ml_ecosystem_snapshots.frameworks.ir import collect_api
   from ml_switcheroo_ir.schema.custom_ops import CUSTOM_OPS_REGISTRY
   from ml_switcheroo_ir.schema.framework_registries import (
@@ -586,10 +609,11 @@ def _hydrate_ir_snapshot(flat_snapshots: dict[str, dict[str, dict[str, JsonValue
     OPTAX_REGISTRY,
     ORBAX_REGISTRY,
   )
-  from ml_switcheroo_ir.schema.ghost import SemanticTier
   from ml_switcheroo_ir.schema.onnx_registry import ONNX_REGISTRY
+  from ml_switcheroo_types import SemanticTier
 
   ir_snap = flat_snapshots.setdefault("ir", {})
+  types_snap = flat_snapshots.setdefault("switcheroo_types", {})
 
   for ref in collect_api(SemanticTier.ARRAY_API):
     dumped: dict[str, JsonValue] = ref.model_dump()
@@ -600,10 +624,18 @@ def _hydrate_ir_snapshot(flat_snapshots: dict[str, dict[str, dict[str, JsonValue
     ir_snap.setdefault(f"sw_ir.{name}", dumped)
     ir_snap.setdefault(f"ir.{name}", dumped)
 
+  for export_name in ml_switcheroo_types.__all__:
+    _index_ir_symbol(types_snap, "ml_switcheroo_types", str(export_name))
+
   for export_name in ml_switcheroo_ir.__all__:
     _index_ir_symbol(ir_snap, "ml_switcheroo_ir", str(export_name))
 
-  _index_ir_package_ast(Path(str(ml_switcheroo_ir.__file__)).resolve().parent, ir_snap)
+  types_dir = Path(str(ml_switcheroo_types.__file__)).resolve().parent
+  ir_dir = Path(str(ml_switcheroo_ir.__file__)).resolve().parent
+  _index_ir_package_ast(ir_dir, ir_snap, types_pkg_dir=types_dir)
+  for k, v in ir_snap.items():
+    if k.startswith("ml_switcheroo_types."):
+      types_snap.setdefault(k, v)
 
   for op_name, schema in {
     **ONNX_REGISTRY,
@@ -760,8 +792,11 @@ def _flatten_single_framework(
 
   if isinstance(snap, list):
     for item in snap:
-      if isinstance(item, dict) and isinstance(item.get("mnemonic"), str):
-        target[str(item["mnemonic"])] = item
+      if isinstance(item, dict):
+        for key_name in ("mnemonic", "api_path", "class_name", "name"):
+          raw_key = item.get(key_name)
+          if isinstance(raw_key, str) and raw_key:
+            target[raw_key] = item
     return
 
   if not isinstance(snap, dict):
@@ -885,6 +920,17 @@ def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path
       )
     return dirs_to_search
 
+  try:
+    snap_res = importlib.resources.files("ml_ecosystem_snapshots.snapshots")
+    dirs_to_search.append(Path(str(snap_res)))
+  except (TypeError, OSError):
+    pass
+  try:
+    fw_res = importlib.resources.files("ml_ecosystem_snapshots.frameworks")
+    dirs_to_search.append(Path(str(fw_res)))
+  except (TypeError, OSError):
+    pass
+
   repo_parent = Path(__file__).resolve().parent.parent.parent
   parent_snap = repo_parent / "ml-ecosystem-snapshots" / "src" / "ml_ecosystem_snapshots"
   dirs_to_search.extend(
@@ -896,14 +942,6 @@ def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path
     )
     if candidate.exists()
   )
-  try:
-    snap_res = importlib.resources.files("ml_ecosystem_snapshots.snapshots")
-    dirs_to_search.append(Path(str(snap_res)))
-  except (TypeError, OSError):
-    pass
-  semantics_dir = repo_parent / "src" / "ml_switcheroo" / "semantics"
-  if semantics_dir.exists():
-    dirs_to_search.append(semantics_dir)
   return dirs_to_search
 
 

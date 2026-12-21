@@ -13,7 +13,7 @@ import typing
 from collections.abc import Callable, Sequence
 
 import typing_extensions
-from ml_ecosystem_snapshots import SnapshotDomainError
+from ml_ecosystem_snapshots.errors import SnapshotDomainError
 from ml_switcheroo_compiler.core.errors import CompilerDomainError
 from ml_switcheroo_ir import Err, IrDomainError, Monoid, NonEmpty, Ok, Result, Semigroup, Valid, Validation
 from pydantic import JsonValue

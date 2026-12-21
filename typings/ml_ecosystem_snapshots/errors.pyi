@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.errors` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.errors` (v0.0.10)."""
 
 from dataclasses import dataclass
 

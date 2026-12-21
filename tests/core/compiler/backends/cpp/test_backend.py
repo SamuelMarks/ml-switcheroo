@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import patch
 
 from ml_switcheroo_ir import LogicalEdge, LogicalGraph, LogicalNode
+from ml_switcheroo_types import Err
 
 from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.backends.cpp import ASTToCppMapper, CppBackend, CppMapper
@@ -12,20 +13,19 @@ from ml_switcheroo.semantics.manager import SemanticsManager
 
 
 def test_cpp_mapper_resolve_op_and_missing_file() -> None:
-  """Verify `CppMapper.resolve_op` handles mapped operators, `Mul` normalization, unmapped ops, and missing JSON."""
+  """Verify `CppMapper.resolve_op` handles mapped operators, `Mul` normalization, unmapped ops, and missing manifest."""
   assert CppMapper is ASTToCppMapper
   mapper = CppMapper()
   assert mapper.resolve_op("Add") == "+"
   assert mapper.resolve_op("Mul") == "*"
   assert mapper.resolve_op("Relu") is None
 
-  with patch("ml_switcheroo.core.compiler.backends.cpp.mapper.os.path.exists", return_value=False):
+  with patch(
+    "ml_switcheroo.core.compiler.backends.cpp.mapper.load_compiler_manifest",
+    return_value=Err("missing"),
+  ):
     empty_mapper = CppMapper()
     assert empty_mapper.op_map == {}
-
-  with patch("ml_switcheroo.core.compiler.backends.cpp.mapper.json.load", return_value=["not_a_dict"]):
-    list_mapper = CppMapper()
-    assert list_mapper.op_map == {}
 
 
 def test_cpp_backend_compile_proven_variants() -> None:

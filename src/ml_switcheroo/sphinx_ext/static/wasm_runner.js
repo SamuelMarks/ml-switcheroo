@@ -6,23 +6,33 @@
 /**
  * Compiles or validates a WASM module descriptor from emitted WAT/WASM source.
  *
- * @param {string} wasmCode - Emitted WAT or WASM kernel representation.
+ * @param {string|Uint8Array} wasmCode - Emitted WAT text or binary WASM kernel bytes.
  * @returns {Promise<{compiled: boolean, sizeBytes: number}>} Compilation status descriptor.
  */
 async function compileWasmFromCode(wasmCode) {
-    if (!wasmCode || typeof wasmCode !== "string") {
+    if (!wasmCode || typeof WebAssembly === "undefined") {
         return { compiled: false, sizeBytes: 0 };
     }
-    return {
-        compiled: typeof WebAssembly !== "undefined",
-        sizeBytes: wasmCode.length
-    };
+    if (wasmCode instanceof Uint8Array) {
+        return {
+            compiled: WebAssembly.validate(wasmCode),
+            sizeBytes: wasmCode.byteLength
+        };
+    }
+    if (typeof wasmCode === "string") {
+        const trimmed = wasmCode.trim();
+        return {
+            compiled: trimmed.length > 0 && trimmed.includes("(module"),
+            sizeBytes: wasmCode.length
+        };
+    }
+    return { compiled: false, sizeBytes: 0 };
 }
 
 /**
  * Executes a forward pass kernel using the in-browser WASM SIMD runtime.
  *
- * @param {string} wasmCode - Forward WASM/WAT kernel source.
+ * @param {string|Uint8Array} wasmCode - Forward WASM/WAT kernel source.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} inputsMeta - Input tensor descriptors.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} outputsMeta - Output tensor descriptors.
  * @returns {Promise<{executed: boolean, backend: string, outputShapes: Object<string, Array<number>>}>} Forward execution summary.
@@ -43,7 +53,7 @@ async function runWasmCompute(wasmCode, inputsMeta, outputsMeta) {
 /**
  * Executes a backward VJP pass kernel using the in-browser WASM SIMD runtime.
  *
- * @param {string} backwardWasmCode - Backward WASM/WAT kernel source.
+ * @param {string|Uint8Array} backwardWasmCode - Backward WASM/WAT kernel source.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} inputsMeta - Input descriptors.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} outputsMeta - Gradient output descriptors.
  * @returns {Promise<{executed: boolean, backend: string, gradShapes: Object<string, Array<number>>}>} Backward execution summary.

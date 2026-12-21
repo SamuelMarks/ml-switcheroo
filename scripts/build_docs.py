@@ -60,6 +60,9 @@ def clean() -> None:
     wheels_json = static_dir / "wheels.json"
     if wheels_json.exists():
       wheels_json.unlink()
+    mermaid_js = static_dir / "mermaid.min.js"
+    if mermaid_js.exists():
+      mermaid_js.unlink()
 
 
 def copy_root_files() -> None:
@@ -163,6 +166,14 @@ def copy_external_wheels() -> None:
   bundle_on_device_wheels(PROJECT_ROOT, static_dir)
 
 
+def stage_mermaid() -> None:
+  """Stage a sanitized local ``mermaid.min.js`` bundle into ``docs/_static``."""
+  from ml_switcheroo.sphinx_ext.hooks import stage_mermaid_bundle
+
+  static_dir = DOCS_DIR / "_static"
+  stage_mermaid_bundle(PROJECT_ROOT, static_dir, allow_download=True)
+
+
 def calculate_unique_variants() -> None:
   """Calculate the unique cross-framework variants across all semantics files."""
   try:
@@ -191,12 +202,15 @@ def build(build_all: bool = False) -> int:
   calculate_unique_variants()
   build_wheel()
   copy_external_wheels()
+  stage_mermaid()
 
   print("🏗️  Building Sphinx documentation...")
   cmd = [
     sys.executable,
     "-m",
     "sphinx",
+    "-W",
+    "--keep-going",
     "-j",
     "auto",
     "-b",

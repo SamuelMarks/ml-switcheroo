@@ -1,11 +1,9 @@
 """Reverse index building logic for the Semantic Knowledge Base."""
 
-import importlib.resources
-import json
-import os
 import typing
 
-from ml_switcheroo_ir.schema.ghost import SemanticTier
+from ml_ecosystem_snapshots import load_framework_aliases, load_priority_scores
+from ml_switcheroo_types import Ok, SemanticTier
 from pydantic import JsonValue
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
@@ -151,13 +149,9 @@ class IndexBuilder:
         Dictionary mapping short alias prefixes (e.g. ``'jnp'``) to full module paths (e.g. ``'jax.numpy'``).
     """
     alias_map: dict[str, str] = {}
-    try:
-      aliases_json_path = importlib.resources.files("ml_ecosystem_snapshots.snapshots").joinpath("aliases.json")
-      if aliases_json_path.is_file():
-        with aliases_json_path.open("r", encoding="utf-8") as f:
-          alias_map.update(json.load(f))
-    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
-      pass
+    aliases_res = load_framework_aliases()
+    if isinstance(aliases_res, Ok):
+      alias_map.update(aliases_res.value)
 
     if framework_traits is not None:
       for traits in framework_traits.values():
@@ -175,16 +169,14 @@ class IndexBuilder:
 
   @staticmethod
   def _load_priority_scores() -> dict[str, int]:
-    """Load base abstract-operation priority overrides from ``priority_scores.json`` if present.
+    """Load base abstract-operation priority overrides via ``ml_ecosystem_snapshots.load_priority_scores``.
 
     Returns:
         Dictionary mapping abstract operation IDs to integer score adjustments.
     """
-    priority_json_path = os.path.join(os.path.dirname(__file__), "priority_scores.json")
-    if os.path.exists(priority_json_path):
-      with open(priority_json_path, "r", encoding="utf-8") as f:
-        loaded: dict[str, int] = json.load(f)
-        return loaded
+    scores_res = load_priority_scores()
+    if isinstance(scores_res, Ok):
+      return scores_res.value
     return {}
 
   @staticmethod

@@ -51,12 +51,14 @@ def _is_non_empty_variant(variant: FrameworkVariant) -> bool:
       variant: Validated ``FrameworkVariant`` instance.
 
   Returns:
-      ``True`` unless ``variant`` is a bare ``UnsupportedRewrite(missing_message=None)`` with no metadata.
+      ``True`` unless ``variant`` is a bare ``UnsupportedRewrite(reason=None)`` with no metadata.
   """
   if not isinstance(variant.rewrite, UnsupportedRewrite):
     return True
+  extra_msg = (variant.model_extra or {}).get("missing_message")
   return (
-    variant.rewrite.missing_message is not None
+    variant.rewrite.reason is not None
+    or isinstance(extra_msg, str)
     or bool(variant.required_imports)
     or variant.min_version is not None
     or variant.max_version is not None

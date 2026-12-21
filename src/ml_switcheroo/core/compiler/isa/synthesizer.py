@@ -5,6 +5,7 @@ including macro registry loading, liveness-tracked `from_graph` lowering, and `t
 LibCST lifting.
 """
 
+import inspect
 import json
 import os
 import types
@@ -12,8 +13,8 @@ import typing
 from abc import abstractmethod
 
 import libcst as cst
-import yaml
-from ml_switcheroo_ir import AttributeValue
+from ml_ecosystem_snapshots.compiler_manifests import load_compiler_manifest
+from ml_switcheroo_ir import AttributeValue, Ok
 from pydantic import JsonValue
 
 from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
@@ -29,6 +30,7 @@ from ml_switcheroo.core.compiler.isa.cst import (
 )
 from ml_switcheroo.core.rewriter.context import SemanticsProtocol
 from ml_switcheroo.exceptions import BackendEmissionError
+from ml_switcheroo.semantics.schema import parse_strict_odl_yaml_str
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -113,16 +115,18 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
     macros_json_path: str,
     macro_module: types.ModuleType,
     emit_trivia_comments: bool = False,
+    manifest_name: str | None = None,
   ) -> None:
     """Initialize the ISA synthesizer with semantics, register allocator, and macro mappings.
 
     Args:
-        semantics: SemanticsManager instance for resolving abstract operations.
+        semantics: ``SemanticsManager`` instance for resolving abstract operations.
         allocator: Register allocator managing physical register assignments.
-        macros_yaml_path: Filesystem path to the YAML macro registry file.
-        macros_json_path: Fallback filesystem path to the JSON macro registry file.
+        macros_yaml_path: Optional override filesystem path to a YAML macro registry file.
+        macros_json_path: Optional override filesystem path to a JSON macro registry file.
         macro_module: Python module containing macro expansion functions.
         emit_trivia_comments: Whether to emit non-runtime ``leading_trivia`` / ``trailing_trivia`` comments.
+        manifest_name: Bundled ``ml_ecosystem_snapshots.compiler_manifests`` stem (e.g. ``'nvidia_sass_macros'``).
 
     Raises:
         BackendEmissionError: If ``semantics`` is ``None``.
@@ -134,30 +138,54 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
     self.emit_trivia_comments: bool = emit_trivia_comments
 
     self.macro_registry: dict[str, MacroExpansionCallable[RegT, NodeT]] = {}
-    mapping: dict[str, str] = {}
-    if os.path.exists(macros_yaml_path):
-      try:
-        with open(macros_yaml_path, "r", encoding="utf-8") as f:
-          loaded = yaml.safe_load(f) or {}
-          mapping = {str(k): str(v) for k, v in loaded.items()}
-      except (OSError, yaml.YAMLError):
-        mapping = {}
-
-    if not mapping and os.path.exists(macros_json_path):
-      try:
-        with open(macros_json_path, "r", encoding="utf-8") as f:
-          loaded_json = json.load(f) or {}
-          mapping = {str(k): str(v) for k, v in loaded_json.items()}
-      except (OSError, json.JSONDecodeError):
-        mapping = {}
-
-    import inspect
+    mapping = self._load_macro_mapping(macros_yaml_path, macros_json_path, manifest_name)
 
     macro_members = dict(inspect.getmembers(macro_module))
     for key, func_name in mapping.items():
       candidate = macro_members.get(func_name)
       if self._is_macro_expander(candidate):
         self.macro_registry[key] = candidate
+
+  @staticmethod
+  def _load_macro_mapping(
+    macros_yaml_path: str,
+    macros_json_path: str,
+    manifest_name: str | None,
+  ) -> dict[str, str]:
+    """Resolve macro expander bindings from override paths or ``ml_ecosystem_snapshots.compiler_manifests``.
+
+    Args:
+        macros_yaml_path: Optional override YAML path.
+        macros_json_path: Optional override JSON path.
+        manifest_name: Optional bundled compiler manifest stem.
+
+    Returns:
+        Dictionary mapping abstract operation names to macro expander function names.
+    """
+    if macros_yaml_path and os.path.exists(macros_yaml_path):
+      try:
+        with open(macros_yaml_path, "r", encoding="utf-8") as handle:
+          parsed_yaml = parse_strict_odl_yaml_str(handle.read())
+        if isinstance(parsed_yaml, Ok) and isinstance(parsed_yaml.value, dict):
+          return {str(k): str(v) for k, v in parsed_yaml.value.items()}
+      except OSError:
+        return {}
+
+    if macros_json_path and os.path.exists(macros_json_path):
+      try:
+        with open(macros_json_path, "r", encoding="utf-8") as handle:
+          loaded_json: JsonValue = json.load(handle)
+        if isinstance(loaded_json, dict):
+          return {str(k): str(v) for k, v in loaded_json.items()}
+      except (OSError, json.JSONDecodeError):
+        return {}
+
+    if manifest_name:
+      manifest_res = load_compiler_manifest(manifest_name)
+      if isinstance(manifest_res, Ok):
+        return {str(k): str(v) for k, v in manifest_res.value.items()}
+
+    return {}
 
   @staticmethod
   def _is_isa_semantics(

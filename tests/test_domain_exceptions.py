@@ -756,7 +756,7 @@ def test_semantics_plugins_importers_testing_and_utils_exceptions(tmp_path: Path
 
 
 def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> None:
-  """Verify all 12 `SwitcherooDomainError` variants, 8 `IrDomainError`s, 11 `SnapshotDomainError`s, and 11 `CompilerDomainError`s."""
+  """Verify all 12 `SwitcherooDomainError` variants, 8 `IrDomainError`s, 11 `SnapshotDomainError`s, and 12 `CompilerDomainError`s."""
   from ml_ecosystem_snapshots import (
     CExtensionParseFault,
     ComplianceThresholdFault,
@@ -785,6 +785,8 @@ def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> Non
     IrUpstreamFault,
     PassExecutionFault,
     ShapeDTypeFault,
+    VerificationError,
+    VerificationFailureKind,
   )
   from ml_switcheroo_ir import (
     CodecError,
@@ -1011,6 +1013,15 @@ def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> Non
     (
       InvariantViolationFault(subsystem="tracer", invariant="non_empty_stack", context="pop"),
       CompilerPassError,
+    ),
+    (
+      VerificationError(
+        kind=VerificationFailureKind.EAGER_NON_FINITE,
+        workload="Linear",
+        dialect_or_backend="jax",
+        reason="nan detected",
+      ),
+      VerificationExecutionError,
     ),
   )
 

@@ -1,7 +1,9 @@
 """Unit tests for Sphinx static-asset and wheel-packaging hooks (`ml_switcheroo.sphinx_ext.hooks`)."""
 
+import importlib.util
 import io
 import os
+import typing
 from pathlib import Path
 from types import TracebackType
 from unittest import mock
@@ -247,3 +249,136 @@ def test_copy_wheel_and_reqs_url_dependencies_and_local_cache(tmp_path: Path, mo
   (docs_static / "foo.whl").write_text("cached-local-wheel", encoding="utf-8")
   copy_wheel_and_reqs(app, None)
   assert (outdir / "_static" / "foo.whl").read_text(encoding="utf-8") == "cached-local-wheel"
+
+
+def test_sanitize_and_stage_mermaid_bundle_branches(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+  """Verify `sanitize_mermaid_bundle` and `stage_mermaid_bundle` cover cache, existing, and download branches.
+
+  Args:
+      tmp_path: Pytest temporary directory fixture.
+      capsys: Pytest stdout/stderr capture fixture.
+  """
+  raw_js = (
+    'switch(k){case 6:return this.begin("a"),24;break;case 7:if(!p())return;return "ID";break;default:break}'
+    "function w(){return f();var h}function fast(t){return a(),t;(0,eval)(t)}"
+  )
+  clean_js = hooks_mod.sanitize_mermaid_bundle(raw_js)
+  assert ";break;case 7:" not in clean_js
+  assert ";break;default:" not in clean_js
+  assert ";var h" not in clean_js
+  assert ";(0,eval)(t)" not in clean_js
+  assert clean_js.endswith("function fast(t){return a(),t}")
+
+  root_dir = tmp_path / "repo"
+  root_dir.mkdir()
+  static_dst = tmp_path / "out_static"
+
+  # 1. Neither target nor cache exists, allow_download=False -> returns False
+  assert hooks_mod.stage_mermaid_bundle(root_dir, static_dst, allow_download=False) is False
+
+  # 2. Download failure when allow_download=True -> prints warning and returns False
+  with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")):
+    assert hooks_mod.stage_mermaid_bundle(root_dir, static_dst, allow_download=True) is False
+  out_err, _ = capsys.readouterr()
+  assert "Warning: Failed to download" in out_err
+
+  # 3. Download success when allow_download=True -> writes sanitized mermaid.min.js and returns True
+  class _JsStream(io.BytesIO):
+    """Context-managed byte stream returning raw Mermaid JavaScript."""
+
+    @override
+    def __enter__(self) -> "_JsStream":
+      """Enter stream context.
+
+      Returns:
+          Self stream instance.
+      """
+      return self
+
+    @override
+    def __exit__(
+      self,
+      exc_type: type[BaseException] | None,
+      exc: BaseException | None,
+      tb: TracebackType | None,
+    ) -> None:
+      """Exit stream context.
+
+      Args:
+          exc_type: Exception class if raised.
+          exc: Exception instance if raised.
+          tb: Traceback if raised.
+      """
+      self.close()
+
+  with mock.patch("urllib.request.urlopen", return_value=_JsStream(raw_js.encode("utf-8"))):
+    assert hooks_mod.stage_mermaid_bundle(root_dir, static_dst, allow_download=True) is True
+  staged = static_dst / "mermaid.min.js"
+  assert staged.read_text(encoding="utf-8") == clean_js
+
+  # 4. Target already exists and is already clean -> preserved without rewrite
+  assert hooks_mod.stage_mermaid_bundle(root_dir, static_dst, allow_download=False) is True
+  assert staged.read_text(encoding="utf-8") == clean_js
+
+  # 5. Target already exists with unsanitized JS -> sanitized in place
+  staged.write_text(raw_js, encoding="utf-8")
+  assert hooks_mod.stage_mermaid_bundle(root_dir, static_dst, allow_download=False) is True
+  assert staged.read_text(encoding="utf-8") == clean_js
+
+  # 6. Cache exists in root_dir/docs/_static/mermaid.min.js -> copied and sanitized into fresh static_dst
+  cache_dir = root_dir / "docs" / "_static"
+  cache_dir.mkdir(parents=True)
+  (cache_dir / "mermaid.min.js").write_text(raw_js, encoding="utf-8")
+  fresh_dst = tmp_path / "fresh_static"
+  assert hooks_mod.stage_mermaid_bundle(root_dir, fresh_dst, allow_download=False) is True
+  assert (fresh_dst / "mermaid.min.js").read_text(encoding="utf-8") == clean_js
+
+
+@typing.runtime_checkable
+class _ExceptionsModuleProtocol(typing.Protocol):
+  """Structural protocol exposing boundary exception types on an isolated `exceptions` module.
+
+  Attributes:
+      MLSwitcherooError: Base boundary exception class.
+      SnapshotLoadError: Snapshot loading boundary exception class.
+  """
+
+  MLSwitcherooError: type[Exception]
+  SnapshotLoadError: type[Exception]
+
+
+def test_pyodide_minimal_snapshots_submodule_imports(monkeypatch: pytest.MonkeyPatch) -> None:
+  """Verify `ml_switcheroo` imports and runs PyTorch-to-JAX conversion without `ml_ecosystem_snapshots` root re-exports.
+
+  Args:
+      monkeypatch: Pytest monkeypatch fixture.
+  """
+  import sys
+  import types
+
+  import ml_ecosystem_snapshots
+
+  import ml_switcheroo.exceptions as exc_mod
+  from ml_switcheroo.config import RuntimeConfig
+  from ml_switcheroo.core.engine import ASTEngine
+  from ml_switcheroo.semantics.manager import SemanticsManager
+
+  minimal_root = types.ModuleType("ml_ecosystem_snapshots")
+  minimal_root.__file__ = ml_ecosystem_snapshots.__file__
+  minimal_root.__path__ = ml_ecosystem_snapshots.__path__
+  monkeypatch.setitem(sys.modules, "ml_ecosystem_snapshots", minimal_root)
+
+  assert exc_mod.__file__ is not None
+  spec = importlib.util.spec_from_file_location("_isolated_ml_switcheroo_exceptions", exc_mod.__file__)
+  assert spec is not None
+  assert spec.loader is not None
+  isolated_exc = importlib.util.module_from_spec(spec)
+  monkeypatch.setitem(sys.modules, "_isolated_ml_switcheroo_exceptions", isolated_exc)
+  spec.loader.exec_module(isolated_exc)
+  assert isinstance(isolated_exc, _ExceptionsModuleProtocol)
+  assert issubclass(isolated_exc.SnapshotLoadError, isolated_exc.MLSwitcherooError)
+
+  semantics = SemanticsManager()
+  cfg = RuntimeConfig(source_framework="torch", target_framework="jax", target_flavour="flax_nnx")
+  res = ASTEngine(semantics=semantics, config=cfg).run("import torch\nx = torch.abs(y)\n")
+  assert res.success is True

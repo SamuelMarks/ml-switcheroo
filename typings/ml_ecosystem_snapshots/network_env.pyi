@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.network_env` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.network_env` (v0.0.10)."""
 
 import enum
 import typing

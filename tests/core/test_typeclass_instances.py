@@ -199,11 +199,11 @@ def test_pretty_and_eq_witnesses_for_cst_mlir_and_markup_nodes() -> None:
 def test_ord_and_eq_semantic_tier_total_ordering() -> None:
   """Verify `ORD_SEMANTIC_TIER` and `EQ_SEMANTIC_TIER` satisfy antisymmetry and tier precedence."""
   assert semantic_tier_precedence(SemanticTier.NEURAL) == 3
-  assert semantic_tier_precedence(SemanticTier.ARRAY_API) == 2
-  assert semantic_tier_precedence(SemanticTier.EXTRAS) == 1
+  assert semantic_tier_precedence(SemanticTier.ARRAY_API) == 1
+  assert semantic_tier_precedence(SemanticTier.EXTRAS) == 14
   assert semantic_tier_sort_key(SemanticTier.NEURAL) == (3, "neural")
 
-  assert ORD_SEMANTIC_TIER.compare(SemanticTier.EXTRAS, SemanticTier.ARRAY_API) is Ordering.LT
+  assert ORD_SEMANTIC_TIER.compare(SemanticTier.ARRAY_API, SemanticTier.EXTRAS) is Ordering.LT
   assert ORD_SEMANTIC_TIER.compare(SemanticTier.NEURAL, SemanticTier.ARRAY_API) is Ordering.GT
   assert ORD_SEMANTIC_TIER.compare(SemanticTier.NEURAL, SemanticTier.NEURAL) is Ordering.EQ
   assert ORD_SEMANTIC_TIER.lt(SemanticTier.ARRAY_API, SemanticTier.NEURAL_OPS) is True

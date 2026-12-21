@@ -40,3 +40,8 @@ def test_tikz_properties_and_capabilities() -> None:
   examples = adapter.get_tiered_examples()
   assert "tier2_neural" in examples
   assert r"\begin{tikzpicture}" in examples["tier2_neural"]
+
+  elem_specs = adapter.get_element_specs()
+  assert len(elem_specs) >= 24
+  adapter._snapshot_data = None
+  assert adapter.get_element_specs() == {}

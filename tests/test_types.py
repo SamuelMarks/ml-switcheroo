@@ -66,8 +66,7 @@ def test_smart_constructors_ok_paths() -> None:
   assert dom == "ai.onnx"
 
   default_dom_res = parse_domain_name("")
-  assert isinstance(default_dom_res, Ok)
-  assert default_dom_res.value == ""
+  assert isinstance(default_dom_res, Err)
 
   ssa_res = parse_ssa_name("%v0")
   assert isinstance(ssa_res, Ok)

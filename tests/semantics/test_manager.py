@@ -61,38 +61,21 @@ def test_manager_load_validation() -> None:
 
 
 def test_manager_build_index_aliases_json(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Test that _build_index loads aliases.json if it exists.
+  """Test that _build_index loads framework aliases via `load_framework_aliases`.
 
   Args:
       monkeypatch: Pytest monkeypatch fixture.
   """
-  from unittest.mock import MagicMock, mock_open, patch
+  from unittest.mock import patch
+
+  from ml_switcheroo_types import Ok
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
-  mock_path = MagicMock()
-  mock_path.is_file.return_value = True
-  mock_path.open = mock_open(read_data='{"my_alias": "my_module"}')
-
-  class MockFiles:
-    """Mock importlib resources files."""
-
-    def joinpath(self, path: str) -> MagicMock:
-      """Mock joinpath for file resolution.
-
-      Args:
-          path: Filesystem path under test (`str`).
-
-      Returns:
-          Resulting `MagicMock` from joinpath.
-      """
-      if path == "aliases.json":
-        return mock_path
-      m = MagicMock()
-      m.is_file.return_value = False
-      return m
-
-  with patch("importlib.resources.files", return_value=MockFiles()):
+  with patch(
+    "ml_switcheroo.semantics.index_builder.load_framework_aliases",
+    return_value=Ok({"my_alias": "my_module"}),
+  ):
     sm = SemanticsManager()
 
     # Give it data so it triggers the alias registration
@@ -140,15 +123,20 @@ def test_manager_empty_impl_and_missing_variant_cache() -> None:
 
 
 def test_manager_build_index_no_priority_scores() -> None:
-  """Test _build_index when priority_scores.json does not exist."""
-  import os
+  """Test _build_index when load_priority_scores and load_framework_aliases return Err."""
   from unittest.mock import patch
+
+  from ml_ecosystem_snapshots import SnapshotNotFoundFault
+  from ml_switcheroo_types import Err
 
   from ml_switcheroo.semantics.manager import SemanticsManager
 
   sm = SemanticsManager()
-  orig_exists = os.path.exists
-  with patch("os.path.exists", side_effect=lambda p: False if "priority_scores.json" in str(p) else orig_exists(p)):
+  fault = Err(SnapshotNotFoundFault(target="missing.json"))
+  with (
+    patch("ml_switcheroo.semantics.index_builder.load_priority_scores", return_value=fault),
+    patch("ml_switcheroo.semantics.index_builder.load_framework_aliases", return_value=fault),
+  ):
     sm._build_index()
   assert isinstance(sm._reverse_index, dict)
   assert len(sm._reverse_index) >= 1

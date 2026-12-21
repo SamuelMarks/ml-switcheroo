@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import typing
 
-from ml_ecosystem_snapshots import (
+from ml_ecosystem_snapshots.errors import (
   CExtensionParseFault,
   ComplianceThresholdFault,
   DeterminismLeakFault,
@@ -38,6 +38,7 @@ from ml_switcheroo_compiler.core.errors import (
   IrUpstreamFault,
   PassExecutionFault,
   ShapeDTypeFault,
+  VerificationError,
 )
 from ml_switcheroo_ir import (
   Err,
@@ -274,7 +275,7 @@ def _project_compiler_error(
   message: str,
   envelope: SwitcherooDomainError,
 ) -> MLSwitcherooError:
-  """Map any of the 11 `CompilerDomainError` variants onto its canonical `MLSwitcherooError` subclass.
+  """Map any of the 12 `CompilerDomainError` variants onto its canonical `MLSwitcherooError` subclass.
 
   Args:
       comp_err: Upstream `CompilerDomainError` variant.
@@ -295,6 +296,8 @@ def _project_compiler_error(
       return BackendEmissionError(message, domain_error=envelope)
     case ArchiveCodecFault():
       return CompilerCodecError(message, domain_error=envelope)
+    case VerificationError():
+      return VerificationExecutionError(message, domain_error=envelope)
     case (
       PassExecutionFault()
       | ShapeDTypeFault()

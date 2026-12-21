@@ -12,8 +12,8 @@ import types
 import typing
 from enum import Enum
 
-from ml_switcheroo_ir.schema.ghost import LogicOp as LogicOp
-from ml_switcheroo_ir.schema.ghost import SemanticTier as SemanticTier
+from ml_switcheroo_types import LogicOp as LogicOp
+from ml_switcheroo_types import SemanticTier as SemanticTier
 from pydantic import BaseModel, JsonValue
 
 

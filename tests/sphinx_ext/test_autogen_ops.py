@@ -1,6 +1,5 @@
 """Test suite for the Autogen Ops module."""
 
-import io
 import pathlib
 import typing
 from unittest import mock
@@ -10,8 +9,9 @@ import yaml
 from pydantic import JsonValue
 
 from ml_switcheroo.sphinx_ext.autogen_ops import (
-  IndentedDumper,
   _build_yaml_entry,
+  _group_letter_for_stem,
+  _resolve_op_filename,
   _write_index_file,
   _write_yaml_update,
   generate_op_docs,
@@ -30,16 +30,23 @@ class MockEnum:
     self.value = value
 
 
-def test_indented_dumper() -> None:
-  """Verify `IndentedDumper` handles indented dumper as expected."""
-  dumper = IndentedDumper(io.StringIO())
-  dumper.increase_indent(flow=False, indentless=True)
-  result = None
-  assert result is None
+def test_resolve_op_filename_and_grouping() -> None:
+  """Verify `_resolve_op_filename` disambiguates case collisions and special stems."""
+  seen: set[str] = set()
+  assert _resolve_op_filename("Conv2d", seen) == "Conv2d"
+  assert _resolve_op_filename("conv2d", seen) == "conv2d_func"
+  assert _resolve_op_filename("CONV2D", seen) == "CONV2D_func_2"
+  assert _resolve_op_filename("!!!", seen) == "unnamed_op"
+  assert _resolve_op_filename("INDEX", seen) == "INDEX_op"
+  assert _resolve_op_filename("letter_a", seen) == "letter_a_op"
+
+  assert _group_letter_for_stem("Conv2d") == "C"
+  assert _group_letter_for_stem("_private_op") == "P"
+  assert _group_letter_for_stem("123_456") == "Other"
 
 
 def test_build_yaml_entry() -> None:
-  """Builds yaml entry."""
+  """Builds normalized ODL YAML entry."""
   definition = {
     "std_args": [
       "arg_str",
@@ -58,22 +65,10 @@ def test_build_yaml_entry() -> None:
   std_args = entry["std_args"]
   assert isinstance(std_args, list)
   assert len(std_args) == 4
-  assert std_args[0] == {
-    "name": "arg_str",
-    "type": "Any",
-  }
-  assert std_args[1] == {
-    "name": "arg_tuple_name",
-    "type": "arg_tuple_type",
-  }
-  assert std_args[2] == {
-    "name": "arg_dict_name",
-    "type": "arg_dict_type",
-  }
-  assert std_args[3] == {
-    "name": "arg_dict_2",
-    "type": "arg_dict_type_2",
-  }
+  assert std_args[0] == {"name": "arg_str", "type": "Any"}
+  assert std_args[1] == {"name": "arg_tuple_name", "type": "arg_tuple_type"}
+  assert std_args[2] == {"name": "arg_dict_name", "type": "arg_dict_type"}
+  assert std_args[3] == {"name": "arg_dict_2", "type": "arg_dict_type_2"}
   variants = entry["variants"]
   assert isinstance(variants, dict)
   assert "jax" in variants
@@ -85,7 +80,7 @@ def test_build_yaml_entry() -> None:
 
 
 def test_build_yaml_entry_minimal() -> None:
-  """Builds yaml entry minimal."""
+  """Builds YAML entry with minimal or malformed inputs."""
   entry = _build_yaml_entry("test_op", {})
   assert entry["operation"] == "test_op"
   assert entry["description"] == ""
@@ -99,10 +94,10 @@ def test_build_yaml_entry_minimal() -> None:
 
 
 def test_write_yaml_update(tmp_path: pathlib.Path) -> None:
-  """Verify `out_path.exists` emits `OpA` for write YAML update.
+  """Verify `_write_yaml_update` upserts and sorts entries alphabetically.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_path = tmp_path / "operations.yaml"
   new_entries: list[dict[str, JsonValue]] = [{"operation": "OpB", "val": 2}, {"operation": "OpA", "val": 1}]
@@ -122,10 +117,10 @@ def test_write_yaml_update(tmp_path: pathlib.Path) -> None:
 
 
 def test_write_yaml_update_corrupt_existing(tmp_path: pathlib.Path) -> None:
-  """Verify `yaml.safe_load` handles write YAML update corrupt existing as expected.
+  """Verify `_write_yaml_update` overwrites corrupt existing YAML cleanly.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_path = tmp_path / "operations.yaml"
   out_path.write_text("invalid: yaml: [")
@@ -137,10 +132,10 @@ def test_write_yaml_update_corrupt_existing(tmp_path: pathlib.Path) -> None:
 
 
 def test_write_yaml_update_existing_not_list(tmp_path: pathlib.Path) -> None:
-  """Verify `yaml.safe_load` handles write YAML update existing not list as expected.
+  """Verify `_write_yaml_update` handles non-list root YAML documents.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_path = tmp_path / "operations.yaml"
   out_path.write_text("not_a_list: true")
@@ -152,10 +147,10 @@ def test_write_yaml_update_existing_not_list(tmp_path: pathlib.Path) -> None:
 
 
 def test_write_yaml_update_ioerror(tmp_path: pathlib.Path) -> None:
-  """Verify `out_path.exists` handles write YAML update ioerror as expected.
+  """Verify `_write_yaml_update` logs a warning on `IOError` when parent directory is missing.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_path = tmp_path / "not_exist_dir" / "operations.yaml"
   new_entries: list[dict[str, JsonValue]] = [{"operation": "OpA", "val": 1}]
@@ -164,21 +159,27 @@ def test_write_yaml_update_ioerror(tmp_path: pathlib.Path) -> None:
 
 
 def test_write_index_file(tmp_path: pathlib.Path) -> None:
-  """Verify `_write_index_file` emits `Operation Reference` across autogen operations inputs.
+  """Verify `_write_index_file` generates alphabetical `letter_<x>.rst` sub-index pages.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_dir = tmp_path / "out"
   out_dir.mkdir()
-  _write_index_file(out_dir, ["op1", "op2"])
+  _write_index_file(out_dir, ["Abs", "op1", "op2", "123"])
   index_path = out_dir / "index.rst"
   assert index_path.exists()
   content = index_path.read_text()
   assert "Operation Reference" in content
   assert ".. toctree::" in content
-  assert "   op1" in content
-  assert "   op2" in content
+  assert "   letter_a" in content
+  assert "   letter_o" in content
+  assert "   letter_other" in content
+
+  letter_o = (out_dir / "letter_o.rst").read_text()
+  assert "Operations: O" in letter_o
+  assert "   op1" in letter_o
+  assert "   op2" in letter_o
 
 
 class MockApp:
@@ -194,7 +195,7 @@ class MockApp:
 
 
 def test_generate_op_docs(tmp_path: pathlib.Path) -> None:
-  """Generates op documentation.
+  """Verify `generate_op_docs` emits all colliding ops via `_func` and alphabetical sub-indexes.
 
   Args:
       tmp_path: Tmp path pytest fixture.
@@ -203,13 +204,13 @@ def test_generate_op_docs(tmp_path: pathlib.Path) -> None:
   def _impl(
     mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
   ) -> None:
-    """Generates op documentation.
+    """Inner patched test body for `generate_op_docs`.
 
     Args:
-        mock_renderer_cls (mock.MagicMock): Mock argument.
-        mock_builder_cls (mock.MagicMock): Mock argument.
-        mock_manager_cls (mock.MagicMock): Mock argument.
-        tmp_path (Path): Tmp path pytest fixture.
+        mock_renderer_cls: Mock `OpPageRenderer` class.
+        mock_builder_cls: Mock `DocContextBuilder` class.
+        mock_manager_cls: Mock `SemanticsManager` class.
+        tmp_path: Tmp path pytest fixture.
     """
     mock_manager = mock.Mock()
     mock_manager_cls.return_value = mock_manager
@@ -235,12 +236,16 @@ def test_generate_op_docs(tmp_path: pathlib.Path) -> None:
     generate_op_docs(app)
     assert not (out_dir / "stale.rst").exists()
     assert (out_dir / "ValidOp.rst").exists()
+    assert (out_dir / "validop_func.rst").exists()
     assert not (out_dir / "SkipMeOp.rst").exists()
-    index_content = (out_dir / "index.rst").read_text()
-    assert "   ValidOp" in index_content
-    assert "   validop" not in index_content
-    assert (out_dir / "index_op.rst").exists()
+    assert (out_dir / "INDEX_op.rst").exists()
     assert (out_dir / "OpWithSpecial.rst").exists()
+
+    index_content = (out_dir / "index.rst").read_text()
+    assert "   letter_v" in index_content
+    letter_v_content = (out_dir / "letter_v.rst").read_text()
+    assert "   ValidOp" in letter_v_content
+    assert "   validop_func" in letter_v_content
     assert (srcdir / "operations.yaml").exists()
 
   (mock.patch("ml_switcheroo.sphinx_ext.autogen_ops.SemanticsManager"))(
@@ -251,7 +256,7 @@ def test_generate_op_docs(tmp_path: pathlib.Path) -> None:
 
 
 def test_generate_op_docs_ioerror(tmp_path: pathlib.Path) -> None:
-  """Generates op documentation ioerror.
+  """Verify `generate_op_docs` tolerates `IOError` when writing individual `.rst` files.
 
   Args:
       tmp_path: Tmp path pytest fixture.
@@ -260,13 +265,13 @@ def test_generate_op_docs_ioerror(tmp_path: pathlib.Path) -> None:
   def _impl(
     mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
   ) -> None:
-    """Generates op documentation ioerror.
+    """Inner patched test body for `IOError` handling.
 
     Args:
-        mock_renderer_cls (mock.MagicMock): Mock argument.
-        mock_builder_cls (mock.MagicMock): Mock argument.
-        mock_manager_cls (mock.MagicMock): Mock argument.
-        tmp_path (Path): Tmp path pytest fixture.
+        mock_renderer_cls: Mock `OpPageRenderer` class.
+        mock_builder_cls: Mock `DocContextBuilder` class.
+        mock_manager_cls: Mock `SemanticsManager` class.
+        tmp_path: Tmp path pytest fixture.
     """
     mock_manager = mock.Mock()
     mock_manager_cls.return_value = mock_manager
@@ -286,19 +291,19 @@ def test_generate_op_docs_ioerror(tmp_path: pathlib.Path) -> None:
       buffering: int = -1,
       encoding: str | None = None,
     ) -> typing.IO[str]:
-      """Provides a mock open for testing.
+      """Raise `IOError` when opening `ValidOp.rst`.
 
       Args:
-          path: Path to mock.
+          path: Target file path.
           mode: Open mode string.
           buffering: Buffering policy integer.
           encoding: Optional text encoding name.
 
       Raises:
-          IOError: Mock error.
+          IOError: Raised for `ValidOp.rst`.
 
       Returns:
-          Value returned by open.
+          Opened file stream.
       """
       if "ValidOp.rst" in str(path):
         raise IOError("mock error")
@@ -319,7 +324,7 @@ def test_generate_op_docs_ioerror(tmp_path: pathlib.Path) -> None:
 
 
 def test_generate_op_docs_empty(tmp_path: pathlib.Path) -> None:
-  """Generates op documentation empty.
+  """Verify `generate_op_docs` handles an empty operation catalog cleanly.
 
   Args:
       tmp_path: Tmp path pytest fixture.
@@ -328,13 +333,13 @@ def test_generate_op_docs_empty(tmp_path: pathlib.Path) -> None:
   def _impl(
     mock_renderer_cls: MagicMock, mock_builder_cls: MagicMock, mock_manager_cls: MagicMock, tmp_path: pathlib.Path
   ) -> None:
-    """Generates op documentation empty.
+    """Inner patched test body for empty operation catalog.
 
     Args:
-        mock_renderer_cls (mock.MagicMock): Mock argument.
-        mock_builder_cls (mock.MagicMock): Mock argument.
-        mock_manager_cls (mock.MagicMock): Mock argument.
-        tmp_path (Path): Tmp path pytest fixture.
+        mock_renderer_cls: Mock `OpPageRenderer` class.
+        mock_builder_cls: Mock `DocContextBuilder` class.
+        mock_manager_cls: Mock `SemanticsManager` class.
+        tmp_path: Tmp path pytest fixture.
     """
     mock_manager = mock.Mock()
     mock_manager_cls.return_value = mock_manager
@@ -354,17 +359,17 @@ def test_generate_op_docs_empty(tmp_path: pathlib.Path) -> None:
 
 
 def test_autogen_ops_variant_with_enum() -> None:
-  """Verify `_build_yaml_entry` handles autogen operations variant with enum as expected."""
+  """Verify `_build_yaml_entry` unwraps enum-valued variant fields."""
 
   class DummyEnum:
-    """Test double `DummyEnum` implementing `value` for autogen operations tests."""
+    """Test double `DummyEnum` implementing `value`."""
 
     @property
     def value(self) -> str:
-      """Return the `value` property from `DummyEnum`.
+      """Return underlying enum string value.
 
       Returns:
-          Resulting `str` from value.
+          Enum value string.
       """
       return "enum_val"
 
@@ -382,10 +387,20 @@ def test_write_yaml_update_item_without_operation(tmp_path: pathlib.Path) -> Non
   """Test YAML update when existing file contains an item without 'operation' key.
 
   Args:
-      tmp_path (Path): Tmp path pytest fixture.
+      tmp_path: Tmp path pytest fixture.
   """
   out_path = tmp_path / "operations.yaml"
   out_path.write_text(yaml.dump([{"foo": "bar"}, {"operation": "Op1"}]))
   _write_yaml_update(out_path, [{"operation": "Op2"}])
   loaded = yaml.safe_load(out_path.read_text())
   assert len(loaded) == 2
+
+
+def test_generate_op_docs_invalid_app() -> None:
+  """Verify `generate_op_docs` raises `ConfigurationError` when `app` lacks `srcdir`."""
+  import pytest
+
+  from ml_switcheroo.exceptions import ConfigurationError
+
+  with pytest.raises(ConfigurationError, match="srcdir"):
+    generate_op_docs("not_a_sphinx_app")

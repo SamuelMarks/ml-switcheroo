@@ -1,7 +1,6 @@
 """Unit tests for `RdnaSynthesizer` and `RdnaBackend` (`ml_switcheroo.core.compiler.backends.rdna.synthesizer`)."""
 
 import json
-import os
 import typing
 from unittest.mock import MagicMock, mock_open
 
@@ -186,15 +185,21 @@ def test_rdna_synthesizer_from_graph_macros_directives_and_fallbacks(monkeypatch
   assert isinstance(exact_out[0], RdnaComment)
   assert exact_out[0].text == "exact_hit"
 
-  # Missing `macros.json` and non-existent macro function inside `macros.json`
+  # Missing manifest and non-existent macro function inside `macros_json_path`
+  import os
+
+  from ml_switcheroo_types import Err
+
+  import ml_switcheroo.core.compiler.isa.synthesizer as isa_synth_mod
+
   with monkeypatch.context() as mp:
-    mp.setattr(os.path, "exists", lambda _p: False)
+    mp.setattr(isa_synth_mod, "load_compiler_manifest", lambda _name: Err("missing"))
     assert synth_mod.RdnaSynthesizer(semantics=None).macro_registry == {}
 
   with monkeypatch.context() as mp:
     mp.setattr(os.path, "exists", lambda _p: True)
     mp.setattr("builtins.open", mock_open(read_data=json.dumps({"dummy_op": "non_existent_func"})))
-    assert "dummy_op" not in synth_mod.RdnaSynthesizer(semantics=None).macro_registry
+    assert "dummy_op" not in synth_mod.RdnaSynthesizer(semantics=None, macros_json_path="dummy.json").macro_registry
 
 
 def test_rdna_synthesizer_to_python_and_operand_conversions() -> None:

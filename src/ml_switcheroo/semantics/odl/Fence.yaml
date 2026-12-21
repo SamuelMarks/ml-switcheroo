@@ -1,6 +1,0 @@
-operation: Fence
-variants:
-  nvidia_sass:
-    api: FENCE
-    args: {}
-std_args: []

@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.frameworks.onnx_spec` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.frameworks.onnx_spec` (v0.0.10)."""
 
 from ml_ecosystem_snapshots.frameworks._base import CanonicalSsaOpSpec
 from ml_switcheroo_ir.schema.ghost import GhostRef, SemanticTier

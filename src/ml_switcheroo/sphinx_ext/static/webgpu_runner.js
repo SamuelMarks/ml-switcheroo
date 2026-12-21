@@ -13,7 +13,7 @@ function isWebGPUAvailable() {
 }
 
 /**
- * Executes a compiled WebGPU WGSL forward compute shader on input float32 buffers.
+ * Validates and compiles a WebGPU WGSL compute shader, ensuring GPUDevice cleanup.
  *
  * @param {string} wgslCode - WGSL compute shader source code.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} inputsMeta - Input buffer descriptors.
@@ -36,6 +36,7 @@ async function runWebGPUCompute(wgslCode, inputsMeta, outputsMeta) {
         };
     }
 
+    let device = null;
     try {
         const adapter = await navigator.gpu.requestAdapter();
         if (!adapter) {
@@ -46,8 +47,20 @@ async function runWebGPUCompute(wgslCode, inputsMeta, outputsMeta) {
                 sampleValues: []
             };
         }
-        const device = await adapter.requestDevice();
-        device.createShaderModule({ code: wgslCode });
+        device = await adapter.requestDevice();
+        const shaderModule = device.createShaderModule({ code: wgslCode });
+        if (typeof shaderModule.getCompilationInfo === "function") {
+            const info = await shaderModule.getCompilationInfo();
+            const hasErrors = Array.isArray(info.messages) && info.messages.some((m) => m.type === "error");
+            if (hasErrors) {
+                return {
+                    executed: false,
+                    backend: "webgpu_shader_error",
+                    outputShapes: outputShapes,
+                    sampleValues: []
+                };
+            }
+        }
         return {
             executed: true,
             backend: "webgpu",
@@ -61,6 +74,10 @@ async function runWebGPUCompute(wgslCode, inputsMeta, outputsMeta) {
             outputShapes: outputShapes,
             sampleValues: []
         };
+    } finally {
+        if (device && typeof device.destroy === "function") {
+            device.destroy();
+        }
     }
 }
 

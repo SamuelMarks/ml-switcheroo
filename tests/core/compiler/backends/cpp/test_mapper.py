@@ -1,10 +1,11 @@
 """Unit tests for `ASTToCppMapper` (`ml_switcheroo.core.compiler.backends.cpp.mapper`)."""
 
 import ast
-import os
 
 import pytest
+from ml_switcheroo_types import Err
 
+import ml_switcheroo.core.compiler.backends.cpp.mapper as cpp_mapper_mod
 from ml_switcheroo.core.compiler.backends.cpp.cst import BinaryExpression, Identifier, MethodCall
 from ml_switcheroo.core.compiler.backends.cpp.mapper import ASTToCppMapper
 
@@ -41,8 +42,8 @@ def test_ast_to_cpp_mapper_operators_calls_and_errors(monkeypatch: pytest.Monkey
   with pytest.raises(ValueError, match="Unsupported AST node"):
     mapper.map_expression(ast.List(elts=[]))
 
-  # Missing `operators.json` initializes `op_map = {}` cleanly
+  # Missing manifest initializes `op_map = {}` cleanly
   with monkeypatch.context() as mp:
-    mp.setattr(os.path, "exists", lambda _p: False)
+    mp.setattr(cpp_mapper_mod, "load_compiler_manifest", lambda _name: Err("missing"))
     empty_mapper = ASTToCppMapper()
     assert empty_mapper.op_map == {}

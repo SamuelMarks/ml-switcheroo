@@ -250,7 +250,7 @@ def test_argument_packer_unpacker_and_type_caster_typed_models() -> None:
       "jax": FrameworkVariant(
         api="jnp.transpose",
         args={"x": "a", "dims": "axes"},
-        casts={"x": "jnp.bfloat16"},
+        type_cast_map={"x": "jnp.bfloat16"},
         output_cast="jnp.float16",
       ),
       "bare": FrameworkVariant(api="bare.permute"),
@@ -467,7 +467,7 @@ def test_typed_attribute_rewrite_handler_branches() -> None:
         "torch.pi": ("Pi", FrameworkVariant(api="jnp.pi")),
         "torch.good_macro": ("GoodMacro", FrameworkVariant(macro_template="1 + 1")),
         "torch.bad_macro": ("BadMacro", FrameworkVariant(macro_template="1 +")),
-        "torch.unsup_const": ("UnsupConst", FrameworkVariant(missing_message="nope")),
+        "torch.unsup_const": ("UnsupConst", FrameworkVariant.model_validate({"missing_message": "nope"})),
       }
       hit = variants_map.get(name)
       return (hit[0], OperationDef(operation=hit[0], variants={}), hit[1]) if hit is not None else None

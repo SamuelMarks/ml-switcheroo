@@ -1,4 +1,4 @@
-"""Compiler Backend Bridge for `ml-switcheroo-compiler` v0.0.4 Targets & `BackendAlgebraBundle`.
+"""Compiler Backend Bridge for `ml-switcheroo-compiler` v0.0.6 Targets & `BackendAlgebraBundle`.
 
 Adapts `ml_switcheroo_compiler.backends.registry.BackendRegistry` code generators
 (`WebGPUCodeGenerator`, `WasmCodeGenerator`, `WebGLCodeGenerator`, `CUDA`, `ROCm`,

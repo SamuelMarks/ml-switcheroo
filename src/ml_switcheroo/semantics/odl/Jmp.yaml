@@ -1,6 +1,0 @@
-operation: Jmp
-variants:
-  nvidia_sass:
-    api: JMP
-    args: {}
-std_args: []

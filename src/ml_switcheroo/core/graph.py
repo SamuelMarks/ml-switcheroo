@@ -403,10 +403,7 @@ class GraphExtractor(cst.CSTVisitor):
         if var_name:
           input_id = f"Input_{var_name}"
           if input_id not in self.layer_registry:
-            val_str = capture_node_source(node.value)
-            self.layer_registry[input_id] = LogicalNode(
-              input_id, "Input", attributes={"name": var_name, "value": val_str}
-            )
+            self.layer_registry[input_id] = LogicalNode(input_id, "Input", attributes={"name": var_name})
             self._attach_stmt_trivia(self.layer_registry[input_id])
             self.provenance[var_name] = input_id
             self.node_map[input_id] = node

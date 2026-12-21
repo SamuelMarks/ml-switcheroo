@@ -1,7 +1,0 @@
-operation: VAddLshlU32
-variants:
-  rdna:
-    api: v_add_lshl_u32
-    description: Auto-mapped instruction V_ADD_LSHL_U32
-    args: {}
-std_args: []

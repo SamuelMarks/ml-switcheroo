@@ -39,12 +39,11 @@ class StructuredFormatter:
     indent_size: The number of spaces per indentation level.
   """
 
-  def __init__(self, indent_size: int = 2):
+  def __init__(self, indent_size: int = 2) -> None:
     """Initialize the structured formatter with a custom indentation size.
 
     Args:
-        indent_size: The number of spaces representing a single level of
-        indentation. Defaults to 2.
+        indent_size: The number of spaces representing a single level of indentation. Defaults to 2.
     """
     self.lines: list[str] = []
     self.indent_size = indent_size
@@ -67,8 +66,7 @@ class StructuredFormatter:
 
     Args:
         text: The multi-line block of text to add.
-        indent_level: The level of indentation to apply to all lines in the block.
-        Defaults to 0.
+        indent_level: The level of indentation to apply to all lines in the block. Defaults to 0.
     """
     for line in text.splitlines():
       self.add_line(line, indent_level)

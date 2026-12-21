@@ -36,6 +36,83 @@ ON_DEVICE_WHEEL_PACKAGES: tuple[str, ...] = (
   "zero_zoo",
 )
 
+MERMAID_VERSION: typing.Final[str] = "12.4.1"
+MERMAID_CDN_URL: typing.Final[str] = f"https://cdn.jsdelivr.net/npm/mermaid@{MERMAID_VERSION}/dist/mermaid.min.js"
+MERMAID_BUNDLE_FILENAME: typing.Final[str] = "mermaid.min.js"
+
+_JISON_UNREACHABLE_BREAK_RE: typing.Final[re.Pattern[str]] = re.compile(
+  r"(case \d+:(?:let [A-Za-z0-9_$]+=/[^/]+/[gimsuy]*;|if\([^;{}]+?\)return;)?return [^;{}]+?);break;(?=case \d+:|default:|\})"
+)
+_ESBUILD_UNREACHABLE_VAR_RE: typing.Final[re.Pattern[str]] = re.compile(
+  r"(\{return [^{};\"'`]+?);var [A-Za-z_$][A-Za-z0-9_$]*(?=\})"
+)
+_CHEVROTAIN_UNREACHABLE_EVAL_RE: typing.Final[re.Pattern[str]] = re.compile(
+  r"(return [^;{}]+?);\(0,eval\)\([A-Za-z_$][A-Za-z0-9_$]*\)(?=\})"
+)
+
+
+def sanitize_mermaid_bundle(js_source: str) -> str:
+  """Strip unreachable Jison ``break;``, hoisted ``var``, and Chevrotain ``(0,eval)`` tokens after ``return``.
+
+  Firefox's SpiderMonkey parser emits ``unreachable code after return statement`` warnings
+  on Jison-generated ``case N: return ...; break;`` lexer arms, esbuild UMD wrapper
+  ``{return ...; var x}`` blocks, and Chevrotain ``toFastProperties`` ``return ..., t; (0,eval)(t)}``
+  blocks. Removing those dead post-return statements preserves identical runtime semantics
+  while eliminating browser console warnings.
+
+  Args:
+      js_source: Raw ``mermaid.min.js`` JavaScript bundle text.
+
+  Returns:
+      Sanitized JavaScript bundle text with post-return dead statements removed.
+  """
+  without_breaks = _JISON_UNREACHABLE_BREAK_RE.sub(r"\1;", js_source)
+  without_vars = _ESBUILD_UNREACHABLE_VAR_RE.sub(r"\1", without_breaks)
+  return _CHEVROTAIN_UNREACHABLE_EVAL_RE.sub(r"\1", without_vars)
+
+
+def stage_mermaid_bundle(root_dir: Path, static_dst: Path, allow_download: bool = False) -> bool:
+  """Stage a sanitized local ``mermaid.min.js`` bundle into ``static_dst``.
+
+  Args:
+      root_dir: Project root directory containing ``docs/_static``.
+      static_dst: Destination ``_static`` directory.
+      allow_download: Whether to download ``MERMAID_CDN_URL`` when not yet cached locally.
+
+  Returns:
+      True when a sanitized ``mermaid.min.js`` exists in ``static_dst``, otherwise False.
+  """
+  static_dst.mkdir(exist_ok=True, parents=True)
+  target_path = static_dst / MERMAID_BUNDLE_FILENAME
+  if target_path.exists():
+    existing = target_path.read_text(encoding="utf-8")
+    sanitized = sanitize_mermaid_bundle(existing)
+    if sanitized != existing:
+      target_path.write_text(sanitized, encoding="utf-8")
+    return True
+
+  cache_path = root_dir / "docs" / "_static" / MERMAID_BUNDLE_FILENAME
+  if cache_path.exists():
+    sanitized_cache = sanitize_mermaid_bundle(cache_path.read_text(encoding="utf-8"))
+    target_path.write_text(sanitized_cache, encoding="utf-8")
+    return True
+
+  if not allow_download:
+    return False
+
+  import urllib.request
+
+  print(f"Downloading {MERMAID_CDN_URL} for local Mermaid rendering...")
+  try:
+    req = urllib.request.Request(MERMAID_CDN_URL, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req) as resp:
+      raw_js = resp.read().decode("utf-8")
+    target_path.write_text(sanitize_mermaid_bundle(raw_js), encoding="utf-8")
+    return True
+  except (OSError, ValueError, TypeError, RuntimeError) as exc:
+    print(f"Warning: Failed to download {MERMAID_CDN_URL}: {exc}")
+    return False
+
 
 class _SphinxConfigProtocol(typing.Protocol):
   """Protocol for Sphinx config object exposing `html_static_path`.
@@ -446,6 +523,8 @@ def _rewrite_requirement_line(line: str, root_dir: Path, static_dst: Path) -> st
   pkg = pkg_raw.strip()
   url_or_spec = url_raw.strip().split(";")[0].strip()
   if "git+" in url_or_spec:
+    if _normalize_pkg_key(pkg) == "griffe":
+      return "griffe"
     return None
 
   local_wheel = find_local_wheel(root_dir, pkg)
@@ -500,4 +579,5 @@ def copy_wheel_and_reqs(app: SphinxAppUnion, exception: Exception | None) -> Non
       main_wheel_name = latest.name
       _copy_if_newer(latest, static_dst / latest.name)
 
+  stage_mermaid_bundle(root_dir, static_dst, allow_download=False)
   bundle_on_device_wheels(root_dir, static_dst, main_wheel_name)

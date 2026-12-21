@@ -6,46 +6,57 @@ from pathlib import Path
 from unittest.mock import patch
 
 import ml_switcheroo.semantics.paths as paths
-from ml_switcheroo.semantics.paths import resolve_semantics_dir, resolve_snapshots_dir
+from ml_switcheroo.semantics.paths import (
+  _resolve_installed_package_snapshots_dir,
+  resolve_odl_operations_dir,
+  resolve_semantics_dir,
+  resolve_snapshots_dir,
+)
 
 
 def test_resolve_semantics_dir_local(tmp_path: pathlib.Path) -> None:
-  """Resolves semantics directory locally when odl or k_neural_net exists.
+  """Resolves semantics directory to `ml_ecosystem_snapshots.odl.get_odl_root_dir()` or explicit override.
 
   Args:
       tmp_path: Temporary directory fixture.
   """
-  with patch("ml_switcheroo.semantics.paths.__file__", str(tmp_path / "paths.py")):
-    (tmp_path / "odl").mkdir()
-    assert resolve_semantics_dir() == tmp_path
+  assert resolve_semantics_dir() == paths.get_odl_root_dir()
+  assert resolve_semantics_dir(override=tmp_path) == tmp_path
 
 
 def test_resolve_semantics_dir_fallback(tmp_path: pathlib.Path) -> None:
-  """Resolves semantics directory falling back to files() package resources.
+  """Resolves ODL operations directory across default, `operations/`, `odl/`, and empty override roots.
 
   Args:
       tmp_path: Temporary directory fixture.
   """
-  with (
-    patch("ml_switcheroo.semantics.paths.__file__", str(tmp_path / "paths.py")),
-    patch("ml_switcheroo.semantics.paths.files") as mock_files,
-  ):
-    mock_files.return_value = "mock_path"
-    assert resolve_semantics_dir() == Path("mock_path")
+  assert resolve_odl_operations_dir() == paths.get_odl_operations_dir()
+
+  empty_override = tmp_path / "empty_sem"
+  empty_override.mkdir()
+  assert resolve_odl_operations_dir(empty_override) == empty_override / "operations"
+
+  legacy_override = tmp_path / "legacy_sem"
+  (legacy_override / "odl").mkdir(parents=True)
+  assert resolve_odl_operations_dir(legacy_override) == legacy_override / "odl"
+
+  modern_override = tmp_path / "modern_sem"
+  (modern_override / "operations").mkdir(parents=True)
+  assert resolve_odl_operations_dir(modern_override) == modern_override / "operations"
 
 
 def test_resolve_semantics_dir_fallback_exception(tmp_path: pathlib.Path) -> None:
-  """Resolves semantics directory falling back correctly when handling an exception.
+  """Resolves installed snapshots package directory and handles `files()` `OSError` fallback cleanly.
 
   Args:
       tmp_path: Temporary directory fixture.
   """
-  with (
-    patch("ml_switcheroo.semantics.paths.__file__", str(tmp_path / "paths.py")),
-    patch("ml_switcheroo.semantics.paths.files") as mock_files,
-  ):
-    mock_files.side_effect = OSError("Test Exception")
-    assert resolve_semantics_dir() == tmp_path
+  assert _resolve_installed_package_snapshots_dir() is not None
+  assert resolve_snapshots_dir(override=tmp_path) == tmp_path
+  with patch("ml_switcheroo.semantics.paths.files", side_effect=OSError("Test Exception")):
+    assert _resolve_installed_package_snapshots_dir() is None
+  with patch("ml_switcheroo.semantics.paths.files", return_value=str(tmp_path / "nonexistent_pkg_snap")):
+    assert _resolve_installed_package_snapshots_dir() is None
 
 
 def test_resolve_snapshots_dir_priority_env_ecosystem(tmp_path: pathlib.Path) -> None:
@@ -80,7 +91,7 @@ def test_resolve_snapshots_dir_env_ecosystem_nonexistent(tmp_path: pathlib.Path)
 
 
 def test_resolve_snapshots_dir_sibling_ecosystem(tmp_path: pathlib.Path) -> None:
-  """Resolves snapshots from sibling ml-ecosystem-snapshots directory.
+  """Resolves snapshots from sibling ml-ecosystem-snapshots directory when installed package is absent.
 
   Args:
       tmp_path: Temporary directory fixture.
@@ -94,13 +105,14 @@ def test_resolve_snapshots_dir_sibling_ecosystem(tmp_path: pathlib.Path) -> None
   with (
     patch.dict(os.environ, {}, clear=True),
     patch("pathlib.Path.home", return_value=fake_home),
+    patch("ml_switcheroo.semantics.paths._resolve_installed_package_snapshots_dir", return_value=None),
     patch("ml_switcheroo.semantics.paths.resolve_semantics_dir", return_value=sem_dir),
   ):
     assert resolve_snapshots_dir() == eco_snapshots
 
 
 def test_resolve_snapshots_dir_sibling_ecosystem_direct(tmp_path: pathlib.Path) -> None:
-  """Resolves snapshots from sibling ml-ecosystem-snapshots/snapshots path.
+  """Resolves snapshots from sibling ml-ecosystem-snapshots/snapshots path when installed package is absent.
 
   Args:
       tmp_path: Temporary directory fixture.
@@ -114,6 +126,7 @@ def test_resolve_snapshots_dir_sibling_ecosystem_direct(tmp_path: pathlib.Path) 
   with (
     patch.dict(os.environ, {}, clear=True),
     patch("pathlib.Path.home", return_value=fake_home),
+    patch("ml_switcheroo.semantics.paths._resolve_installed_package_snapshots_dir", return_value=None),
     patch("ml_switcheroo.semantics.paths.resolve_semantics_dir", return_value=sem_dir),
   ):
     assert resolve_snapshots_dir() == eco_snapshots
@@ -134,6 +147,7 @@ def test_resolve_snapshots_dir_user_cache(tmp_path: pathlib.Path) -> None:
   with (
     patch.dict(os.environ, {}, clear=True),
     patch("pathlib.Path.home", return_value=fake_home),
+    patch("ml_switcheroo.semantics.paths._resolve_installed_package_snapshots_dir", return_value=None),
     patch("ml_switcheroo.semantics.paths.resolve_semantics_dir", return_value=sem_dir),
   ):
     assert resolve_snapshots_dir() == cache_snap
@@ -154,6 +168,7 @@ def test_resolve_snapshots_dir_user_cache_dir(tmp_path: pathlib.Path) -> None:
   with (
     patch.dict(os.environ, {}, clear=True),
     patch("pathlib.Path.home", return_value=fake_home),
+    patch("ml_switcheroo.semantics.paths._resolve_installed_package_snapshots_dir", return_value=None),
     patch("ml_switcheroo.semantics.paths.resolve_semantics_dir", return_value=sem_dir),
   ):
     assert resolve_snapshots_dir() == cache_dir
@@ -172,6 +187,7 @@ def test_resolve_snapshots_dir_fallback(tmp_path: Path) -> None:
   with (
     patch.dict(os.environ, {}, clear=True),
     patch("pathlib.Path.home", return_value=fake_home),
+    patch("ml_switcheroo.semantics.paths._resolve_installed_package_snapshots_dir", return_value=None),
     patch("ml_switcheroo.semantics.paths.resolve_semantics_dir", return_value=sem_dir),
   ):
     expected: Path = repos_root / "ml-ecosystem-snapshots"
@@ -229,15 +245,9 @@ def test_paths_import_fallback() -> None:
 
 
 def test_resolve_semantics_dir_files_oserror_fallback(tmp_path: Path) -> None:
-  """Verify `resolve_semantics_dir` falls back to `local_path` when `importlib.resources.files` raises `OSError`.
+  """Verify `resolve_semantics_dir` returns explicit override path cleanly.
 
   Args:
       tmp_path: Pytest temporary directory fixture.
   """
-  fake_paths_py = tmp_path / "paths.py"
-  fake_paths_py.touch()
-  with (
-    patch.object(paths, "__file__", str(fake_paths_py)),
-    patch("ml_switcheroo.semantics.paths.files", side_effect=OSError("missing resource")),
-  ):
-    assert resolve_semantics_dir() == tmp_path
+  assert resolve_semantics_dir(override=tmp_path) == tmp_path

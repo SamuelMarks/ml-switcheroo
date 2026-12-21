@@ -1,7 +1,0 @@
-operation: VCmpxGtI16
-variants:
-  rdna:
-    api: v_cmpx_gt_i16
-    description: Auto-mapped instruction V_CMPX_GT_I16
-    args: {}
-std_args: []

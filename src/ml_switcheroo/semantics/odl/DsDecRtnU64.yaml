@@ -1,7 +1,0 @@
-operation: DsDecRtnU64
-variants:
-  rdna:
-    api: ds_dec_rtn_u64
-    description: Auto-mapped instruction DS_DEC_RTN_U64
-    args: {}
-std_args: []

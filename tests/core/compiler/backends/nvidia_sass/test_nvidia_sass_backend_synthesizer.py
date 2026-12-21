@@ -100,32 +100,28 @@ def test_register_allocator_liveness() -> None:
 
 
 def test_synthesizer_init(tmp_path: Path) -> None:
-  """Verify `SemanticsManager` emits `Conv2d` for synthesizer init.
+  """Verify `NvidiaSassSynthesizer` loads override `macros_json_path` and handles missing manifests.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
-  # test reading macros.json
+  from ml_switcheroo_types import Err
+
   macros_json: Path = tmp_path / "macros.json"
   macros_json.write_text('{"Conv2d": "expand_conv2d", "UnknownOp": "expand_unknown"}')
 
   sem: SemanticsManager = SemanticsManager()
+  synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem, macros_json_path=str(macros_json))
+  assert "Conv2d" in synth.macro_registry
+  assert "UnknownOp" not in synth.macro_registry
 
-  with (
-    patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.dirname", return_value=str(tmp_path)),
-    patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.exists", return_value=True),
-  ):
-    synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem)
-    assert "Conv2d" in synth.macro_registry
-    assert "UnknownOp" not in synth.macro_registry
-
-  with patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.exists", return_value=False):
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.load_compiler_manifest", return_value=Err("missing")):
     synth2: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem)
     assert "Conv2d" not in synth2.macro_registry
 
 
 def test_synthesizer_init_yaml(tmp_path: Path) -> None:
-  """Tests synthesizer initialization when macros.yaml is present.
+  """Tests synthesizer initialization when `macros_yaml_path` is provided.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
@@ -134,25 +130,23 @@ def test_synthesizer_init_yaml(tmp_path: Path) -> None:
   macros_yaml.write_text("Conv2d: expand_conv2d\nUnknownOp: expand_unknown\n")
 
   sem: SemanticsManager = SemanticsManager()
-  with patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.dirname", return_value=str(tmp_path)):
-    synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem)
-    assert "Conv2d" in synth.macro_registry
-    assert "UnknownOp" not in synth.macro_registry
+  synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem, macros_yaml_path=str(macros_yaml))
+  assert "Conv2d" in synth.macro_registry
+  assert "UnknownOp" not in synth.macro_registry
 
 
 def test_synthesizer_init_filenotfound(tmp_path: Path) -> None:
-  """Tests synthesizer initialization when files exist in os.path.exists check but fail on open.
+  """Tests synthesizer initialization when override paths fail on open.
 
   Args:
       tmp_path: Pytest temporary directory path fixture.
   """
   sem: SemanticsManager = SemanticsManager()
-  with (
-    patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.dirname", return_value=str(tmp_path)),
-    patch("ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer.os.path.exists", return_value=True),
-  ):
-    synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem)
+  with patch("ml_switcheroo.core.compiler.isa.synthesizer.os.path.exists", return_value=True):
+    synth: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem, macros_yaml_path=str(tmp_path / "missing.yaml"))
     assert synth.macro_registry == {}
+    synth_json: NvidiaSassSynthesizer = NvidiaSassSynthesizer(sem, macros_json_path=str(tmp_path / "missing.json"))
+    assert synth_json.macro_registry == {}
 
 
 def test_synthesizer_from_graph() -> None:

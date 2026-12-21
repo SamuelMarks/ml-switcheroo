@@ -1,7 +1,0 @@
-operation: SCmovkI32
-variants:
-  rdna:
-    api: s_cmovk_i32
-    description: Auto-mapped instruction S_CMOVK_I32
-    args: {}
-std_args: []

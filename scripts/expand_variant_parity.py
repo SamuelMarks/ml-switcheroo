@@ -13,6 +13,8 @@ import typing
 from pathlib import Path
 
 import yaml
+from ml_ecosystem_snapshots.odl import get_odl_root_dir, load_all_odl_operations
+from ml_switcheroo_types import Ok
 from pydantic import JsonValue
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -25,25 +27,42 @@ from scripts.snapshots.loader import load_snapshots_multi
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+def _read_raw_odl_catalog(semantics_dir: Path | None = None) -> dict[str, dict[str, JsonValue]]:
+  """Load raw ODL operation dictionaries from a custom `odl.json` directory or `ml_ecosystem_snapshots.odl`.
+
+  Args:
+      semantics_dir: Optional directory containing a custom `odl.json` file.
+
+  Returns:
+      Dictionary mapping canonical operation keys to raw ODL dictionaries.
+  """
+  if semantics_dir is not None and (semantics_dir / "odl.json").exists():
+    with open(semantics_dir / "odl.json", "r", encoding="utf-8") as f:
+      loaded: dict[str, dict[str, JsonValue]] = json.load(f)
+    return loaded
+  ops_res = load_all_odl_operations()
+  if isinstance(ops_res, Ok):
+    return {
+      op_key: op_model.model_dump(mode="json", by_alias=True, exclude_none=True)
+      for op_key, op_model in ops_res.value.items()
+    }
+  return {}
+
+
 def _load_odl_catalog_maps(
   semantics_dir: Path | None = None,
 ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
-  """Builds ISA and high-level framework variant maps dynamically from `odl.json`.
+  """Builds ISA and high-level framework variant maps dynamically from `ml_ecosystem_snapshots.odl` or `odl.json`.
 
   Args:
-      semantics_dir: Optional path to the `src/ml_switcheroo/semantics` directory.
+      semantics_dir: Optional path to a custom directory containing `odl.json`.
 
   Returns:
       A tuple of `(isa_map, math_map)` keyed by canonical operation name.
   """
-  sem_dir = semantics_dir or (REPO_ROOT / "src" / "ml_switcheroo" / "semantics")
-
   isa_map: dict[str, dict[str, str]] = {}
   math_map: dict[str, dict[str, str]] = {}
-
-  odl_json_path = sem_dir / "odl.json"
-  with open(odl_json_path, "r", encoding="utf-8") as f:
-    catalog: dict[str, dict[str, JsonValue]] = json.load(f)
+  catalog = _read_raw_odl_catalog(semantics_dir)
 
   for op_key, op_def in catalog.items():
     raw_variants = op_def.get("variants", {})
@@ -291,7 +310,7 @@ def main(args: typing.Sequence[str] | None = None) -> int:
   parser.add_argument(
     "--odl-dir",
     type=Path,
-    default=Path("src/ml_switcheroo/semantics/odl"),
+    default=get_odl_root_dir() / "operations",
     help="Path to ODL YAML files",
   )
   parser.add_argument(

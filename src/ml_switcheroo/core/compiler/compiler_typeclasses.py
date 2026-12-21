@@ -1,6 +1,6 @@
-"""Haskell-Inspired Typeclass Conformance Layer for `ml-switcheroo-compiler` v0.0.4.
+"""Haskell-Inspired Typeclass Conformance Layer for `ml-switcheroo-compiler` v0.0.6.
 
-Conforms `ml_switcheroo_compiler` v0.0.4 algebraic witnesses, capability protocols,
+Conforms `ml_switcheroo_compiler` v0.0.6 algebraic witnesses, capability protocols,
 phase-indexed Kleisli passes (`Result[CompilerDomainError, ProvenGraph[Phase]]`),
 cumulative phantom proofs (`AcyclicSortedPhase -> AcyclicAndSchemaPhase ->
 AcyclicSchemaShardingPhase -> FullyVerifiedPhase`), `PyTreeNodeTypeclass` container
@@ -469,12 +469,12 @@ class ConformedTypedPass(typing.Generic[_P1, _P2, _E]):
 def conform_typed_compiler_pass(
   compiler_pass: TypedCompilerPass[_P1, _P2],
 ) -> ConformedTypedPass[_P1, _P2, SwitcherooDomainError]:
-  """Lift a v0.0.4 ``TypedCompilerPass[_P1, _P2]`` directly into ``ConformedTypedPass[..., SwitcherooDomainError]``.
+  """Lift a v0.0.6 ``TypedCompilerPass[_P1, _P2]`` directly into ``ConformedTypedPass[..., SwitcherooDomainError]``.
 
   Wraps ``Err(CompilerDomainError)`` losslessly into ``CompilerDomainFault`` with zero stringification.
 
   Args:
-      compiler_pass: ``ml_switcheroo_compiler`` v0.0.4 pass returning ``Result[CompilerDomainError, ProvenGraph[_P2]]``.
+      compiler_pass: ``ml_switcheroo_compiler`` v0.0.6 pass returning ``Result[CompilerDomainError, ProvenGraph[_P2]]``.
 
   Returns:
       ``ConformedTypedPass[_P1, _P2, SwitcherooDomainError]`` operating over normal-form ``ProvenGraph`` witnesses.
@@ -505,7 +505,7 @@ def lift_endo_to_typed_compiler_pass(
   name: PassName | str,
   endo: Endo[LogicalGraph],
 ) -> TypedCompilerPass[_P1, _P1]:
-  """Lift a pure ``Endo[LogicalGraph]`` into an ``ml_switcheroo_compiler`` v0.0.4 ``TypedCompilerPass[_P1, _P1]``.
+  """Lift a pure ``Endo[LogicalGraph]`` into an ``ml_switcheroo_compiler`` v0.0.6 ``TypedCompilerPass[_P1, _P1]``.
 
   Args:
       name: Pass identifier string or ``PassName``.
@@ -860,7 +860,7 @@ class ConformedBackendWitness:
     self,
     spatial_layout: SpatialLayout = SpatialLayout.NCHW,
   ) -> BackendAlgebraBundle[OnDeviceTraceTensor, str, str]:
-    """Project this witness into a ``v0.0.4`` ``BackendAlgebraBundle`` over ``OnDeviceTraceTensor``.
+    """Project this witness into a ``v0.0.6`` ``BackendAlgebraBundle`` over ``OnDeviceTraceTensor``.
 
     Args:
         spatial_layout: Canonical spatial layout of the backend (default: ``SpatialLayout.NCHW``).

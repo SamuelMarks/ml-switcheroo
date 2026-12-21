@@ -1,7 +1,0 @@
-operation: VMullitF32
-variants:
-  rdna:
-    api: v_mullit_f32
-    description: Auto-mapped instruction V_MULLIT_F32
-    args: {}
-std_args: []

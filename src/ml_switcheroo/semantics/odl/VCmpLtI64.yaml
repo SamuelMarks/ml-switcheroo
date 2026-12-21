@@ -1,7 +1,0 @@
-operation: VCmpLtI64
-variants:
-  rdna:
-    api: v_cmp_lt_i64
-    description: Auto-mapped instruction V_CMP_LT_I64
-    args: {}
-std_args: []

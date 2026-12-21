@@ -1,9 +1,0 @@
-operation: ConvertPaddingsToMask
-variants:
-  paxml:
-    api: praxis.layers.convert_paddings_to_mask
-    dispatch_rules: []
-    pack_as: Tuple
-    required_imports: []
-    args: {}
-std_args: []

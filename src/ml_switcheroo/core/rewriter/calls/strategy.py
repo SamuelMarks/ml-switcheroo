@@ -60,7 +60,10 @@ def _extract_std_arg_names(details: OperationDetailsSpec) -> list[str]:
       Ordered list of standard argument name strings.
   """
   if isinstance(details, OperationDef):
-    return [param.name if isinstance(param, ParameterDef) else param for param in details.std_args]
+    return [
+      param.name if isinstance(param, ParameterDef) else (param[0] if isinstance(param, tuple) else param)
+      for param in details.std_args
+    ]
 
   raw_std_args = details.get("std_args", [])
   std_arg_seq = raw_std_args if isinstance(raw_std_args, list) else []
@@ -93,7 +96,12 @@ def _resolve_variant_and_mapping(
   if isinstance(mapping, FrameworkVariant):
     return mapping.rewrite, mapping
 
-  validated = FrameworkVariant.model_validate(dict(mapping))
+  raw_dict = dict(mapping)
+  if "dispatch_rules" in raw_dict and "rules" not in raw_dict and raw_dict["dispatch_rules"] is not None:
+    raw_dict["rules"] = raw_dict.pop("dispatch_rules")
+  if "casts" in raw_dict and "type_cast_map" not in raw_dict and raw_dict["casts"] is not None:
+    raw_dict["type_cast_map"] = raw_dict.pop("casts")
+  validated = FrameworkVariant.model_validate(raw_dict)
   return validated.rewrite, validated
 
 
@@ -378,12 +386,14 @@ def execute_strategy(
 
     case SubgraphMacroRewrite() as subgraph_rw:
       rewriter._report_failure(
-        f"Subgraph macro '{abstract_id}' ({len(subgraph_rw.graph_nodes)} nodes) requires graph-level lowering."
+        f"Subgraph macro '{abstract_id}' ({len(subgraph_rw.nodes)} nodes) requires graph-level lowering."
       )
       return updated
 
     case UnsupportedRewrite() as unsup_rw:
-      _report_missing_target_api(rewriter, caps, unsup_rw.missing_message, abstract_id)
+      extra_msg = (resolved_variant.model_extra or {}).get("missing_message")
+      reason = unsup_rw.reason if unsup_rw.reason is not None else (extra_msg if isinstance(extra_msg, str) else None)
+      _report_missing_target_api(rewriter, caps, reason, abstract_id)
       return updated
 
     case DirectCallRewrite() as direct_rw:

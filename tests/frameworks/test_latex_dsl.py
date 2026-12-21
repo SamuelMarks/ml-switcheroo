@@ -53,6 +53,11 @@ def test_latex_dsl_create_parser_and_properties() -> None:
   assert "tier2_neural" in examples
   assert "tier3_extras" in examples
 
+  elem_specs = adapter.get_element_specs()
+  assert len(elem_specs) >= 110
+  adapter._snapshot_data = None
+  assert adapter.get_element_specs() == {}
+
 
 def test_latex_dsl_definitions_branches() -> None:
   """Verify `LatexDSLAdapter.definitions` both when pre-populated and when empty."""

@@ -193,7 +193,7 @@ def test_applicative_validation_accumulators() -> None:
     {
       "BadOp1": {"op_type": "not_an_op_type", "variants": {}},
       "GoodOp": {"std_args": ["x"], "variants": {}},
-      "BadOp2": {"verification_mode": "not_a_mode", "variants": {}},
+      "BadOp2": {"std_args": 123, "variants": {}},
     }
   )
   assert isinstance(invalid_cat, Invalid)

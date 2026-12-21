@@ -96,21 +96,36 @@ class ArrayApiSpecImporter:
       raw_p_annot = p.get("annotation")
       p_annot = str(raw_p_annot) if isinstance(raw_p_annot, str) and raw_p_annot else "Any"
 
-      if p_kind == "POSITIONAL_ONLY":
-        posonly_args.append(p_name)
-      elif p_kind == "KEYWORD_ONLY":
-        kwonly_args.append(p_name)
-      if p_kind not in ("VAR_POSITIONAL", "VAR_KEYWORD"):
-        std_args.append((p_name, p_annot))
+      split_names = [part.strip() for part in p_name.split(",") if part.strip()] if "," in p_name else [p_name]
+      for single_name in split_names:
+        if p_kind == "POSITIONAL_ONLY":
+          posonly_args.append(single_name)
+        elif p_kind == "KEYWORD_ONLY":
+          kwonly_args.append(single_name)
+        if p_kind not in ("VAR_POSITIONAL", "VAR_KEYWORD"):
+          std_args.append((single_name, p_annot))
 
     return std_args, posonly_args, kwonly_args
+
+  @staticmethod
+  def _resolve_default_snapshot_path() -> Path:
+    """Resolve the newest ``array_api_v*.json`` snapshot path from ``resolve_snapshots_dir()``.
+
+    Returns:
+        Path to the latest ``array_api_v*.json`` file, or ``array_api_v2025.12.json`` fallback path.
+    """
+    snaps_dir = resolve_snapshots_dir()
+    candidates = sorted(snaps_dir.glob("array_api_v*.json")) if snaps_dir.is_dir() else []
+    if candidates:
+      return candidates[-1]
+    return snaps_dir / "array_api_v2025.12.json"
 
   def parse_snapshot(self, snapshot_path: Path | None = None) -> dict[str, ArrayApiOpDef]:
     """Parse Array API specifications from a serialized snapshot JSON.
 
     Args:
         snapshot_path: Optional path to the snapshot JSON file. If omitted,
-            resolves ``array_api_v2024.12.json`` via ``resolve_snapshots_dir()``.
+            resolves the latest ``array_api_v*.json`` (``array_api_v2025.12.json``) via ``resolve_snapshots_dir()``.
 
     Returns:
         Dict mapping function names to semantic definitions.
@@ -120,7 +135,7 @@ class ArrayApiSpecImporter:
         SnapshotLoadError: If the snapshot JSON is corrupt, not a dictionary, or has malformed params.
     """
     if snapshot_path is None:
-      snapshot_path = resolve_snapshots_dir() / "array_api_v2024.12.json"
+      snapshot_path = self._resolve_default_snapshot_path()
 
     if not snapshot_path.exists():
       raise FileNotFoundError(f"Snapshot not found: {snapshot_path}")
@@ -138,7 +153,7 @@ class ArrayApiSpecImporter:
       raw_api_path = entry.get("api_path", "")
       api_path = str(raw_api_path) if isinstance(raw_api_path, str) else ""
       raw_name = entry.get("name")
-      name = str(raw_name) if isinstance(raw_name, str) and raw_name else (api_path.split(".")[-1] if api_path else "")
+      name = api_path.split(".")[-1] if api_path else (str(raw_name) if isinstance(raw_name, str) and raw_name else "")
       if not name or name.startswith("_"):
         continue
 

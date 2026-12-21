@@ -76,8 +76,11 @@ __frameworks__:
   assert result.frameworks is not None
   assert "test_fw" in result.frameworks
 
+  balanced_ok = validate_yaml_schema("SomeOp:\n  description: text with [balanced] {brackets}\n  variants: {}\n")
+  assert isinstance(balanced_ok, SemanticsFile)
+
   with pytest.raises(ValueError, match="Invalid YAML content"):
     validate_yaml_schema("broken: [unclosed")
 
   with pytest.raises(ValueError, match="Schema validation failed"):
-    validate_yaml_schema("__frameworks__: [not, a, dict]")
+    validate_yaml_schema("__frameworks__:\n  - not_a_dict\n")

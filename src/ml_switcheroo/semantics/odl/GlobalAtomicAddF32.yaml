@@ -1,7 +1,0 @@
-operation: GlobalAtomicAddF32
-variants:
-  rdna:
-    api: global_atomic_add_f32
-    description: Auto-mapped instruction GLOBAL_ATOMIC_ADD_F32
-    args: {}
-std_args: []

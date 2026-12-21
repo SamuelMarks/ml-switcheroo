@@ -1,7 +1,0 @@
-operation: VBfeU32
-variants:
-  rdna:
-    api: v_bfe_u32
-    description: Auto-mapped instruction V_BFE_U32
-    args: {}
-std_args: []

@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.serialization.ir_format` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.serialization.ir_format` (v0.0.6)."""
 
 from ml_switcheroo_ir import AcyclicSortedPhase, Codec, CodecError, LogicalGraph, ProvenGraph, Result
 

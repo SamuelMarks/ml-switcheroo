@@ -30,12 +30,9 @@ def test_math_ops_sass_variants() -> None:
 
 def test_no_dummy_instructions_in_nvidia_sass() -> None:
   """Verifies that no DUMMY instructions exist in the NVIDIA SASS ISA."""
-  import json
-  import os
+  from ml_switcheroo.core.compiler.isa import load_nvidia_sass_isa_catalog
 
-  path = os.path.join(os.path.dirname(__file__), "../../src/ml_switcheroo/semantics/nvidia_sass_isa.json")
-  with open(path, "r") as f:
-    data = json.load(f)
+  data = load_nvidia_sass_isa_catalog()
   for k in data:
     assert not k.startswith("DUMMY_NVIDIA_SASS_INST"), f"Found dummy instruction: {k}"
   assert "FFMA" in data

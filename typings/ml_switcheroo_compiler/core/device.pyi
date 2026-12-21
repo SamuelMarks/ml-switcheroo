@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_switcheroo_compiler.core.device` (v0.0.4)."""
+"""Strict type stubs for `ml_switcheroo_compiler.core.device` (v0.0.6)."""
 
 import enum
 from types import TracebackType

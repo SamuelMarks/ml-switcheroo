@@ -4,7 +4,8 @@
  * Capabilities:
  * - Pyodide Engine Management (WASM) + `wheels.json` (`zero-*` & `ml-switcheroo-compiler` installation).
  * - On-Device Forward & Backward Pass execution (Pyodide `zero-*`, WebGPU WGSL, and WASM SIMD).
- * - CodeMirror Editor sync, Trace Graph Visualization, Weight Script Generation, TikZ/HTML rendering, and Time Travel.
+ * - Accessible CodeMirror Editors (WCAG 2.1.2 `Esc` + `Ctrl+M` Tab-escape), WAI-ARIA Output Tabs,
+ *   Trace Graph Visualization, Weight Script Generation, sandboxed HTML/TikZ rendering, and Time Travel.
  */
 
 // Global State
@@ -14,9 +15,12 @@ let tgtEditor = null;
 let weightEditor = null;
 let EXAMPLES = {};
 let FW_TIERS = {};
+let HIERARCHY = {};
 let tikzLoaded = false;
 let timeTravel = null;
 let latestRuntimeTrace = null;
+let tabMovesFocusPersistently = false;
+let escapeUnlockedTabOnce = false;
 
 const DEFAULT_TIKZJAX_URL = "https://tikzjax.com/v1/tikzjax.js";
 
@@ -72,7 +76,9 @@ set_console(process_log)
 response = {}
 
 try:
-    semantics = SemanticsManager()
+    if "GLOBAL_SEMANTICS" not in globals():
+        GLOBAL_SEMANTICS = SemanticsManager()
+    semantics = GLOBAL_SEMANTICS
     payload = BridgePayload.model_validate_json(js_bridge_payload_json)
 
     src_flavour = payload.src_flavour if payload.src_flavour else None
@@ -81,9 +87,9 @@ try:
     real_source = src_flavour if src_flavour else payload.src_fw
     real_target = tgt_flavour if tgt_flavour else payload.tgt_fw
 
-    raw_mode = payload.conversion_mode or 'preserve_trivia'
-    raw_opt_level = payload.opt_level or 'O2'
-    opt_graph = (raw_mode == 'optimized') or payload.enable_graph_opt
+    raw_mode = payload.conversion_mode or "preserve_trivia"
+    raw_opt_level = payload.opt_level or "O2"
+    opt_graph = (raw_mode == "optimized") or payload.enable_graph_opt
 
     config = RuntimeConfig(
         source_framework=payload.src_fw,
@@ -97,11 +103,11 @@ try:
         enable_import_fixer=payload.enable_import_fixer,
         enable_sharding=payload.enable_sharding,
         enable_on_device_execution=payload.enable_on_device,
-        execution_backend=ExecutionBackend(payload.exec_backend or 'webgpu'),
+        execution_backend=ExecutionBackend(payload.exec_backend or "webgpu"),
         input_shapes=parse_input_shapes_string(payload.input_shape),
-        input_dtype=payload.input_dtype or 'float32',
+        input_dtype=payload.input_dtype or "float32",
         random_seed=payload.random_seed,
-        loss_reduction=LossReduction(payload.loss_reduction or 'sum'),
+        loss_reduction=LossReduction(payload.loss_reduction or "sum"),
         inject_runtime_annotations=payload.inject_annotations,
         inject_shape_assertions=payload.inject_assertions,
         emit_backward_code=payload.emit_bwd_code,
@@ -118,7 +124,7 @@ try:
         print("Transpilation failed with errors.")
 
     weight_script_code = ""
-    ir_targets = {'mlir', 'stablehlo', 'tikz', 'latex_dsl', 'html'}
+    ir_targets = {"mlir", "stablehlo", "tikz", "latex_dsl", "html"}
 
     if result.success and real_target not in ir_targets:
         try:
@@ -147,11 +153,10 @@ try:
     }
 except Exception as e:
     err_str = traceback.format_exc()
+    combined_logs = "\\n".join([process_log.export_text(), f"CRITICAL PYTHON ERROR: {e}", err_str])
     response = {
         "code": "",
-        "logs": f"{process_log.export_text()}
-CRITICAL PYTHON ERROR: {str(e)}
-{err_str}",
+        "logs": combined_logs,
         "is_success": False,
         "errors": [str(e)],
         "trace_events": [],
@@ -163,18 +168,37 @@ json_output = json.dumps(response)
 `;
 
 /**
- * Resolves a relative `_static/` asset filename against Sphinx `URL_ROOT`.
+ * Escapes arbitrary strings for safe HTML interpolation.
+ *
+ * @param {unknown} raw - Raw value to escape.
+ * @returns {string} HTML-entity-escaped string.
+ */
+function escapeHtml(raw) {
+    return String(raw ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+/**
+ * Resolves a relative `_static/` asset filename against Sphinx 8 `data-content_root`
+ * (with fallback to legacy `DOCUMENTATION_OPTIONS.URL_ROOT`).
  *
  * @param {string} filename - Asset filename inside `_static/`.
  * @returns {string} Resolved URL path to the static asset.
  */
 function getStaticPath(filename) {
-    if (window.DOCUMENTATION_OPTIONS && window.DOCUMENTATION_OPTIONS.URL_ROOT) {
-        const root = window.DOCUMENTATION_OPTIONS.URL_ROOT;
-        const safeRoot = root.endsWith('/') ? root : root + '/';
-        return `${safeRoot}_static/${filename}`;
-    }
-    return `_static/${filename}`;
+    const htmlRoot = document.documentElement
+        ? document.documentElement.getAttribute("data-content_root")
+        : null;
+    const legacyRoot = (typeof DOCUMENTATION_OPTIONS !== "undefined" && DOCUMENTATION_OPTIONS.URL_ROOT)
+        ? DOCUMENTATION_OPTIONS.URL_ROOT
+        : null;
+    const root = htmlRoot || legacyRoot || "./";
+    const safeRoot = root.endsWith("/") ? root : `${root}/`;
+    return `${safeRoot}_static/${filename}`;
 }
 
 /**
@@ -189,28 +213,25 @@ async function initEngine() {
     const btnLoad = document.getElementById("btn-load-engine");
     const splashEl = document.getElementById("demo-splash");
     const interfaceEl = document.getElementById("demo-interface");
-    const wheelName = (rootEl && rootEl.dataset.wheel) ? rootEl.dataset.wheel : "ml_switcheroo-0.0.6-py3-none-any.whl";
+    if (!rootEl || !statusEl || !btnLoad || !splashEl || !interfaceEl) return;
 
-    statusEl.innerText = "Downloading...";
+    const wheelName = rootEl.dataset.wheel || "ml_switcheroo-0.0.6-py3-none-any.whl";
+
+    statusEl.textContent = "Downloading...";
     statusEl.className = "status-badge status-loading";
+    rootEl.setAttribute("aria-busy", "true");
     btnLoad.disabled = true;
 
     try {
-        if (!window.loadPyodide) await loadScript("https://cdn.jsdelivr.net/pyodide/v314.0.3/full/pyodide.js");
+        if (!window.loadPyodide) {
+            await loadScript("https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.js");
+        }
         if (!pyodide) pyodide = await loadPyodide();
 
         if (!tikzLoaded) {
-            let urlToLoad = DEFAULT_TIKZJAX_URL;
-            if (window.DOCUMENTATION_OPTIONS && window.DOCUMENTATION_OPTIONS.URL_ROOT) {
-                const root = window.DOCUMENTATION_OPTIONS.URL_ROOT;
-                const safeRoot = root.endsWith('/') ? root : root + '/';
-                urlToLoad = `${safeRoot}_static/tikzjax/tikzjax.js`;
-            } else if (window.TIKZJAX_URL) {
-                urlToLoad = window.TIKZJAX_URL;
-            }
-
+            const localTikzUrl = getStaticPath("tikzjax/tikzjax.js");
             try {
-                await loadScript(urlToLoad);
+                await loadScript(localTikzUrl);
                 tikzLoaded = true;
             } catch (_tiErr) {
                 try {
@@ -228,7 +249,7 @@ importlib.util.find_spec("ml_switcheroo") is not None
         `);
 
         if (!isInstalled) {
-            statusEl.innerText = "Fetching Requirements...";
+            statusEl.textContent = "Fetching Requirements...";
             await pyodide.loadPackage("micropip");
             const micropip = pyodide.pyimport("micropip");
 
@@ -236,19 +257,18 @@ importlib.util.find_spec("ml_switcheroo") is not None
                 const reqRes = await fetch(getStaticPath("requirements.txt"));
                 if (reqRes.ok) {
                     const reqText = await reqRes.text();
-                    const reqs = reqText.split('
-')
-                        .map(l => l.trim())
-                        .filter(l => l && !l.startsWith('#') && !l.includes('git+'))
-                        .map(l => {
-                            if (l.includes(' @ ')) {
-                                const parts = l.split(' @ ');
-                                const spec = parts[1].trim().split(';')[0].trim();
-                                if (!spec.startsWith('http')) {
+                    const reqs = reqText.split(/\r?\n/)
+                        .map((l) => l.trim())
+                        .filter((l) => l && !l.startsWith("#") && !l.includes("git+"))
+                        .map((l) => {
+                            if (l.includes(" @ ")) {
+                                const parts = l.split(" @ ");
+                                const spec = parts[1].trim().split(";")[0].trim();
+                                if (!spec.startsWith("http")) {
                                     const url = new URL(getStaticPath(spec), window.location.href).href;
                                     return `${parts[0]} @ ${url}`;
-                                } else if (spec.includes('github.com') && spec.includes('.whl')) {
-                                    const filename = spec.split('/').pop().split('?')[0];
+                                } else if (spec.includes("github.com") && spec.includes(".whl")) {
+                                    const filename = spec.split("/").pop().split("?")[0];
                                     const url = new URL(getStaticPath(filename), window.location.href).href;
                                     return `${parts[0]} @ ${url}`;
                                 }
@@ -278,13 +298,12 @@ importlib.util.find_spec("ml_switcheroo") is not None
                 await micropip.install(["numpy", "pydantic", "rich", "libcst"]);
             }
 
-            // Install bundled zero-* and compiler wheels from wheels.json if present
             try {
                 const wheelsRes = await fetch(getStaticPath("wheels.json"));
                 if (wheelsRes.ok) {
                     const manifest = await wheelsRes.json();
                     const wheelList = Array.isArray(manifest.wheels) ? manifest.wheels : [];
-                    statusEl.innerText = "Installing zero-* Stack...";
+                    statusEl.textContent = "Installing zero-* Stack...";
                     for (const whlFile of wheelList) {
                         const whlUrl = new URL(getStaticPath(whlFile), window.location.href).href;
                         try {
@@ -298,7 +317,7 @@ importlib.util.find_spec("ml_switcheroo") is not None
                 // wheels.json is optional when running minimal docs build
             }
 
-            statusEl.innerText = "Installing Engine...";
+            statusEl.textContent = "Installing Engine...";
             const wheelUrl = new URL(getStaticPath(wheelName), window.location.href).href;
             try {
                 await micropip.install(wheelUrl, false, false);
@@ -309,14 +328,17 @@ importlib.util.find_spec("ml_switcheroo") is not None
 
         splashEl.style.display = "none";
         interfaceEl.style.display = "block";
-        initEditors();
 
         if (window.SWITCHEROO_PRELOADED_EXAMPLES) EXAMPLES = window.SWITCHEROO_PRELOADED_EXAMPLES;
         if (window.SWITCHEROO_FRAMEWORK_TIERS) FW_TIERS = window.SWITCHEROO_FRAMEWORK_TIERS;
+        if (window.SWITCHEROO_HIERARCHY) HIERARCHY = window.SWITCHEROO_HIERARCHY;
 
+        initEditors();
         initExampleSelector();
         initFrameworkListeners();
         initOnDeviceControls();
+        initOutputTabs();
+        initDetailsEscapeClose();
         updateRenderTabVisibility();
 
         if (window.TimeTravelController) {
@@ -324,8 +346,8 @@ importlib.util.find_spec("ml_switcheroo") is not None
                 onUpdateCode: (code) => {
                     if (tgtEditor) {
                         tgtEditor.setValue(code);
-                        let mode = "python";
-                        if (document.getElementById("select-tgt").value === 'html') mode = "htmlmixed";
+                        const tgtSel = document.getElementById("select-tgt");
+                        const mode = (tgtSel && tgtSel.value === "html") ? "htmlmixed" : "python";
                         tgtEditor.setOption("mode", mode);
                     }
                 },
@@ -333,24 +355,74 @@ importlib.util.find_spec("ml_switcheroo") is not None
             });
         }
 
-        statusEl.innerText = "Ready";
+        statusEl.textContent = "Ready";
         statusEl.className = "status-badge status-ready";
-        document.getElementById("btn-convert").disabled = false;
+        const btnConvert = document.getElementById("btn-convert");
+        if (btnConvert) btnConvert.disabled = false;
 
-        if (typeof mermaid !== "undefined") {
-            mermaid.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'loose' });
+        if (typeof mermaid !== "undefined" && !window.__switcherooMermaidInitialized) {
+            mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict" });
+            window.__switcherooMermaidInitialized = true;
         }
-
     } catch (err) {
         console.error(err);
-        statusEl.innerText = "Load Failed";
+        statusEl.textContent = "Load Failed";
         statusEl.className = "status-badge status-error";
         btnLoad.disabled = false;
+    } finally {
+        rootEl.setAttribute("aria-busy", "false");
     }
 }
 
 /**
- * Initializes CodeMirror instances for Source, Target, and Weights.
+ * Updates the visible and screen-reader status hint for `#code-source` Tab handling.
+ *
+ * @returns {void}
+ */
+function updateEditorKeyboardHint() {
+    const hintEl = document.getElementById("editor-kbd-hint");
+    if (!hintEl) return;
+    if (tabMovesFocusPersistently) {
+        hintEl.innerHTML = "Keyboard: <strong>Tab moves focus</strong> &middot; Press <code>Ctrl+M</code> to restore Tab indentation";
+    } else if (escapeUnlockedTabOnce) {
+        hintEl.innerHTML = "Keyboard: <strong>Tab unlocked</strong> &middot; Press <code>Tab</code> or <code>Shift+Tab</code> now to leave editor";
+    } else {
+        hintEl.innerHTML = "Keyboard: <code>Tab</code> indents &middot; Press <code>Esc</code> then <code>Tab</code> to leave source editor &middot; <code>Ctrl+M</code> toggles Tab focus mode";
+    }
+}
+
+/**
+ * Builds the CodeMirror `extraKeys` map for `#code-source` honoring WCAG 2.1.2 Tab escape state.
+ *
+ * @returns {Object} CodeMirror `extraKeys` mapping.
+ */
+function buildSourceExtraKeys() {
+    const unlocked = tabMovesFocusPersistently || escapeUnlockedTabOnce;
+    const toggleFn = (cm) => {
+        tabMovesFocusPersistently = !tabMovesFocusPersistently;
+        escapeUnlockedTabOnce = false;
+        cm.setOption("extraKeys", buildSourceExtraKeys());
+        updateEditorKeyboardHint();
+    };
+    const keys = {
+        "Ctrl-M": toggleFn,
+        "Shift-Ctrl-M": toggleFn,
+        "Esc": (cm) => {
+            escapeUnlockedTabOnce = true;
+            cm.setOption("extraKeys", buildSourceExtraKeys());
+            updateEditorKeyboardHint();
+        }
+    };
+    if (unlocked) {
+        keys["Tab"] = false;
+        keys["Shift-Tab"] = false;
+    }
+    return keys;
+}
+
+/**
+ * Initializes CodeMirror instances for Source, Target, and Weights with screen-reader labels
+ * and WCAG 2.1.2 keyboard escape bindings.
  *
  * @returns {void}
  */
@@ -361,13 +433,55 @@ function initEditors() {
         if (weightEditor) weightEditor.refresh();
         return;
     }
-    const opts = { mode: "python", lineNumbers: true, viewportMargin: Infinity, theme: "default" };
-    srcEditor = CodeMirror.fromTextArea(document.getElementById("code-source"), { ...opts, readOnly: false });
-    tgtEditor = CodeMirror.fromTextArea(document.getElementById("code-target"), { ...opts, readOnly: true });
+    const baseOpts = { mode: "python", lineNumbers: true, viewportMargin: Infinity, theme: "default" };
+    const readOnlyKeys = { Tab: false, "Shift-Tab": false };
+
+    srcEditor = CodeMirror.fromTextArea(document.getElementById("code-source"), {
+        ...baseOpts,
+        readOnly: false,
+        screenReaderLabel: "Source framework code editor",
+        extraKeys: buildSourceExtraKeys()
+    });
+
+    srcEditor.on("keydown", (cm, evt) => {
+        if (escapeUnlockedTabOnce && !tabMovesFocusPersistently) {
+            if (evt.key === "Tab") {
+                escapeUnlockedTabOnce = false;
+                setTimeout(() => {
+                    cm.setOption("extraKeys", buildSourceExtraKeys());
+                    updateEditorKeyboardHint();
+                }, 0);
+            } else if (evt.key !== "Escape" && evt.key !== "Shift") {
+                escapeUnlockedTabOnce = false;
+                cm.setOption("extraKeys", buildSourceExtraKeys());
+                updateEditorKeyboardHint();
+            }
+        }
+    });
+
+    srcEditor.on("blur", (cm) => {
+        if (escapeUnlockedTabOnce) {
+            escapeUnlockedTabOnce = false;
+            cm.setOption("extraKeys", buildSourceExtraKeys());
+            updateEditorKeyboardHint();
+        }
+    });
+
+    tgtEditor = CodeMirror.fromTextArea(document.getElementById("code-target"), {
+        ...baseOpts,
+        readOnly: true,
+        screenReaderLabel: "Translated target framework code",
+        extraKeys: readOnlyKeys
+    });
 
     const weightEl = document.getElementById("code-weights");
     if (weightEl) {
-        weightEditor = CodeMirror.fromTextArea(weightEl, { ...opts, readOnly: true });
+        weightEditor = CodeMirror.fromTextArea(weightEl, {
+            ...baseOpts,
+            readOnly: true,
+            screenReaderLabel: "Generated weight migration script",
+            extraKeys: readOnlyKeys
+        });
     }
 }
 
@@ -385,16 +499,16 @@ function initExampleSelector() {
     for (const key of sortedKeys) {
         const opt = document.createElement("option");
         opt.value = key;
-        opt.innerText = EXAMPLES[key].label;
+        opt.textContent = EXAMPLES[key].label;
         sel.appendChild(opt);
     }
     sel.onchange = (e) => loadExample(e.target.value);
 
     if (sortedKeys.length > 0) {
-       const preferred = sortedKeys.find(k => k.includes("torch") && k.includes("neural"));
-       const defKey = preferred || sortedKeys[0];
-       sel.value = defKey;
-       loadExample(defKey);
+        const preferred = sortedKeys.find((k) => k.includes("torch") && k.includes("neural"));
+        const defKey = preferred || sortedKeys[0];
+        sel.value = defKey;
+        loadExample(defKey);
     }
 }
 
@@ -445,57 +559,168 @@ function initOnDeviceControls() {
 }
 
 /**
- * Attaches event listeners for framework dropdowns and tab switching.
+ * Synchronizes the child `<option>` list for `#src-flavour` or `#tgt-flavour`
+ * without using `<option style="display:none">` (ensuring Safari/WebKit compatibility).
+ *
+ * @param {"src"|"tgt"} side - Selector side identifier.
+ * @returns {void}
+ */
+function syncFlavourDropdown(side) {
+    const sel = document.getElementById(`select-${side}`);
+    const region = document.getElementById(`${side}-flavour-region`);
+    const flavourSel = document.getElementById(`${side}-flavour`);
+    if (!sel || !region || !flavourSel) return;
+
+    const rootValue = sel.value;
+    const children = Array.isArray(HIERARCHY[rootValue]) ? HIERARCHY[rootValue] : [];
+    const previousValue = flavourSel.value;
+    flavourSel.innerHTML = "";
+
+    if (children.length > 0) {
+        let matchedPrev = false;
+        children.forEach((child, idx) => {
+            const opt = document.createElement("option");
+            opt.value = child.key;
+            opt.textContent = child.label;
+            opt.setAttribute("data-parent", rootValue);
+            if (child.key === previousValue) {
+                opt.selected = true;
+                matchedPrev = true;
+            } else if (!matchedPrev && idx === 0) {
+                opt.selected = true;
+            }
+            flavourSel.appendChild(opt);
+        });
+        region.style.display = "inline-block";
+        flavourSel.style.display = "inline-block";
+    } else {
+        const emptyOpt = document.createElement("option");
+        emptyOpt.value = "";
+        emptyOpt.disabled = true;
+        emptyOpt.selected = true;
+        emptyOpt.textContent = "No Flavours";
+        flavourSel.appendChild(emptyOpt);
+        region.style.display = "none";
+        flavourSel.style.display = "none";
+    }
+}
+
+/**
+ * Attaches event listeners for framework dropdowns.
  *
  * @returns {void}
  */
 function initFrameworkListeners() {
-    const handler = (type) => {
-        const sel = document.getElementById(`select-${type}`);
-        const region = document.getElementById(`${type}-flavour-region`);
-        const flavourSel = document.getElementById(`${type}-flavour`);
-
-        if (region && flavourSel) {
-            const rootValue = sel.value;
-            let hasVisibleFlavours = false;
-            let firstVisibleFlavour = null;
-
-            for (let i = 0; i < flavourSel.options.length; i++) {
-                const opt = flavourSel.options[i];
-                if (opt.getAttribute('data-parent') === rootValue) {
-                    opt.style.display = '';
-                    hasVisibleFlavours = true;
-                    if (!firstVisibleFlavour) firstVisibleFlavour = opt;
-                } else if (opt.getAttribute('data-parent')) {
-                    opt.style.display = 'none';
-                }
-            }
-
-            if (hasVisibleFlavours) {
-                region.style.display = 'inline-block';
-                flavourSel.style.display = 'inline-block';
-
-                if (flavourSel.options[flavourSel.selectedIndex].style.display === 'none') {
-                     flavourSel.value = firstVisibleFlavour.value;
-                }
-            } else {
-                region.style.display = 'none';
-                flavourSel.style.display = 'none';
-            }
-        }
-        updateRenderTabVisibility();
-    };
-
-    document.getElementById("select-src").addEventListener("change", () => handler('src'));
-    document.getElementById("select-tgt").addEventListener("change", () => handler('tgt'));
-    updateRenderTabVisibility();
-
-    document.querySelectorAll('input[name="wm-tabs"]').forEach(radio => {
-        radio.addEventListener('change', (e) => {
-            if (e.target.id === 'tab-weights' && weightEditor) {
-                setTimeout(() => weightEditor.refresh(), 20);
-            }
+    const srcSel = document.getElementById("select-src");
+    const tgtSel = document.getElementById("select-tgt");
+    if (srcSel) {
+        srcSel.addEventListener("change", () => {
+            syncFlavourDropdown("src");
+            updateRenderTabVisibility();
         });
+    }
+    if (tgtSel) {
+        tgtSel.addEventListener("change", () => {
+            syncFlavourDropdown("tgt");
+            updateRenderTabVisibility();
+        });
+    }
+    syncFlavourDropdown("src");
+    syncFlavourDropdown("tgt");
+    updateRenderTabVisibility();
+}
+
+/**
+ * Activates a WAI-ARIA output tab by tab button ID and reveals its panel.
+ *
+ * @param {string} tabId - Element ID of the `<button role="tab">`.
+ * @param {boolean} [moveFocus=false] - Whether to focus the activated tab button.
+ * @returns {void}
+ */
+function activateOutputTab(tabId, moveFocus = false) {
+    const tablist = document.querySelector(".output-tablist");
+    if (!tablist) return;
+
+    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+    const targetBtn = tabs.find((btn) => btn.id === tabId && !btn.hidden) || tabs.find((btn) => !btn.hidden);
+    if (!targetBtn) return;
+
+    const activePanelId = targetBtn.getAttribute("aria-controls") || "";
+    tabs.forEach((btn) => {
+        const isCurrent = btn === targetBtn;
+        btn.classList.toggle("active", isCurrent);
+        btn.setAttribute("aria-selected", isCurrent ? "true" : "false");
+        btn.setAttribute("tabindex", isCurrent ? "0" : "-1");
+    });
+
+    const panels = document.querySelectorAll('.output-tabs [role="tabpanel"]');
+    panels.forEach((panel) => {
+        const isTarget = panel.id === activePanelId;
+        panel.classList.toggle("active", isTarget);
+        panel.hidden = !isTarget;
+    });
+
+    if (targetBtn.id === "tab-weights" && weightEditor) {
+        setTimeout(() => weightEditor.refresh(), 20);
+    }
+    if (moveFocus) {
+        targetBtn.focus();
+    }
+}
+
+/**
+ * Wires click and `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard navigation on `.output-tablist`.
+ *
+ * @returns {void}
+ */
+function initOutputTabs() {
+    const tablist = document.querySelector(".output-tablist");
+    if (!tablist) return;
+
+    tablist.querySelectorAll('[role="tab"]').forEach((btn) => {
+        btn.addEventListener("click", () => activateOutputTab(btn.id, false));
+    });
+
+    tablist.addEventListener("keydown", (evt) => {
+        const visibleTabs = Array.from(tablist.querySelectorAll('[role="tab"]')).filter((b) => !b.hidden);
+        if (visibleTabs.length === 0) return;
+
+        const currentIdx = visibleTabs.indexOf(evt.target);
+        if (currentIdx === -1) return;
+
+        let nextIdx = -1;
+        if (evt.key === "ArrowRight") {
+            nextIdx = (currentIdx + 1) % visibleTabs.length;
+        } else if (evt.key === "ArrowLeft") {
+            nextIdx = (currentIdx - 1 + visibleTabs.length) % visibleTabs.length;
+        } else if (evt.key === "Home") {
+            nextIdx = 0;
+        } else if (evt.key === "End") {
+            nextIdx = visibleTabs.length - 1;
+        }
+
+        if (nextIdx !== -1) {
+            evt.preventDefault();
+            activateOutputTab(visibleTabs[nextIdx].id, true);
+        }
+    });
+}
+
+/**
+ * Closes `<details class="tt-config">` on `Escape` and returns focus to its `<summary>`.
+ *
+ * @returns {void}
+ */
+function initDetailsEscapeClose() {
+    const detailsEl = document.querySelector("details.tt-config");
+    if (!detailsEl) return;
+    detailsEl.addEventListener("keydown", (evt) => {
+        if (evt.key === "Escape" && detailsEl.open) {
+            evt.preventDefault();
+            detailsEl.open = false;
+            const summary = detailsEl.querySelector("summary");
+            if (summary) summary.focus();
+        }
     });
 }
 
@@ -505,22 +730,18 @@ function initFrameworkListeners() {
  * @returns {void}
  */
 function updateRenderTabVisibility() {
-    const srcFw = document.getElementById("select-src").value;
-    const tgtFw = document.getElementById("select-tgt").value;
+    const srcSel = document.getElementById("select-src");
+    const tgtSel = document.getElementById("select-tgt");
+    const tabRender = document.getElementById("tab-render");
+    if (!srcSel || !tgtSel || !tabRender) return;
 
-    const isVisual = (srcFw === 'tikz' || tgtFw === 'tikz' || srcFw === 'html' || tgtFw === 'html');
-    const tabLabel = document.getElementById("label-tab-render");
-    const tabInput = document.getElementById("tab-render");
+    const srcFw = srcSel.value;
+    const tgtFw = tgtSel.value;
+    const isVisual = (srcFw === "tikz" || tgtFw === "tikz" || srcFw === "html" || tgtFw === "html");
 
-    if (tabLabel) {
-        if (isVisual) {
-            tabLabel.style.display = "inline-flex";
-        } else {
-            tabLabel.style.display = "none";
-            if (tabInput && tabInput.checked) {
-                document.getElementById("tab-trace").checked = true;
-            }
-        }
+    tabRender.hidden = !isVisual;
+    if (!isVisual && tabRender.getAttribute("aria-selected") === "true") {
+        activateOutputTab("tab-trace", false);
     }
 }
 
@@ -532,19 +753,23 @@ function updateRenderTabVisibility() {
  */
 function loadExample(key) {
     const ex = EXAMPLES[key];
-    if (!ex) return;
+    if (!ex || !srcEditor || !tgtEditor) return;
     srcEditor.setValue(ex.code);
     tgtEditor.setValue("");
 
     if (weightEditor) weightEditor.setValue("");
 
-    setSelectValue(document.getElementById("select-src"), ex.srcFw);
+    const srcSelect = document.getElementById("select-src");
     const tgtSelect = document.getElementById("select-tgt");
-    for (let opt of tgtSelect.options) opt.disabled = false;
-    setSelectValue(tgtSelect, ex.tgtFw);
+    setSelectValue(srcSelect, ex.srcFw);
+    if (tgtSelect) {
+        for (const opt of tgtSelect.options) opt.disabled = false;
+        setSelectValue(tgtSelect, ex.tgtFw);
+    }
 
-    document.getElementById("select-src").dispatchEvent(new Event('change'));
-    document.getElementById("select-tgt").dispatchEvent(new Event('change'));
+    syncFlavourDropdown("src");
+    syncFlavourDropdown("tgt");
+    updateRenderTabVisibility();
 
     if (ex.srcFlavour) setSelectValue(document.getElementById("src-flavour"), ex.srcFlavour);
     if (ex.tgtFlavour) setSelectValue(document.getElementById("tgt-flavour"), ex.tgtFlavour);
@@ -581,57 +806,66 @@ function setSelectValue(el, val) {
 }
 
 /**
- * Swaps the source and target frameworks, flavours, and editor contents.
+ * Swaps the source and target frameworks, flavours, and non-empty editor contents.
  *
  * @returns {void}
  */
 function swapContext() {
     const s = document.getElementById("select-src");
     const t = document.getElementById("select-tgt");
+    if (!s || !t) return;
 
     const sf = document.getElementById("src-flavour");
     const tf = document.getElementById("tgt-flavour");
-    const sfValue = sf ? sf.value : null;
-    const tfValue = tf ? tf.value : null;
+    const sfReg = document.getElementById("src-flavour-region");
+    const tfReg = document.getElementById("tgt-flavour-region");
+    const sfVisibleVal = (sf && sfReg && sfReg.style.display !== "none") ? sf.value : null;
+    const tfVisibleVal = (tf && tfReg && tfReg.style.display !== "none") ? tf.value : null;
 
     [s.value, t.value] = [t.value, s.value];
 
-    s.dispatchEvent(new Event("change"));
-    t.dispatchEvent(new Event("change"));
+    syncFlavourDropdown("src");
+    syncFlavourDropdown("tgt");
+    updateRenderTabVisibility();
 
-    if (sf && tf) {
-        sf.value = tfValue;
-        tf.value = sfValue;
-        sf.dispatchEvent(new Event("change"));
-        tf.dispatchEvent(new Event("change"));
+    if (tfVisibleVal && sf) setSelectValue(sf, tfVisibleVal);
+    if (sfVisibleVal && tf) setSelectValue(tf, sfVisibleVal);
+
+    if (srcEditor && tgtEditor) {
+        const tgtCode = tgtEditor.getValue();
+        if (tgtCode.trim().length > 0) {
+            const srcCode = srcEditor.getValue();
+            srcEditor.setValue(tgtCode);
+            tgtEditor.setValue(srcCode);
+        }
     }
-
-    const tmp = srcEditor.getValue();
-    srcEditor.setValue(tgtEditor.getValue());
-    tgtEditor.setValue(tmp);
 }
 
 /**
- * Highlights or unhighlights a source editor line when hovering over a trace event.
+ * Highlights or unhighlights a source editor line when hovering or focusing a trace event.
  *
  * @param {{lineno?: number}} event - Trace event metadata containing `lineno`.
- * @param {boolean} hover - True when mouse enters, false when mouse leaves.
+ * @param {boolean} active - True when pointer/focus enters, false when leaving.
  * @returns {void}
  */
-function updateLineHighlight(event, hover) {
+function updateLineHighlight(event, active) {
     if (!srcEditor || !event.lineno) return;
     const ln = event.lineno - 1;
-    const method = hover ? "addLineClass" : "removeLineClass";
+    const method = active ? "addLineClass" : "removeLineClass";
     srcEditor[method](ln, "background", "cm-trace-highlight");
 }
 
 /**
- * Toggles the Retro CRT / Matrix visual theme on `document.body`.
+ * Toggles the Retro CRT / Matrix visual theme on `document.body` and updates `aria-pressed`.
  *
  * @returns {void}
  */
 function toggleRetroMode() {
-    document.body.classList.toggle("crt-mode");
+    const isActive = document.body.classList.toggle("crt-mode");
+    const btnRetro = document.getElementById("btn-retro");
+    if (btnRetro) {
+        btnRetro.setAttribute("aria-pressed", isActive ? "true" : "false");
+    }
 }
 
 /**
@@ -642,7 +876,7 @@ function toggleRetroMode() {
  */
 function loadScript(src) {
     return new Promise((res, rej) => {
-        const s = document.createElement('script');
+        const s = document.createElement("script");
         s.src = src;
         s.async = true;
         s.onload = res;
@@ -652,43 +886,40 @@ function loadScript(src) {
 }
 
 /**
- * Renders a Mermaid graph into the AST visualization tab.
+ * Renders a Mermaid graph into the AST visualization tab using strict security mode.
  *
  * @param {string} graphDef - Mermaid graph definition string.
  * @returns {Promise<void>} Resolves when SVG is rendered.
  */
 async function renderMermaid(graphDef) {
-    const element = document.getElementById('ast-mermaid-target');
+    const element = document.getElementById("ast-mermaid-target");
     if (!element) return;
 
-    if (!graphDef || graphDef.trim() === '') {
-        element.innerHTML = '<em style="color:#999">No graph data available.</em>';
+    if (!graphDef || graphDef.trim() === "") {
+        element.innerHTML = '<em class="muted-placeholder">No graph data available.</em>';
         return;
     }
 
-    element.innerHTML = '<div style="padding:20px; color:#666">Rendered Graph</div>';
+    element.textContent = "Rendering graph...";
 
     try {
         if (typeof mermaid === "undefined") {
-            element.innerText = "Mermaid library not loaded.";
+            element.textContent = "Mermaid library not loaded.";
             return;
         }
 
         const uniqueId = `mermaid-graph-${Date.now()}`;
         const result = await mermaid.render(uniqueId, graphDef);
         element.innerHTML = result.svg;
-
     } catch (e) {
         console.error("Mermaid Render Fail", e);
-        element.innerHTML = `<div style="color:red; padding:10px; border:1px solid red;">
-            <strong>Graph Render Error:</strong><br/>
-            ${e.message || String(e)}
-        </div>`;
+        const safeErr = escapeHtml(e && e.message ? e.message : String(e));
+        element.innerHTML = `<div class="render-error-banner" role="alert"><strong>Graph Render Error:</strong><br/>${safeErr}</div>`;
     }
 }
 
 /**
- * Renders HTML DSL output inside an isolated iframe in the Render tab.
+ * Renders HTML DSL output inside a sandboxed, opaque-origin iframe in the Render tab.
  *
  * @param {string} htmlCode - Generated HTML DSL string.
  * @returns {void}
@@ -697,16 +928,20 @@ function renderHtmlDSL(htmlCode) {
     const container = document.getElementById("tikz-output-container");
     if (!container) return;
 
-    container.innerHTML = '<iframe style="width:100%; height:100%; min-height:400px; border:none;"></iframe>';
-    const iframe = container.querySelector("iframe");
-    const doc = iframe.contentDocument || iframe.contentWindow.document;
-    doc.open();
-    doc.write(htmlCode);
-    doc.close();
+    container.innerHTML = "";
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("sandbox", "");
+    iframe.setAttribute("title", "Rendered HTML Model Architecture Diagram");
+    iframe.style.width = "100%";
+    iframe.style.height = "100%";
+    iframe.style.minHeight = "400px";
+    iframe.style.border = "none";
+    iframe.srcdoc = htmlCode;
+    container.appendChild(iframe);
 }
 
 /**
- * Renders TikZ code inside the Render tab for TikZJax processing.
+ * Renders TikZ code safely inside the Render tab using DOM `textContent`.
  *
  * @param {string} tikzCode - Generated TikZ LaTeX string.
  * @returns {void}
@@ -714,7 +949,11 @@ function renderHtmlDSL(htmlCode) {
 function renderTikZ(tikzCode) {
     const container = document.getElementById("tikz-output-container");
     if (!container) return;
-    container.innerHTML = `<script type="text/tikz">${tikzCode}</script>`;
+    container.innerHTML = "";
+    const scriptEl = document.createElement("script");
+    scriptEl.type = "text/tikz";
+    scriptEl.textContent = tikzCode;
+    container.appendChild(scriptEl);
 }
 
 /**
@@ -787,7 +1026,8 @@ function updateIrInspectorView(runtimeTrace) {
 }
 
 /**
- * Renders the On-Device Forward & Backward Pass telemetry into `#panel-runtime`.
+ * Renders the On-Device Forward & Backward Pass telemetry into `#panel-runtime`
+ * with full HTML-entity escaping.
  *
  * @param {Object|null} runtimeTrace - `RuntimeTraceReport` payload from `ConversionResult`.
  * @returns {void}
@@ -803,9 +1043,9 @@ function renderRuntimeTelemetry(runtimeTrace) {
 
     if (!runtimeTrace || !runtimeTrace.executed) {
         const errMsg = (runtimeTrace && runtimeTrace.error)
-            ? `On-Device Execution Error: ${runtimeTrace.error}`
-            : 'Enable "⚡ Run Fwd & Bwd On-Device" and click Run Translation to inspect forward shapes and backward gradients.';
-        badgesEl.innerHTML = `<em style="color:#999">${errMsg}</em>`;
+            ? `On-Device Execution Error: ${escapeHtml(runtimeTrace.error)}`
+            : 'Enable "⚡ Run Fwd &amp; Bwd On-Device" and click Run Translation to inspect forward shapes and backward gradients.';
+        badgesEl.innerHTML = `<em class="muted-placeholder">${errMsg}</em>`;
         impasseEl.style.display = "none";
         tableEl.innerHTML = "";
         paramEl.innerHTML = "";
@@ -813,8 +1053,8 @@ function renderRuntimeTelemetry(runtimeTrace) {
         return;
     }
 
-    const inShapesStr = (runtimeTrace.input_shapes || []).map(s => `(${s.join(", ")})`).join("; ");
-    const outShapeStr = `(${(runtimeTrace.output_shape || []).join(", ")})`;
+    const inShapesStr = escapeHtml((runtimeTrace.input_shapes || []).map((s) => `(${s.join(", ")})`).join("; "));
+    const outShapeStr = escapeHtml(`(${(runtimeTrace.output_shape || []).join(", ")})`);
     const lossStr = runtimeTrace.loss_value !== null && runtimeTrace.loss_value !== undefined
         ? Number(runtimeTrace.loss_value).toFixed(4)
         : "N/A";
@@ -822,7 +1062,7 @@ function renderRuntimeTelemetry(runtimeTrace) {
         ? Number(runtimeTrace.total_grad_norm).toExponential(3)
         : "N/A";
     const modeLabel = runtimeTrace.conversion_mode === "optimized"
-        ? `Optimised (${runtimeTrace.opt_level || "O2"})`
+        ? `Optimised (${escapeHtml(runtimeTrace.opt_level || "O2")})`
         : "1:1 Preserve Trivia";
     const passesCount = Array.isArray(runtimeTrace.executed_passes) ? runtimeTrace.executed_passes.length : 0;
     const memBytes = Number(runtimeTrace.estimated_memory_bytes || 0);
@@ -833,11 +1073,11 @@ function renderRuntimeTelemetry(runtimeTrace) {
 
     badgesEl.innerHTML = `
         <span class="rt-badge"><strong>Mode:</strong> ${modeLabel} (${passesCount} passes)</span>
-        <span class="rt-badge"><strong>Backend:</strong> ${runtimeTrace.backend_used}</span>
+        <span class="rt-badge"><strong>Backend:</strong> ${escapeHtml(runtimeTrace.backend_used)}</span>
         <span class="rt-badge"><strong>Input Shape:</strong> <code>${inShapesStr}</code></span>
         <span class="rt-badge"><strong>Fwd Output Shape:</strong> <code>${outShapeStr}</code></span>
-        <span class="rt-badge"><strong>Scalar Loss:</strong> <code>${lossStr}</code></span>
-        <span class="rt-badge"><strong>Total Grad L2 Norm:</strong> <code>${gradNormStr}</code></span>
+        <span class="rt-badge"><strong>Scalar Loss:</strong> <code>${escapeHtml(lossStr)}</code></span>
+        <span class="rt-badge"><strong>Total Grad L2 Norm:</strong> <code>${escapeHtml(gradNormStr)}</code></span>
         <span class="rt-badge"><strong>Est. Memory:</strong> <code>${memBytes} B</code></span>
         <span class="rt-badge"><strong>Collective Comm:</strong> <code>${commBytes} B</code></span>
         ${finiteBadge}
@@ -845,62 +1085,61 @@ function renderRuntimeTelemetry(runtimeTrace) {
 
     updateIrInspectorView(runtimeTrace);
 
-    // Static Analysis Limits Resolved Card
     const impasseItems = [];
     const ctors = runtimeTrace.resolved_constructors || {};
     for (const lname of Object.keys(ctors)) {
         const c = ctors[lname];
         impasseItems.push(
-            `<li><strong>Lazy Constructor Concretized:</strong> <code>self.${c.layer_name}</code> (<code>${c.op_type}</code>) &rarr; inferred <code>in_features=${c.inferred_in_features}</code></li>`
+            `<li><strong>Lazy Constructor Concretized:</strong> <code>self.${escapeHtml(c.layer_name)}</code> (<code>${escapeHtml(c.op_type)}</code>) &rarr; inferred <code>in_features=${escapeHtml(c.inferred_in_features)}</code></li>`
         );
     }
     const nodes = Object.values(runtimeTrace.node_telemetry || {});
     for (const n of nodes) {
         if (n.is_dynamic) {
+            const shapeTxt = escapeHtml((n.output_shape || []).join(", "));
             impasseItems.push(
-                `<li><strong>Data-Dependent Shape Resolved:</strong> <code>${n.var_name}</code> (line ${n.lineno || "-"}) &rarr; concrete shape <code>(${(n.output_shape || []).join(", ")})</code> (${n.dynamic_reason || "dynamic"})</li>`
+                `<li><strong>Data-Dependent Shape Resolved:</strong> <code>${escapeHtml(n.var_name)}</code> (line ${escapeHtml(n.lineno || "-")}) &rarr; concrete shape <code>(${shapeTxt})</code> (${escapeHtml(n.dynamic_reason || "dynamic")})</li>`
             );
         }
     }
     for (const br of (runtimeTrace.resolved_branches || [])) {
         impasseItems.push(
-            `<li><strong>Value-Dependent Branch Resolved:</strong> line ${br.lineno} (<code>${br.condition_src}</code>) &rarr; taken=<code>${br.taken_branch}</code></li>`
+            `<li><strong>Value-Dependent Branch Resolved:</strong> line ${escapeHtml(br.lineno)} (<code>${escapeHtml(br.condition_src)}</code>) &rarr; taken=<code>${escapeHtml(br.taken_branch)}</code></li>`
         );
     }
     const loops = runtimeTrace.loop_trip_counts || {};
     for (const ln of Object.keys(loops)) {
         impasseItems.push(
-            `<li><strong>Dynamic Loop Trip Count:</strong> line ${ln} &rarr; <code>${loops[ln]}</code> iteration(s)</li>`
+            `<li><strong>Dynamic Loop Trip Count:</strong> line ${escapeHtml(ln)} &rarr; <code>${escapeHtml(loops[ln])}</code> iteration(s)</li>`
         );
     }
 
     if (impasseItems.length > 0) {
         impasseEl.style.display = "block";
         impasseEl.innerHTML = `
-            <div class="impasse-title">🔓 Static Analysis Limits Resolved On-Device</div>
+            <div class="impasse-title"><span aria-hidden="true">🔓</span> Static Analysis Limits Resolved On-Device</div>
             <ul class="impasse-list">${impasseItems.join("")}</ul>
         `;
     } else {
         impasseEl.style.display = "none";
     }
 
-    // Forward & Backward Node Telemetry Table
     if (nodes.length > 0) {
-        const rowsHtml = nodes.map(n => {
-            const inStr = (n.input_shapes || []).map(s => `(${s.join(", ")})`).join(", ") || "-";
-            const outStr = `(${(n.output_shape || []).join(", ")})`;
+        const rowsHtml = nodes.map((n) => {
+            const inStr = escapeHtml((n.input_shapes || []).map((s) => `(${s.join(", ")})`).join(", ") || "-");
+            const outStr = escapeHtml(`(${(n.output_shape || []).join(", ")})`);
             const dynBadge = n.is_dynamic
-                ? `<span class="badge-dynamic" title="${n.dynamic_reason || ''}">Dynamic</span>`
+                ? `<span class="badge-dynamic" title="${escapeHtml(n.dynamic_reason || "")}">Dynamic</span>`
                 : '<span class="badge-static">Static</span>';
-            const gShape = n.grad_shape ? `(${n.grad_shape.join(", ")})` : "-";
+            const gShape = escapeHtml(n.grad_shape ? `(${n.grad_shape.join(", ")})` : "-");
             const gNorm = (n.grad_norm !== null && n.grad_norm !== undefined)
-                ? Number(n.grad_norm).toExponential(3)
+                ? escapeHtml(Number(n.grad_norm).toExponential(3))
                 : "-";
             return `<tr>
-                <td>L${n.lineno || "-"}: <code>${n.var_name}</code></td>
-                <td><code>${n.op_type}</code></td>
+                <td>L${escapeHtml(n.lineno || "-")}: <code>${escapeHtml(n.var_name)}</code></td>
+                <td><code>${escapeHtml(n.op_type)}</code></td>
                 <td><code>${inStr}</code></td>
-                <td><code>${outStr}</code> (${n.dtype})</td>
+                <td><code>${outStr}</code> (${escapeHtml(n.dtype)})</td>
                 <td>${dynBadge}</td>
                 <td><code>${gShape}</code></td>
                 <td><code>${gNorm}</code></td>
@@ -912,13 +1151,13 @@ function renderRuntimeTelemetry(runtimeTrace) {
             <table class="rt-table">
                 <thead>
                     <tr>
-                        <th>Line / Var</th>
-                        <th>Operation</th>
-                        <th>Input Shapes</th>
-                        <th>Forward Output Shape</th>
-                        <th>Resolution</th>
-                        <th>Backward Grad Shape</th>
-                        <th>Grad L2 Norm</th>
+                        <th scope="col">Line / Var</th>
+                        <th scope="col">Operation</th>
+                        <th scope="col">Input Shapes</th>
+                        <th scope="col">Forward Output Shape</th>
+                        <th scope="col">Resolution</th>
+                        <th scope="col">Backward Grad Shape</th>
+                        <th scope="col">Grad L2 Norm</th>
                     </tr>
                 </thead>
                 <tbody>${rowsHtml}</tbody>
@@ -928,16 +1167,15 @@ function renderRuntimeTelemetry(runtimeTrace) {
         tableEl.innerHTML = "";
     }
 
-    // Parameter Gradients Table
     const paramGrads = runtimeTrace.parameter_gradients || {};
     const paramNorms = runtimeTrace.parameter_grad_norms || {};
     const pKeys = Object.keys(paramGrads);
     if (pKeys.length > 0) {
-        const pRows = pKeys.map(pk => {
-            const pShape = `(${(paramGrads[pk] || []).join(", ")})`;
-            const pNorm = paramNorms[pk] !== undefined ? Number(paramNorms[pk]).toExponential(3) : "-";
+        const pRows = pKeys.map((pk) => {
+            const pShape = escapeHtml(`(${(paramGrads[pk] || []).join(", ")})`);
+            const pNorm = paramNorms[pk] !== undefined ? escapeHtml(Number(paramNorms[pk]).toExponential(3)) : "-";
             return `<tr>
-                <td><code>${pk}</code></td>
+                <td><code>${escapeHtml(pk)}</code></td>
                 <td><code>${pShape}</code></td>
                 <td><code>${pNorm}</code></td>
             </tr>`;
@@ -947,9 +1185,9 @@ function renderRuntimeTelemetry(runtimeTrace) {
             <table class="rt-table">
                 <thead>
                     <tr>
-                        <th>Parameter / Tensor</th>
-                        <th>Gradient Shape</th>
-                        <th>Gradient L2 Norm</th>
+                        <th scope="col">Parameter / Tensor</th>
+                        <th scope="col">Gradient Shape</th>
+                        <th scope="col">Gradient L2 Norm</th>
                     </tr>
                 </thead>
                 <tbody>${pRows}</tbody>
@@ -967,33 +1205,36 @@ function renderRuntimeTelemetry(runtimeTrace) {
  */
 async function runTranspilation() {
     if (!pyodide || !srcEditor) return;
+    const rootEl = document.getElementById("switcheroo-wasm-root");
     const consoleEl = document.getElementById("console-output");
     const btn = document.getElementById("btn-convert");
+    if (!consoleEl || !btn) return;
     const srcCode = srcEditor.getValue();
 
     if (!srcCode.trim()) {
-        consoleEl.innerText = "Source code is empty.";
+        consoleEl.textContent = "Source code is empty.";
         return;
     }
 
     btn.disabled = true;
-    btn.innerText = "Running...";
-    consoleEl.innerText = "Processing...";
+    btn.textContent = "Running...";
+    if (rootEl) rootEl.setAttribute("aria-busy", "true");
+    consoleEl.textContent = "Processing...";
 
     const srcFw = document.getElementById("select-src").value;
     const tgtFw = document.getElementById("select-tgt").value;
     let srcFlav = "", tgtFlav = "";
     const srcReg = document.getElementById("src-flavour-region");
     const tgtReg = document.getElementById("tgt-flavour-region");
-    if (srcReg && srcReg.style.display !== 'none') srcFlav = document.getElementById("src-flavour").value;
-    if (tgtReg && tgtReg.style.display !== 'none') tgtFlav = document.getElementById("tgt-flavour").value;
+    if (srcReg && srcReg.style.display !== "none") srcFlav = document.getElementById("src-flavour").value;
+    if (tgtReg && tgtReg.style.display !== "none") tgtFlav = document.getElementById("tgt-flavour").value;
 
     const conversionMode = document.getElementById("select-conversion-mode")?.value || "preserve_trivia";
     const optLevel = document.getElementById("select-opt-level")?.value || "O2";
-    const optStrictMode = !!document.getElementById("chk-strict-mode").checked;
-    const optSharding = !!document.getElementById("chk-enable-sharding").checked;
-    const optGraph = (conversionMode === "optimized") || !!document.getElementById("chk-opt-graph").checked;
-    const optImports = !!document.getElementById("chk-opt-imports").checked;
+    const optStrictMode = !!document.getElementById("chk-strict-mode")?.checked;
+    const optSharding = !!document.getElementById("chk-enable-sharding")?.checked;
+    const optGraph = (conversionMode === "optimized") || !!document.getElementById("chk-opt-graph")?.checked;
+    const optImports = !!document.getElementById("chk-opt-imports")?.checked;
 
     const chkOnDevice = document.getElementById("chk-on-device-exec");
     const optOnDevice = chkOnDevice ? !!chkOnDevice.checked : false;
@@ -1021,38 +1262,38 @@ async function runTranspilation() {
             tgt_flavour: tgtFlav || null,
             conversion_mode: conversionMode,
             opt_level: optLevel,
-            strict_mode: !!optStrictMode,
-            enable_sharding: !!optSharding,
-            enable_graph_opt: !!optGraph,
-            enable_import_fixer: !!optImports,
-            enable_on_device: !!optOnDevice,
+            strict_mode: optStrictMode,
+            enable_sharding: optSharding,
+            enable_graph_opt: optGraph,
+            enable_import_fixer: optImports,
+            enable_on_device: optOnDevice,
             exec_backend: execBackend,
             input_shape: inputShape,
             input_dtype: inputDtype,
             random_seed: parseInt(randomSeed, 10) || 42,
             loss_reduction: lossReduction,
-            inject_annotations: !!injectAnnotations,
-            inject_assertions: !!injectAssertions,
-            emit_bwd_code: !!emitBwdCode,
+            inject_annotations: injectAnnotations,
+            inject_assertions: injectAssertions,
+            emit_bwd_code: emitBwdCode,
             observed_shapes: null,
         };
         pyodide.globals.set("js_bridge_payload_json", JSON.stringify(bridgePayload));
 
         await pyodide.runPythonAsync(PYTHON_BRIDGE);
 
-        const jsonRaw = pyodide.globals.get("json_output");
-        const result = JSON.parse(jsonRaw);
+        let result = JSON.parse(pyodide.globals.get("json_output"));
 
         if (optOnDevice && result.runtime_trace) {
             const hwShapes = await executeHardwareForwardBackward(result.runtime_trace, execBackend);
             if (Object.keys(hwShapes).length > 0) {
                 bridgePayload.observed_shapes = hwShapes;
                 pyodide.globals.set("js_bridge_payload_json", JSON.stringify(bridgePayload));
+                await pyodide.runPythonAsync(PYTHON_BRIDGE);
+                result = JSON.parse(pyodide.globals.get("json_output"));
             }
             renderRuntimeTelemetry(result.runtime_trace);
-            const tabRuntime = document.getElementById("tab-runtime");
-            if (tabRuntime && result.runtime_trace.executed) {
-                tabRuntime.checked = true;
+            if (result.runtime_trace && result.runtime_trace.executed) {
+                activateOutputTab("tab-runtime", false);
             }
         } else {
             renderRuntimeTelemetry(null);
@@ -1061,79 +1302,61 @@ async function runTranspilation() {
         tgtEditor.setValue(result.code);
 
         if (weightEditor) {
-            if (result.weight_script) {
-                weightEditor.setValue(result.weight_script);
-            } else {
-                weightEditor.setValue("# No weight script generated.");
-            }
+            weightEditor.setValue(result.weight_script || "# No weight script generated.");
         }
 
-        if (tgtFw === 'html') {
-             tgtEditor.setOption("mode", "htmlmixed");
-        } else {
-             tgtEditor.setOption("mode", "python");
-        }
+        tgtEditor.setOption("mode", tgtFw === "html" ? "htmlmixed" : "python");
 
         setTimeout(() => {
             tgtEditor.refresh();
             if (weightEditor) weightEditor.refresh();
         }, 50);
 
-        const weightLabel = document.getElementById("label-tab-weights");
-        if (weightLabel) {
-            if (result.weight_script && result.weight_script.length > 20) {
-                weightLabel.style.color = "#2196f3";
-                weightLabel.style.display = "inline-flex";
-            } else {
-                weightLabel.style.display = "none";
-                if (document.getElementById("tab-weights") && document.getElementById("tab-weights").checked) {
-                    document.getElementById("tab-trace").checked = true;
-                }
+        const tabWeights = document.getElementById("tab-weights");
+        if (tabWeights) {
+            const hasWeights = Boolean(result.weight_script && result.weight_script.length > 20);
+            tabWeights.hidden = !hasWeights;
+            if (!hasWeights && tabWeights.getAttribute("aria-selected") === "true") {
+                activateOutputTab("tab-trace", false);
             }
         }
 
         if (result.is_success) {
-             consoleEl.innerText = `✅ Success!
+            consoleEl.textContent = `✅ Success!\n\n--- Engine Logs ---\n${result.logs}`;
 
---- Engine Logs ---
-${result.logs}`;
-
-             if (tgtFw === 'tikz' || srcFw === 'tikz') {
-                 document.getElementById("tab-render").checked = true;
-                 setTimeout(() => renderTikZ(result.code), 150);
-             } else if (tgtFw === 'html' || srcFw === 'html') {
-                 document.getElementById("tab-render").checked = true;
-                 renderHtmlDSL(result.code);
-             }
-
+            if (tgtFw === "tikz" || srcFw === "tikz") {
+                activateOutputTab("tab-render", false);
+                setTimeout(() => renderTikZ(result.code), 150);
+            } else if (tgtFw === "html" || srcFw === "html") {
+                activateOutputTab("tab-render", false);
+                renderHtmlDSL(result.code);
+            }
         } else {
-             consoleEl.innerText = `❌ Error
-
-${result.logs}`;
+            consoleEl.textContent = `❌ Error\n\n${result.logs}`;
         }
 
         if (result.trace_events) {
-             if (window.TraceGraph) {
-                 new window.TraceGraph('trace-visualizer', updateLineHighlight).render(result.trace_events);
-             }
-             if (timeTravel) {
-                 timeTravel.loadEvents(result.trace_events);
-             }
+            if (window.TraceGraph) {
+                new window.TraceGraph("trace-visualizer", updateLineHighlight).render(result.trace_events);
+            }
+            if (timeTravel) {
+                timeTravel.loadEvents(result.trace_events);
+            }
         }
     } catch (err) {
         console.error("Transpilation JS Error", err);
-        consoleEl.innerText += `
-❌ JS Runtime Error:
-${err}`;
+        consoleEl.textContent += `\n❌ JS Runtime Error:\n${err}`;
     } finally {
         btn.disabled = false;
-        btn.innerText = "Run Translation";
+        btn.textContent = "Run Translation";
+        if (rootEl) rootEl.setAttribute("aria-busy", "false");
     }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    document.getElementById("btn-load-engine").addEventListener("click", initEngine);
-    document.getElementById("btn-convert").addEventListener("click", runTranspilation);
-    document.getElementById("btn-swap").addEventListener("click", swapContext);
-    document.getElementById("btn-retro").addEventListener("click", toggleRetroMode);
+    if (!document.getElementById("switcheroo-wasm-root")) return;
+    document.getElementById("btn-load-engine")?.addEventListener("click", initEngine);
+    document.getElementById("btn-convert")?.addEventListener("click", runTranspilation);
+    document.getElementById("btn-swap")?.addEventListener("click", swapContext);
+    document.getElementById("btn-retro")?.addEventListener("click", toggleRetroMode);
 });

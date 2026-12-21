@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.index` (v0.0.9)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.index` (v0.0.10)."""
 
 import sqlite3
 import typing

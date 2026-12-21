@@ -5,7 +5,6 @@ It bridges the gap between high-level Abstract Logic (LogicalGraphs)
 and low-level Physical Assembly (RdnaInstruction nodes/Registers).
 """
 
-import os
 import typing
 
 import libcst as cst
@@ -66,11 +65,19 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
   LABEL_COMMENT_PREFIX: str = "RdnaLabel"
   EMIT_BEGIN_END_COMMENTS_IN_PY: bool = False
 
-  def __init__(self, semantics: "SemanticsManager | SemanticsProtocol | None" = None) -> None:
+  def __init__(
+    self,
+    semantics: "SemanticsManager | SemanticsProtocol | None" = None,
+    *,
+    macros_yaml_path: str = "",
+    macros_json_path: str = "",
+  ) -> None:
     """Initialize the RDNA synthesizer with a 256-VGPR register allocator and RDNA macros.
 
     Args:
-        semantics: SemanticsManager instance used to resolve RDNA operation variants.
+        semantics: ``SemanticsManager`` instance used to resolve RDNA operation variants.
+        macros_yaml_path: Optional override YAML macro registry path for testing.
+        macros_json_path: Optional override JSON macro registry path for testing.
     """
     if semantics is None:
       from ml_switcheroo.semantics.manager import SemanticsManager
@@ -93,9 +100,10 @@ class RdnaSynthesizer(IsaSynthesizer[RdnaNode, RdnaVGPR]):
     super().__init__(
       semantics=semantics,
       allocator=allocator,
-      macros_yaml_path=os.path.join(os.path.dirname(__file__), "macros.yaml"),
-      macros_json_path=os.path.join(os.path.dirname(__file__), "macros.json"),
+      macros_yaml_path=macros_yaml_path,
+      macros_json_path=macros_json_path,
       macro_module=rdna_macros,
+      manifest_name="rdna_macros",
     )
 
   @override

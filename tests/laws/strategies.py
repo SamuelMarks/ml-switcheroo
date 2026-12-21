@@ -62,6 +62,8 @@ from ml_switcheroo_compiler.core.errors import (
   IrUpstreamFault,
   PassExecutionFault,
   ShapeDTypeFault,
+  VerificationError,
+  VerificationFailureKind,
 )
 from ml_switcheroo_ir import (
   AcyclicAndSchemaPhase,
@@ -343,7 +345,7 @@ def snapshot_domain_errors() -> st.SearchStrategy[SnapshotDomainError]:
 
 
 def compiler_domain_errors() -> st.SearchStrategy[CompilerDomainError]:
-  """Build a Hypothesis strategy covering all 11 `CompilerDomainError` variants.
+  """Build a Hypothesis strategy covering all 12 `CompilerDomainError` variants.
 
   Returns:
       `SearchStrategy[CompilerDomainError]`.
@@ -416,6 +418,13 @@ def compiler_domain_errors() -> st.SearchStrategy[CompilerDomainError]:
       subsystem=st.sampled_from(["tracer", "evaluator"]),
       invariant=st.sampled_from(["non_empty_tape", "valid_rank"]),
       context=st.sampled_from(["pop", "reshape"]),
+    ),
+    st.builds(
+      VerificationError,
+      kind=st.sampled_from(list(VerificationFailureKind)),
+      workload=st.sampled_from(["Linear", "Conv2d"]),
+      dialect_or_backend=st.sampled_from(["jax", "webgpu"]),
+      reason=st.sampled_from(["non-finite output", "drift"]),
     ),
   )
 
@@ -918,13 +927,12 @@ def variant_rewrites() -> st.SearchStrategy[VariantRewrite]:
     ),
     st.builds(
       SubgraphMacroRewrite,
-      graph_nodes=st.lists(macro_node, min_size=1, max_size=2).map(tuple),
-      output_node=st.sampled_from([None, "n1"]),
+      nodes=st.lists(macro_node, min_size=1, max_size=2).map(tuple),
       required_imports=imports,
     ),
     st.builds(
       UnsupportedRewrite,
-      missing_message=st.sampled_from([None, "Not supported on target backend"]),
+      reason=st.sampled_from([None, "Not supported on target backend"]),
     ),
   )
 
@@ -946,7 +954,7 @@ def proven_acyclic_graphs(draw: st.DrawFn) -> ProvenGraph[AcyclicSortedPhase]:
       op_type="Input",
       shape_metadata=(2, 4),
       dtype=DType.float32,
-      attributes={"role": "input"},
+      attributes={"name": "x"},
       sharding=PartitionSpec(axes=("data", None)),
     )
   }
@@ -973,7 +981,7 @@ def proven_acyclic_graphs(draw: st.DrawFn) -> ProvenGraph[AcyclicSortedPhase]:
     op_type="Output",
     shape_metadata=(2, 4),
     dtype=DType.float32,
-    attributes={"role": "output"},
+    attributes={"name": "out"},
     inputs=[last_op],
   )
   edges.append(LogicalEdge(source=last_op, target="out"))

@@ -1,18 +1,97 @@
-"""Hardware Instruction Set Architecture (ISA) CST, Register Allocator, Printer, Synthesizer, & ``CheckedIso`` bridges."""
+"""Hardware Instruction Set Architecture (ISA) CST, Snapshot Catalogs, Synthesizer, & ``CheckedIso`` bridges.
+
+Loads canonical NVIDIA SASS (``nvidia_sass_v13.5.1.json``) and AMD RDNA
+(``amd_rdna_v23.1.8.json``) instruction catalogs directly from ``ml_ecosystem_snapshots``.
+"""
 
 from __future__ import annotations
 
+import functools
+import importlib.resources as resources
+import json
 import typing
 
 from ml_switcheroo_compiler.contracts.iso import CheckedIso
 from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
 from ml_switcheroo_ir import Err, LogicalGraph, Ok, Result
+from pydantic import JsonValue
 
 from ml_switcheroo.core.compiler.isa.cst import IsaModule, IsaNode
 from ml_switcheroo.exceptions import MLSwitcherooError
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
+
+
+def _parse_isa_snapshot_file(filename: str, *, lowercase_keys: bool) -> dict[str, dict[str, JsonValue]]:
+  """Load and index an ISA snapshot JSON bundle from ``ml_ecosystem_snapshots.snapshots``.
+
+  Args:
+      filename: Snapshot filename inside ``ml_ecosystem_snapshots.snapshots``.
+      lowercase_keys: Whether instruction mnemonics should also be indexed in lowercase.
+
+  Returns:
+      Mapping from instruction mnemonic to its raw snapshot metadata dictionary.
+  """
+  snap_path = resources.files("ml_ecosystem_snapshots.snapshots").joinpath(filename)
+  with snap_path.open("r", encoding="utf-8") as handle:
+    payload: JsonValue = json.load(handle)
+
+  catalog: dict[str, dict[str, JsonValue]] = {}
+  if not isinstance(payload, dict):
+    return catalog
+  raw_cats = payload.get("categories")
+  if not isinstance(raw_cats, dict):
+    return catalog
+  raw_insts = raw_cats.get("instructions")
+  if not isinstance(raw_insts, list):
+    return catalog
+
+  for entry in raw_insts:
+    if isinstance(entry, dict):
+      raw_name = entry.get("name")
+      if isinstance(raw_name, str) and raw_name:
+        key = raw_name.lower() if lowercase_keys else raw_name
+        catalog[key] = entry
+  return catalog
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_nvidia_sass_isa() -> dict[str, dict[str, JsonValue]]:
+  """Load and memoize ``nvidia_sass_v13.5.1.json`` instructions.
+
+  Returns:
+      Memoized NVIDIA SASS instruction dictionary.
+  """
+  return _parse_isa_snapshot_file("nvidia_sass_v13.5.1.json", lowercase_keys=False)
+
+
+def load_nvidia_sass_isa_catalog() -> dict[str, dict[str, JsonValue]]:
+  """Load grounded NVIDIA SASS instructions from ``ml_ecosystem_snapshots`` (``nvidia_sass_v13.5.1.json``).
+
+  Returns:
+      Shallow-copied mapping from SASS instruction mnemonic (e.g. ``'FFMA'``, ``'LDG'``) to metadata.
+  """
+  return dict(_cached_nvidia_sass_isa())
+
+
+@functools.lru_cache(maxsize=1)
+def _cached_amd_rdna_isa() -> dict[str, dict[str, JsonValue]]:
+  """Load and memoize ``amd_rdna_v23.1.8.json`` instructions.
+
+  Returns:
+      Memoized AMD RDNA instruction dictionary.
+  """
+  return _parse_isa_snapshot_file("amd_rdna_v23.1.8.json", lowercase_keys=True)
+
+
+def load_amd_rdna_isa_catalog() -> dict[str, dict[str, JsonValue]]:
+  """Load grounded AMD RDNA instructions from ``ml_ecosystem_snapshots`` (``amd_rdna_v23.1.8.json``).
+
+  Returns:
+      Shallow-copied mapping from RDNA instruction mnemonic (e.g. ``'v_add_f32_e32'``) to metadata.
+  """
+  return dict(_cached_amd_rdna_isa())
 
 
 def build_nvidia_sass_isa_graph_iso(
@@ -123,4 +202,6 @@ __all__ = [
   "IsaNode",
   "build_nvidia_sass_isa_graph_iso",
   "build_rdna_isa_graph_iso",
+  "load_amd_rdna_isa_catalog",
+  "load_nvidia_sass_isa_catalog",
 ]

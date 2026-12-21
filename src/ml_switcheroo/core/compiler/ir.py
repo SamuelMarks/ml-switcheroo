@@ -1,4 +1,4 @@
-"""Canonical re-exports and typed v0.0.9 projection helpers for ``ml_switcheroo_ir``."""
+"""Canonical re-exports and typed v0.0.11 projection helpers for ``ml_switcheroo_ir``."""
 
 from __future__ import annotations
 
