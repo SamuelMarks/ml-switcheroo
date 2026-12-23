@@ -53,6 +53,10 @@ def clean() -> None:
   if ops_dir.exists():
     shutil.rmtree(ops_dir, ignore_errors=True)
 
+  ops_yaml = DOCS_DIR / "operations.yaml"
+  if ops_yaml.exists():
+    ops_yaml.unlink()
+
   static_dir = DOCS_DIR / "_static"
   if static_dir.exists():
     for whl in static_dir.glob("*.whl"):

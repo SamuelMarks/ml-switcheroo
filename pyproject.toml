@@ -28,6 +28,9 @@ exclude = [
     "src/ml_switcheroo/**/*.yml",
 ]
 
+[tool.hatch.build.targets.wheel.shared-scripts]
+"src/ml_switcheroo/cli/emoji_entry.py" = "🔄🦘"
+
 [tool.hatch.metadata]
 allow-direct-references = true
 
@@ -40,7 +43,6 @@ docs = ["docs/docs-requirements.txt"]
 
 [project.scripts]
 ml_switcheroo = "ml_switcheroo.cli.__main__:main"
-"🔄🦘" = "ml_switcheroo.cli.__main__:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

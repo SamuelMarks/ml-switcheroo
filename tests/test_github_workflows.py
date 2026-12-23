@@ -1,4 +1,4 @@
-"""Tests verifying GitHub Actions release and CI workflow configurations."""
+"""Tests verifying the unified GitHub Actions CI and tag-gated release workflow (`.github/workflows/ci.yml`)."""
 
 from pathlib import Path
 
@@ -40,6 +40,7 @@ class _WorkflowStep(BaseModel):
 
   Attributes:
       name: Step display name.
+      step_if: Conditional ``if`` expression guarding the step.
       uses: Action reference string when invoking an action.
       run: Shell command string when running a script step.
       step_with: Input mapping supplied via the YAML ``with`` block.
@@ -48,6 +49,7 @@ class _WorkflowStep(BaseModel):
   model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
   name: str = ""
+  step_if: str = Field(default="", alias="if")
   uses: str = ""
   run: str = ""
   step_with: dict[str, JsonValue] = Field(default_factory=dict, alias="with")
@@ -57,11 +59,13 @@ class _WorkflowJob(BaseModel):
   """Parsed GitHub Actions workflow job.
 
   Attributes:
+      job_if: Conditional ``if`` expression guarding the job.
       steps: Ordered sequence of steps in the job.
   """
 
-  model_config = ConfigDict(extra="ignore")
+  model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
+  job_if: str = Field(default="", alias="if")
   steps: list[_WorkflowStep] = Field(default_factory=list)
 
 
@@ -69,12 +73,14 @@ class _WorkflowFile(BaseModel):
   """Parsed top-level GitHub Actions workflow document.
 
   Attributes:
+      name: Top-level workflow display name.
       triggers: Trigger definitions parsed from the YAML ``on`` key.
       jobs: Mapping from job identifier to job configuration.
   """
 
   model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
+  name: str = ""
   triggers: _WorkflowTriggers = Field(alias="on")
   jobs: dict[str, _WorkflowJob]
 
@@ -95,15 +101,30 @@ def _load_workflow(filename: str) -> _WorkflowFile:
   return _WorkflowFile.model_validate(normalized)
 
 
-def test_release_workflow_uses_native_latest_and_uploads_wheel_and_docs() -> None:
-  """Verify release.yml avoids literal latest tag, uploads wheel artifact, and releases wheel + docs zip."""
-  workflow = _load_workflow("release.yml")
+def test_only_unified_ci_workflow_exists() -> None:
+  """Verify legacy `release.yml` and `test_and_release.yml` are removed in favor of `ci.yml`."""
+  assert (WORKFLOWS_DIR / "ci.yml").is_file()
+  assert not (WORKFLOWS_DIR / "release.yml").exists()
+  assert not (WORKFLOWS_DIR / "test_and_release.yml").exists()
 
+
+def test_ci_workflow_tag_isolation_and_release_guards() -> None:
+  """Verify `ci.yml` skips tests on `v*` tags and strictly gates releases to `v*` tags."""
+  workflow = _load_workflow("ci.yml")
+
+  assert workflow.name == "CI"
   assert workflow.triggers.push is not None
-  assert "v*.*.*" in workflow.triggers.push.tags
+  assert "master" in workflow.triggers.push.branches
+  assert "v*" in workflow.triggers.push.tags
   assert "latest" not in workflow.triggers.push.tags
 
-  steps = workflow.jobs["build-and-release"].steps
+  test_job = workflow.jobs["test"]
+  assert test_job.job_if == "!startsWith(github.ref, 'refs/tags/v')"
+
+  release_job = workflow.jobs["build-and-release"]
+  assert release_job.job_if == "startsWith(github.ref, 'refs/tags/v')"
+
+  steps = release_job.steps
   run_scripts = [step.run for step in steps if step.run]
   assert any("uv" in script and "build" in script for script in run_scripts)
   assert any("make docs_all" in script for script in run_scripts)
@@ -116,6 +137,7 @@ def test_release_workflow_uses_native_latest_and_uploads_wheel_and_docs() -> Non
 
   release_steps = [step for step in steps if step.uses.startswith("softprops/action-gh-release@")]
   assert len(release_steps) == 1
+  assert release_steps[0].step_if == "startsWith(github.ref, 'refs/tags/v')"
   release_with = release_steps[0].step_with
   assert "tag_name" not in release_with
   assert release_with["make_latest"] is True
@@ -124,9 +146,9 @@ def test_release_workflow_uses_native_latest_and_uploads_wheel_and_docs() -> Non
   assert "dist/ml-switcheroo-docs.zip" in files_spec
 
 
-def test_ci_workflow_uploads_wheel_artifact() -> None:
-  """Verify test_and_release.yml builds the wheel and uploads it as a GitHub Actions artifact."""
-  workflow = _load_workflow("test_and_release.yml")
+def test_ci_test_job_uploads_wheel_artifact() -> None:
+  """Verify the `test` job in `ci.yml` builds the wheel and uploads it as an unarchived artifact."""
+  workflow = _load_workflow("ci.yml")
   steps = workflow.jobs["test"].steps
 
   build_steps = [step for step in steps if "uv build --wheel" in step.run]

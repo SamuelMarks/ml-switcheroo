@@ -1,8 +1,9 @@
-name: Test and release
+name: CI
 
 on:
   push:
     branches: ["master"]
+    tags: ["v*"]
   pull_request:
     branches: ["master"]
   workflow_dispatch:
@@ -10,6 +11,7 @@ on:
 jobs:
   test:
     name: Python ${{ matrix.python-version }}
+    if: "!startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -18,9 +20,8 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     env:
-      # Configure uv to use the system Python if we wanted,
-      # but here we will create a dedicated venv for isolation.
-      UV_SYSTEM_PYTHON: 0
+      # Configure uv to use the dedicated venv created below rather than system Python.
+      UV_PIP_SYSTEM_PYTHON: "0"
       PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
 
     steps:
@@ -98,43 +99,62 @@ jobs:
           archive: false
           if-no-files-found: error
 
-# This code works but is disabled as I'm doing manual doc releases:
-#
-#      - name: Doc build
-#        run: |
-#          source .venv/bin/activate
-#          uv pip install -r docs/docs-requirements.txt
-#          python3 scripts/build_docs.py
-#
-#      - name: Doc build
-#        run: |
-#          source .venv/bin/activate
-#          uv pip install -r docs/docs-requirements.txt
-#          python3 scripts/build_docs.py
-#          cp -r docs/_build/html ${GITHUB_WORKSPACE}/ml-switcheroo-docs
-#
-#      - name: Checkout source code
-#        uses: actions/checkout@v6
-#        with:
-#          repository: 'SamuelMarks/samuelmarks.github.io'
-#          path: 'samuelmarks.github.io'
-#
-#      - name: Release docs
-#        env:
-#          GITHUB_TOKEN: ${{ secrets.CUSTOM_GITHUB_TOKEN }}
-#          GH_TOKEN: ${{ secrets.CUSTOM_GITHUB_TOKEN }}
-#        run: |
-#          cd "${GITHUB_WORKSPACE}"'/samuelmarks.github.io'
-#          rm -rf 'ml-switcheroo'
-#          cp -r "${GITHUB_WORKSPACE}"'/ml-switcheroo-docs' 'ml-switcheroo'
-#
-#          email_author="$(git log -1 --pretty=format:'%an <%ce>')"
-#          author="${email_author% *}"
-#          git config --global user.name "${author}"
-#          email="${email_author#*<}"; email="${email::-1}"
-#          git config --global user.email "${email}"
-#
-#          git add 'ml-switcheroo'
-#          git commit -m '[ml-switcheroo] Add/update docs'
-#          # git push origin master # TODO
-#
+  build-and-release:
+    name: Build Wheel, Docs, and Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    # Permissions required to upload files to GitHub Releases
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      # test job uses uv; using non-uv pip/build here preserves packaging heterogeneity
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools and deps
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install build uv
+          python3 -m pip install -r requirements.txt -r docs/docs-requirements.txt
+
+      - name: Build Wheel
+        # This matches the logic inside scripts/build_docs.py
+        # It will output the .whl file to the dist/ directory
+        run: python3 -m build . --wheel
+
+      - name: Build Full Documentation
+        run: make docs_all
+
+      - name: Archive Documentation Output
+        run: |
+          test -f docs/_build/html/index.html
+          python3 -c "import shutil; shutil.make_archive('dist/ml-switcheroo-docs', 'zip', 'docs/_build/html')"
+
+      - name: Upload Wheel Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.whl
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload to GitHub Releases
+        uses: softprops/action-gh-release@v3
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          # Uploads the built .whl and zipped `make docs_all` HTML output to the pushed tag's release
+          files: |
+            dist/*.whl
+            dist/ml-switcheroo-docs.zip
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          make_latest: true

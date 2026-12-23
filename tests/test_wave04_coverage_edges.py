@@ -210,20 +210,27 @@ def test_wave04_isa_and_synthesizer_macro_loader_branches(tmp_path: Path) -> Non
       tmp_path: Pytest temporary directory fixture.
   """
   assert "FFMA" in isa_pkg.load_nvidia_sass_isa_catalog()
-  assert "v_add_f32_e32" in isa_pkg.load_amd_rdna_isa_catalog()
+  rdna_cat = isa_pkg.load_amd_rdna_isa_catalog()
+  assert "v_add_f32_e32" in rdna_cat
+  assert "s_branch" in rdna_cat
 
   for payload in (
     "[]",
     '{"categories": []}',
     '{"categories": {"instructions": "bad"}}',
-    '{"categories": {"instructions": ["bad", {"name": ""}, {"name": "INST_A"}]}}',
+    '{"categories": {"instructions": ["bad", {"name": ""}, {"name": "INST_PLAIN"}, {"name": "INST_A", "instruction_modifiers": ["_E32", "clamp", 1]}]}}',
   ):
     with patch.object(importlib_resources, "files", return_value=_DummyResourcePackage(payload)):
-      parsed = isa_pkg._parse_isa_snapshot_file("dummy.json", lowercase_keys=True)
+      parsed = isa_pkg._parse_isa_snapshot_file("dummy.json", lowercase_keys=False)
       if "INST_A" in payload:
-        assert "inst_a" in parsed
+        assert "INST_A" in parsed
+        assert "INST_A_E32" in parsed
       else:
         assert parsed == {}
+
+  odl_fault = Err(SnapshotNotFoundFault(target="odl"))
+  with patch("ml_ecosystem_snapshots.odl.load_all_odl_operations", return_value=odl_fault):
+    assert isa_pkg._collect_odl_isa_entries("rdna") == {}
 
   yaml_list = tmp_path / "list_macros.yaml"
   yaml_list.write_text("- item1\n- item2\n", encoding="utf-8")

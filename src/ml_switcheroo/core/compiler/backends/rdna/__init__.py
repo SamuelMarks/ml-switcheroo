@@ -7,4 +7,6 @@ from the Logical Graph representation.
 from ml_switcheroo.core.compiler.backends.rdna.emitter import RdnaEmitter
 from ml_switcheroo.core.compiler.backends.rdna.synthesizer import RdnaBackend, RdnaSynthesizer
 
-__all__ = ["RdnaBackend", "RdnaEmitter", "RdnaSynthesizer"]
+RDNA_DIALECT_KEY: str = "rdna"
+
+__all__ = ["RDNA_DIALECT_KEY", "RdnaBackend", "RdnaEmitter", "RdnaSynthesizer"]

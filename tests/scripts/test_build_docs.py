@@ -54,6 +54,8 @@ def test_clean(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatc
   api_dir.mkdir()
   ops_dir: Path = docs_dir / "ops"
   ops_dir.mkdir()
+  ops_yaml: Path = docs_dir / "operations.yaml"
+  ops_yaml.write_text("[]", encoding="utf-8")
 
   dest: Path = docs_dir / "README.md"
   dest.write_text("test")
@@ -70,6 +72,7 @@ def test_clean(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatc
   assert not build_dir.exists()
   assert not api_dir.exists()
   assert not ops_dir.exists()
+  assert not ops_yaml.exists()
   assert not dest.exists()
   assert not (static_dir / "old.whl").exists()
   assert not (static_dir / "wheels.json").exists()

@@ -22,17 +22,20 @@ def ensure_io_plugin() -> None:
 
 
 @pytest.fixture(scope="module")
-def hydrated_semantics() -> SemanticsManager:
+def hydrated_semantics(tmp_path_factory: pytest.TempPathFactory) -> SemanticsManager:
   """Create a configured `SemanticsManager` fixture for I/O wiring e2e tests.
+
+  Args:
+      tmp_path_factory: Pytest temporary directory factory fixture.
 
   Returns:
       Configured `hydrated_semantics` fixture value (SemanticsManager).
   """
-  from unittest.mock import mock_open, patch
+  from unittest.mock import patch
 
+  iso_sem_dir = tmp_path_factory.mktemp("io_wiring_semantics")
   mgr = SemanticsManager()
-  m_open = mock_open()
-  with patch("builtins.open", m_open):
+  with patch("ml_switcheroo.semantics.manager.resolve_semantics_dir", return_value=iso_sem_dir):
     mgr.update_definition(
       "TorchSave",
       {

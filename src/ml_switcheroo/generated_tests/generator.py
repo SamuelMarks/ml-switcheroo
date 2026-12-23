@@ -452,3 +452,9 @@ class TestCaseGenerator:
       footer = [cst.EmptyLine()]
       mod = cst.Module(body=module_body, footer=footer)
       out_file.write_text(mod.code, encoding="utf-8")
+
+
+__all__ = [
+  "SemanticsInputMap",
+  "TestCaseGenerator",
+]

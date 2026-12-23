@@ -53,7 +53,45 @@ def _parse_isa_snapshot_file(filename: str, *, lowercase_keys: bool) -> dict[str
       if isinstance(raw_name, str) and raw_name:
         key = raw_name.lower() if lowercase_keys else raw_name
         catalog[key] = entry
+        raw_mods = entry.get("instruction_modifiers")
+        if isinstance(raw_mods, list):
+          for mod in raw_mods:
+            if isinstance(mod, str) and mod.startswith("_"):
+              suffix = mod.lower() if lowercase_keys else mod
+              catalog.setdefault(f"{key}{suffix}", entry)
   return catalog
+
+
+def _collect_odl_isa_entries(dialect_key: str) -> dict[str, dict[str, JsonValue]]:
+  """Extract grounded non-macro ISA instruction mnemonics from bundled ODL operations.
+
+  Args:
+      dialect_key: Dialect variant identifier (e.g., ``RDNA_DIALECT_KEY``).
+
+  Returns:
+      Mapping from lowercased instruction mnemonic to synthesized metadata dictionary.
+  """
+  from ml_ecosystem_snapshots.odl import load_all_odl_operations
+
+  ops_res = load_all_odl_operations()
+  if not isinstance(ops_res, Ok):
+    return {}
+
+  derived: dict[str, dict[str, JsonValue]] = {}
+  for op_model in ops_res.value.values():
+    variant = op_model.variants.get(dialect_key)
+    raw_api = variant.api if variant is not None else None
+    if isinstance(raw_api, str) and raw_api and not raw_api.startswith((";", "Macro.")):
+      mnemonic = raw_api.strip().lower()
+      derived.setdefault(
+        mnemonic,
+        {
+          "name": mnemonic,
+          "api_path": f"{dialect_key}.inst.{mnemonic}",
+          "docstring": op_model.description,
+        },
+      )
+  return derived
 
 
 @functools.lru_cache(maxsize=1)
@@ -77,12 +115,17 @@ def load_nvidia_sass_isa_catalog() -> dict[str, dict[str, JsonValue]]:
 
 @functools.lru_cache(maxsize=1)
 def _cached_amd_rdna_isa() -> dict[str, dict[str, JsonValue]]:
-  """Load and memoize ``amd_rdna_v23.1.8.json`` instructions.
+  """Load and memoize ``amd_rdna_v23.1.8.json`` and grounded ODL RDNA instructions.
 
   Returns:
       Memoized AMD RDNA instruction dictionary.
   """
-  return _parse_isa_snapshot_file("amd_rdna_v23.1.8.json", lowercase_keys=True)
+  from ml_switcheroo.core.compiler.backends.rdna import RDNA_DIALECT_KEY
+
+  catalog = _parse_isa_snapshot_file("amd_rdna_v23.1.8.json", lowercase_keys=True)
+  for mnemonic, meta in _collect_odl_isa_entries(RDNA_DIALECT_KEY).items():
+    catalog.setdefault(mnemonic, meta)
+  return catalog
 
 
 def load_amd_rdna_isa_catalog() -> dict[str, dict[str, JsonValue]]:

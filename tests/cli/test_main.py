@@ -196,3 +196,32 @@ def test_main_real_file_commands(
   with patch("sys.argv", ["ml-switcheroo", "schema"]), pytest.raises(SystemExit) as exc_main:
     runpy.run_module("ml_switcheroo.cli.__main__", run_name="__main__")
   assert exc_main.value.code == 0
+
+
+def test_emoji_entrypoint_and_pyproject_script_compliance(capsys: pytest.CaptureFixture[str]) -> None:
+  """Verify PEP 427 `emoji_entry` delegation and `uv >= 0.14.0` `[project.scripts]` name compliance.
+
+  Args:
+      capsys: Pytest stdout/stderr capture fixture.
+  """
+  import re
+
+  from ml_switcheroo.cli.emoji_entry import run_emoji_entrypoint
+
+  if sys.version_info >= (3, 11):
+    import tomllib
+  else:
+    import tomli as tomllib
+
+  assert run_emoji_entrypoint(["completion", "zsh"]) == 0
+  assert "🔄🦘" in capsys.readouterr().out
+
+  repo_root = Path(__file__).resolve().parents[2]
+  pyproject_data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+  project_scripts = pyproject_data["project"]["scripts"]
+  valid_console_script_re = re.compile(r"^[A-Za-z0-9._-]+$")
+  for script_name in project_scripts:
+    assert valid_console_script_re.match(script_name), f"Non-compliant console_script name: {script_name!r}"
+
+  shared_scripts = pyproject_data["tool"]["hatch"]["build"]["targets"]["wheel"]["shared-scripts"]
+  assert shared_scripts["src/ml_switcheroo/cli/emoji_entry.py"] == "🔄🦘"

@@ -143,26 +143,32 @@ def test_manager_build_index_no_priority_scores() -> None:
   assert len(sm.data) >= 1
 
 
-def test_manager_update_definition() -> None:
-  """Verify `SemanticsManager` emits `NewOp` for manager update definition."""
-  from unittest.mock import mock_open, patch
+def test_manager_update_definition(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  """Verify `SemanticsManager` emits `NewOp` for manager update definition.
 
+  Args:
+      tmp_path: Pytest temporary directory fixture.
+      monkeypatch: Pytest monkeypatch fixture.
+  """
+  from unittest.mock import patch
+
+  import ml_switcheroo.semantics.manager as mgr_mod
   from ml_switcheroo.semantics.manager import SemanticsManager
 
+  monkeypatch.setattr(mgr_mod, "resolve_semantics_dir", lambda: tmp_path)
   sm = SemanticsManager()
 
   # Validation error
   sm.update_definition("Abs", {"operation": "Abs", "std_args": "NOT_A_LIST"})  # Will trigger Pydantic error
 
   # Valid
-  m_open = mock_open()
-  with patch("builtins.open", m_open), patch("pathlib.Path.mkdir"):
-    sm.update_definition("NewOp", {"variants": {"torch": {"api": "torch.new_op"}, "jax": {}}})
-    assert "NewOp" in sm.data
-    assert "torch.new_op" in sm._reverse_index
+  sm.update_definition("NewOp", {"variants": {"torch": {"api": "torch.new_op"}, "jax": {}}})
+  assert "NewOp" in sm.data
+  assert "torch.new_op" in sm._reverse_index
+  assert (tmp_path / "operations" / "NewOp.yaml").is_file()
 
   # Write error
-  with patch("builtins.open", side_effect=OSError("Write err")), patch("pathlib.Path.mkdir"):
+  with patch("pathlib.Path.write_text", side_effect=OSError("Write err")):
     sm.update_definition("WriteFail", {"variants": {"torch": {"api": "torch.write_fail"}}})
     assert "WriteFail" in sm.data
 

@@ -18,6 +18,7 @@ import shutil
 from pathlib import Path
 
 ON_DEVICE_WHEEL_PACKAGES: tuple[str, ...] = (
+  "ml_switcheroo_types",
   "ml_switcheroo_ir",
   "ml_ecosystem_snapshots",
   "cdd",
