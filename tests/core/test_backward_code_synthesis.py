@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import types
+from collections.abc import Callable
 from unittest import mock
 
 import libcst as cst
@@ -58,31 +60,67 @@ def test_synthesize_target_backward_code_live_and_fallback(monkeypatch: pytest.M
   Args:
       monkeypatch: Pytest monkeypatch fixture.
   """
+  real_import_module = importlib.import_module
+  ir_to_ast_mod_name = "ml_switcheroo_compiler.backends.ir_to_ast"
+
+  def _make_selective_importer(
+    replacement: types.ModuleType | None,
+  ) -> Callable[[str, str | None], types.ModuleType]:
+    """Build an `import_module` side-effect intercepting only `ir_to_ast_mod_name`.
+
+    Args:
+        replacement: Stub module to return for `ir_to_ast_mod_name`, or `None` to raise `ImportError`.
+
+    Returns:
+        Selective module importer callable.
+    """
+
+    def _selective_import(name: str, package: str | None = None) -> types.ModuleType:
+      """Import `name`, intercepting only `ml_switcheroo_compiler.backends.ir_to_ast`.
+
+      Args:
+          name: Dotted module path.
+          package: Optional anchor package for relative imports.
+
+      Returns:
+          Resolved or stubbed `types.ModuleType`.
+
+      Raises:
+          ImportError: When `name == ir_to_ast_mod_name` and `replacement` is `None`.
+      """
+      if name == ir_to_ast_mod_name:
+        if replacement is None:
+          raise ImportError("no ir_to_ast")
+        return replacement
+      return real_import_module(name, package)
+
+    return _selective_import
+
   g = _sample_backward_graph()
-  stub_ir_to_ast = types.ModuleType("ml_switcheroo_compiler.backends.ir_to_ast")
+  stub_ir_to_ast = types.ModuleType(ir_to_ast_mod_name)
   monkeypatch.setattr(
     stub_ir_to_ast, "emit_ir_to_ast", lambda graph, fw: cst.parse_module("grad_x = x\nreturn grad_x\n"), raising=False
   )
-  with mock.patch("importlib.import_module", return_value=stub_ir_to_ast):
+  with mock.patch("importlib.import_module", side_effect=_make_selective_importer(stub_ir_to_ast)):
     for target in ("jax", "torch", "mlx", "keras", "tensorflow"):
       bwd_code = synthesize_target_backward_code(g, target_fw=target)
       assert "def synthesized_backward_vjp(x):" in bwd_code
 
   # Empty CST module emitted by emit_ir_to_ast falls back to PythonBackend
-  stub_empty_ir_to_ast = types.ModuleType("ml_switcheroo_compiler.backends.ir_to_ast")
+  stub_empty_ir_to_ast = types.ModuleType(ir_to_ast_mod_name)
   monkeypatch.setattr(stub_empty_ir_to_ast, "emit_ir_to_ast", lambda graph, fw: cst.Module(body=[]), raising=False)
-  with mock.patch("importlib.import_module", return_value=stub_empty_ir_to_ast):
+  with mock.patch("importlib.import_module", side_effect=_make_selective_importer(stub_empty_ir_to_ast)):
     empty_fallback = synthesize_target_backward_code(g, target_fw="jax")
     assert "Synthesized Backward/VJP Graph (jax)" in empty_fallback
 
   # Test fallback to PythonBackend when emit_ir_to_ast raises
-  with mock.patch("importlib.import_module", side_effect=ImportError("no ir_to_ast")):
+  with mock.patch("importlib.import_module", side_effect=_make_selective_importer(None)):
     fallback_code = synthesize_target_backward_code(g, target_fw="jax")
     assert "Synthesized Backward/VJP Graph (jax)" in fallback_code
 
   with (
     mock.patch("ml_switcheroo.core.ir_bridge.PythonBackend.compile", side_effect=RuntimeError("backend failure")),
-    mock.patch("importlib.import_module", side_effect=ImportError("no ir_to_ast")),
+    mock.patch("importlib.import_module", side_effect=_make_selective_importer(None)),
   ):
     err_fallback = synthesize_target_backward_code(g, target_fw="jax")
     assert "def synthesized_backward_vjp(x):" in err_fallback

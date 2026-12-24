@@ -312,6 +312,23 @@ def _augment_mlx_aliases(fw_snap: dict[str, dict[str, JsonValue]]) -> None:
     )
 
 
+def _augment_isa_aliases(fw: str, fw_snap: dict[str, dict[str, JsonValue]]) -> None:
+  """Hydrate ``rdna`` and ``nvidia_sass`` snapshot dictionaries from grounded ISA catalogs.
+
+  Args:
+      fw: Canonical hardware ISA dialect identifier (``"rdna"`` or ``"nvidia_sass"``).
+      fw_snap: Flattened ISA snapshot lookup dictionary.
+  """
+  from ml_switcheroo.core.compiler.isa import (
+    load_amd_rdna_isa_catalog,
+    load_nvidia_sass_isa_catalog,
+  )
+
+  catalog = load_amd_rdna_isa_catalog() if fw == "rdna" else load_nvidia_sass_isa_catalog()
+  for mnemonic, meta in catalog.items():
+    fw_snap.setdefault(mnemonic, meta)
+
+
 def _augment_framework_aliases(fw: str, fw_snap: dict[str, dict[str, JsonValue]]) -> None:
   """Index top-level module aliases, dtype objects, and re-exported functions from snapshots.
 
@@ -379,6 +396,8 @@ def _augment_framework_aliases(fw: str, fw_snap: dict[str, dict[str, JsonValue]]
       "keras.random.SeedGenerator",
       {"api_path": "keras.random.SeedGenerator", "params": [{"name": "seed", "default": "None"}]},
     )
+  elif fw in ("rdna", "nvidia_sass"):
+    _augment_isa_aliases(fw, fw_snap)
 
 
 def build_grounding_engine_from_proven(
@@ -931,17 +950,18 @@ def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path
   except (TypeError, OSError):
     pass
 
-  repo_parent = Path(__file__).resolve().parent.parent.parent
-  parent_snap = repo_parent / "ml-ecosystem-snapshots" / "src" / "ml_ecosystem_snapshots"
-  dirs_to_search.extend(
-    candidate
-    for candidate in (
-      parent_snap / "snapshots",
-      parent_snap / "frameworks",
-      repo_parent / "ml-ecosystem-snapshots" / "snapshots",
+  if not dirs_to_search:
+    repo_parent = Path(__file__).resolve().parents[3]
+    parent_snap = repo_parent / "ml-ecosystem-snapshots" / "src" / "ml_ecosystem_snapshots"
+    dirs_to_search.extend(
+      candidate
+      for candidate in (
+        parent_snap / "snapshots",
+        parent_snap / "frameworks",
+        repo_parent / "ml-ecosystem-snapshots" / "snapshots",
+      )
+      if candidate.exists()
     )
-    if candidate.exists()
-  )
   return dirs_to_search
 
 

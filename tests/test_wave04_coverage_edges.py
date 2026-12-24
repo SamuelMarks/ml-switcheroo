@@ -209,7 +209,10 @@ def test_wave04_isa_and_synthesizer_macro_loader_branches(tmp_path: Path) -> Non
   Args:
       tmp_path: Pytest temporary directory fixture.
   """
-  assert "FFMA" in isa_pkg.load_nvidia_sass_isa_catalog()
+  sass_cat = isa_pkg.load_nvidia_sass_isa_catalog()
+  assert "FFMA" in sass_cat
+  assert "ACQBULK" in sass_cat
+  assert "nvidia_sass.at_function" not in sass_cat
   rdna_cat = isa_pkg.load_amd_rdna_isa_catalog()
   assert "v_add_f32_e32" in rdna_cat
   assert "s_branch" in rdna_cat

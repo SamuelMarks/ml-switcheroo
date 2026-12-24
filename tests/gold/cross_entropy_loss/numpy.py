@@ -5,13 +5,13 @@ import numpy.typing
 
 
 def compute_loss(
-  logits: np.typing.NDArray[np.float64], targets: np.typing.NDArray[np.float64]
+  logits: np.typing.NDArray[np.float64], targets: np.typing.NDArray[np.int64]
 ) -> np.typing.NDArray[np.float64]:
   """Computes loss.
 
   Args:
       logits: Input `logits` parameter value (`np.typing.NDArray[np.float64]`).
-      targets: Input `targets` parameter value (`np.typing.NDArray[np.float64]`).
+      targets: Integer target class indices (`np.typing.NDArray[np.int64]`).
 
   Returns:
       Resulting `np.typing.NDArray[np.float64]` from compute loss.

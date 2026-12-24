@@ -379,6 +379,18 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
   _augment_framework_aliases("numpy", {"numpy.add": {"api_path": "numpy.add"}})
   _augment_framework_aliases("tensorflow", {"tf.add": {"api_path": "tf.add"}})
   _augment_framework_aliases("keras", {"keras.add": {"api_path": "keras.add"}})
+  jax_ufunc_empty: dict[str, dict[str, JsonValue]] = {
+    "jax.numpy.ufunc": {"api_path": "jax.numpy.ufunc", "params": []},
+  }
+  _augment_framework_aliases("jax", jax_ufunc_empty)
+  assert bool(jax_ufunc_empty["jax.numpy.ufunc"].get("params"))
+  assert "jnp.ufunc" in jax_ufunc_empty
+  rdna_aug: dict[str, dict[str, JsonValue]] = {"v_add_f32": {"api_path": "amd_rdna.inst.v_add_f32"}}
+  _augment_framework_aliases("rdna", rdna_aug)
+  assert "s_branch" in rdna_aug
+  sass_aug: dict[str, dict[str, JsonValue]] = {"FFMA": {"api_path": "nvidia_sass.inst.FFMA"}}
+  _augment_framework_aliases("nvidia_sass", sass_aug)
+  assert "ACQBULK" in sass_aug
 
   sibling_ir = Path(__file__).resolve().parent.parent.parent / "ml-switcheroo-ir" / "src"
   sibling_ir_up = sibling_ir.parent.parent.parent / "ml-switcheroo-ir" / "src"
@@ -684,9 +696,20 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
 
   with (
     patch("importlib.resources.files", side_effect=OSError("no res")),
-    patch.object(snap_loader, "Path", return_value=tmp_path / "nonexistent_root"),
+    patch.object(snap_loader, "__file__", str(tmp_path / "nonexistent_root" / "a" / "b" / "c" / "loader.py")),
   ):
     assert load_snapshots_multi(None) == {}
+
+  sib_snap = tmp_path / "sib_workspace" / "ml-ecosystem-snapshots" / "snapshots"
+  sib_snap.mkdir(parents=True)
+  fake_loader = tmp_path / "sib_workspace" / "ml-switcheroo" / "scripts" / "snapshots" / "loader.py"
+  fake_loader.parent.mkdir(parents=True)
+  fake_loader.write_text("", encoding="utf-8")
+  with (
+    patch("importlib.resources.files", side_effect=OSError("no res")),
+    patch.object(snap_loader, "__file__", str(fake_loader)),
+  ):
+    assert sib_snap.resolve() in snap_loader._resolve_snapshot_search_dirs(None)
 
   assert isinstance(compute_snapshot_checksums(None), dict)
   cs_dir = tmp_path / "cs_dir"

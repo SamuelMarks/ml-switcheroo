@@ -62,14 +62,19 @@ def _parse_isa_snapshot_file(filename: str, *, lowercase_keys: bool) -> dict[str
   return catalog
 
 
-def _collect_odl_isa_entries(dialect_key: str) -> dict[str, dict[str, JsonValue]]:
+def _collect_odl_isa_entries(
+  dialect_key: str,
+  *,
+  lowercase_keys: bool = True,
+) -> dict[str, dict[str, JsonValue]]:
   """Extract grounded non-macro ISA instruction mnemonics from bundled ODL operations.
 
   Args:
-      dialect_key: Dialect variant identifier (e.g., ``RDNA_DIALECT_KEY``).
+      dialect_key: Dialect variant identifier (e.g., ``RDNA_DIALECT_KEY`` or ``NVIDIA_SASS_DIALECT_KEY``).
+      lowercase_keys: Whether normalized instruction mnemonics should be lowercased.
 
   Returns:
-      Mapping from lowercased instruction mnemonic to synthesized metadata dictionary.
+      Mapping from normalized instruction mnemonic to synthesized metadata dictionary.
   """
   from ml_ecosystem_snapshots.odl import load_all_odl_operations
 
@@ -78,11 +83,13 @@ def _collect_odl_isa_entries(dialect_key: str) -> dict[str, dict[str, JsonValue]
     return {}
 
   derived: dict[str, dict[str, JsonValue]] = {}
+  excluded_prefixes = (";", "Macro.", f"{dialect_key}.")
   for op_model in ops_res.value.values():
     variant = op_model.variants.get(dialect_key)
     raw_api = variant.api if variant is not None else None
-    if isinstance(raw_api, str) and raw_api and not raw_api.startswith((";", "Macro.")):
-      mnemonic = raw_api.strip().lower()
+    if isinstance(raw_api, str) and raw_api and not raw_api.startswith(excluded_prefixes):
+      base_tok = raw_api.strip().split(".")[0]
+      mnemonic = base_tok.lower() if lowercase_keys else base_tok.upper()
       derived.setdefault(
         mnemonic,
         {
@@ -96,12 +103,17 @@ def _collect_odl_isa_entries(dialect_key: str) -> dict[str, dict[str, JsonValue]
 
 @functools.lru_cache(maxsize=1)
 def _cached_nvidia_sass_isa() -> dict[str, dict[str, JsonValue]]:
-  """Load and memoize ``nvidia_sass_v13.5.1.json`` instructions.
+  """Load and memoize ``nvidia_sass_v13.5.1.json`` and grounded ODL NVIDIA SASS instructions.
 
   Returns:
       Memoized NVIDIA SASS instruction dictionary.
   """
-  return _parse_isa_snapshot_file("nvidia_sass_v13.5.1.json", lowercase_keys=False)
+  from ml_switcheroo.core.compiler.backends.nvidia_sass import NVIDIA_SASS_DIALECT_KEY
+
+  catalog = _parse_isa_snapshot_file("nvidia_sass_v13.5.1.json", lowercase_keys=False)
+  for mnemonic, meta in _collect_odl_isa_entries(NVIDIA_SASS_DIALECT_KEY, lowercase_keys=False).items():
+    catalog.setdefault(mnemonic, meta)
+  return catalog
 
 
 def load_nvidia_sass_isa_catalog() -> dict[str, dict[str, JsonValue]]:

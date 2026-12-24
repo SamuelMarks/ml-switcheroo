@@ -52,7 +52,7 @@ jobs:
         if: matrix.python-version == '3.14'
         run: |
           source .venv/bin/activate
-          pytest -n auto --durations=10 --cov=src --cov=scripts --cov=docs --cov-fail-under=100 --cov-branch --cov-report=json -W error::DeprecationWarning tests
+          pytest -n auto --durations=10 --cov=src --cov=scripts --cov=docs --cov-fail-under=100 --cov-branch --cov-report=json --cov-report=term-missing:skip-covered -W error::DeprecationWarning tests
           python scripts/check_function_coverage.py
 
       - name: Run Pytest (fast, no coverage)

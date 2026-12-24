@@ -180,7 +180,9 @@ def test_gold_numpy_numerical_execution_parity() -> None:
   """Execute NumPy golden reference modules and verify numerical invariants."""
   from tests.gold.concat.numpy import concat_tensors
   from tests.gold.cond_control_flow.numpy import conditional_op
+  from tests.gold.cross_entropy_loss.numpy import compute_loss
   from tests.gold.elementwise_relu.numpy import relu_activation
+  from tests.gold.embedding.numpy import EmbeddingModel
   from tests.gold.gradient_clipping.numpy import clip_grads
   from tests.gold.group_norm.numpy import GNModel
   from tests.gold.masked_fill.numpy import causal_mask_fill
@@ -192,6 +194,18 @@ def test_gold_numpy_numerical_execution_parity() -> None:
   x = np.array([[-2.0, 0.0, 3.0]], dtype=np.float64)
   np.testing.assert_allclose(relu_activation(x), np.array([[0.0, 0.0, 3.0]]))
   np.testing.assert_allclose(concat_tensors(x, x, axis=0).shape, (2, 3))
+
+  emb = EmbeddingModel(num_embeddings=4, embedding_dim=3)
+  token_ids = np.array([[0, 2]], dtype=np.int64)
+  emb_out = emb(token_ids)
+  assert emb_out.shape == (1, 2, 3)
+  np.testing.assert_allclose(emb_out[0, 0], emb.weight[0])
+  np.testing.assert_allclose(emb_out[0, 1], emb.weight[2])
+
+  ce_logits = np.array([[2.0, 0.0], [0.0, 2.0]], dtype=np.float64)
+  ce_targets = np.array([0, 1], dtype=np.int64)
+  ce_loss = compute_loss(ce_logits, ce_targets)
+  np.testing.assert_allclose(ce_loss, np.log(1.0 + np.exp(-2.0)), rtol=1e-6)
 
   np.testing.assert_allclose(conditional_op(np.array([True]), x), np.array([[-4.0, 0.0, 6.0]]))
   np.testing.assert_allclose(conditional_op(np.array([False]), x), np.array([[0.0, 2.0, 5.0]]))

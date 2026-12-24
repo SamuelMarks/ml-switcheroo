@@ -49,7 +49,7 @@ doccheck:
 	uv run python scripts/check_docstrings.py src scripts docs tests typings
 
 test:
-	uv run --all-extras pytest -n auto --cov=src --cov=scripts --cov=docs --cov-branch --cov-fail-under=100 --cov-report=json -W error::DeprecationWarning tests
+	uv run --all-extras pytest -n auto --cov=src --cov=scripts --cov=docs --cov-branch --cov-fail-under=100 --cov-report=json --cov-report=term-missing:skip-covered -W error::DeprecationWarning tests
 	uv run python scripts/check_function_coverage.py
 
 check: lint typecheck doccheck test

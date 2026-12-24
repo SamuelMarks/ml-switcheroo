@@ -8,4 +8,6 @@ from ml_switcheroo.core.compiler.backends.nvidia_sass.backend import NvidiaSassB
 from ml_switcheroo.core.compiler.backends.nvidia_sass.emitter import NvidiaSassEmitter
 from ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer import NvidiaSassSynthesizer
 
-__all__ = ["NvidiaSassBackend", "NvidiaSassEmitter", "NvidiaSassSynthesizer"]
+NVIDIA_SASS_DIALECT_KEY: str = "nvidia_sass"
+
+__all__ = ["NVIDIA_SASS_DIALECT_KEY", "NvidiaSassBackend", "NvidiaSassEmitter", "NvidiaSassSynthesizer"]
