@@ -6,6 +6,10 @@
       "target": "func_reshape"
     },
     {
+      "source": "proj",
+      "target": "func_reshape_1"
+    },
+    {
       "source": "func_reshape",
       "target": "func_transpose"
     },
@@ -16,10 +20,6 @@
     {
       "source": "func_transpose",
       "target": "proj"
-    },
-    {
-      "source": "proj",
-      "target": "func_reshape_1"
     }
   ],
   "inputs": [
@@ -153,13 +153,12 @@ import mlx.nn as nn
 class Qwen3VLPatchEmbed(mlx.nn.Module):
     def __init__(self):
         super().__init__()
-        self.config = nn.config()
         self.proj = nn.Conv3d(bias=True, in_channels=config.in_channels, kernel_size=kernel, out_channels=config.hidden_size, padding=0, stride=kernel)
 
     def __call__(self, hidden_states):
-        hidden_states = self.config(hidden_states)
-        hidden_states = mlx.core.reshape(hidden_states, hidden_states, [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size])
-        hidden_states = mlx.core.transpose(hidden_states, hidden_states, (0, 2, 3, 4, 1))
+        hidden_states = config(hidden_states)
+        hidden_states = mlx.core.reshape(hidden_states, [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size])
+        hidden_states = mlx.core.transpose(hidden_states, (0, 2, 3, 4, 1))
         hidden_states = self.proj(hidden_states)
         hidden_states = mlx.core.reshape(hidden_states, out, [seq_len, cfg.hidden_size])
         return hidden_states

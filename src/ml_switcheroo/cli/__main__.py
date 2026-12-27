@@ -21,6 +21,7 @@ from ml_switcheroo.cli.handlers.meta import handle_schema
 from ml_switcheroo.cli.handlers.scaffold import handle_scaffold
 from ml_switcheroo.cli.handlers.suggest import handle_suggest
 from ml_switcheroo.config import (
+  VALID_INTERMEDIATE_FORMATS,
   ConversionMode,
   ExecutionBackend,
   OptimizationLevel,
@@ -43,6 +44,18 @@ def _build_parser() -> argparse.ArgumentParser:
   cmd_conv.add_argument("path", type=Path, help="Input source file or directory")
   cmd_conv.add_argument("--source", default=None, help="Source framework (default: from toml)")
   cmd_conv.add_argument("--target", default=None, help="Target framework (default: from toml)")
+  cmd_conv.add_argument(
+    "--source-flavour",
+    dest="source_flavour",
+    default=None,
+    help="Optional source framework flavour (e.g. flax_nnx, paxml)",
+  )
+  cmd_conv.add_argument(
+    "--target-flavour",
+    dest="target_flavour",
+    default=None,
+    help="Optional target framework flavour (e.g. flax_nnx, paxml)",
+  )
   cmd_conv.add_argument("--out", type=Path, help="Output destination (file or dir)")
   cmd_conv.add_argument(
     "--verify",
@@ -60,11 +73,12 @@ def _build_parser() -> argparse.ArgumentParser:
     default=None,
     help="Fail on unknown APIs instead of passing them through (Overrides config)",
   )
+  intermediate_choices = sorted(VALID_INTERMEDIATE_FORMATS)
   cmd_conv.add_argument(
     "--intermediate",
     default=None,
-    choices=["mlir", "tikz", "ir", "ml_switcheroo_ir"],
-    help="Force round-trip through an intermediate representation (choices: mlir, tikz, ir, ml_switcheroo_ir)",
+    choices=intermediate_choices,
+    help=f"Force round-trip through an intermediate representation (choices: {', '.join(intermediate_choices)})",
   )
   cmd_conv.add_argument(
     "--json-trace", type=Path, default=None, help="Dump full execution trace (events, diffs) to a JSON file."
@@ -140,6 +154,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
   cmd_harv = subparsers.add_parser("harvest", help="Harvest mappings from manual tests")
   cmd_harv.add_argument("path", type=Path, help="Path to test file or directory")
+  cmd_harv.add_argument("--out", type=Path, default=None, help="Optional output YAML path for harvested ODL overlay")
+  cmd_harv.add_argument("--dry-run", action="store_true", default=False, help="Preview harvested YAML without writing")
 
   cmd_vp = subparsers.add_parser("verified-pipeline", help="Run the verified ingestion pipeline")
   cmd_vp.add_argument("path", type=Path, help="Input source file to run through pipeline")
@@ -195,12 +211,16 @@ def _dispatch_convert(args: argparse.Namespace) -> int:
   resolved_mode: str | None = args.mode
   if opt_flag or (opt_lvl is not None and resolved_mode is None):
     resolved_mode = ConversionMode.OPTIMIZED.value
+  src_flv: str | None = args.source_flavour
+  tgt_flv: str | None = args.target_flavour
   return commands.handle_convert(
     commands.CliConvertOptions(
       input_path=args.path,
       output_path=args.out,
       source=args.source,
       target=args.target,
+      source_flavour=str(src_flv) if isinstance(src_flv, str) else None,
+      target_flavour=str(tgt_flv) if isinstance(tgt_flv, str) else None,
       verify=args.verify,
       strict=args.strict,
       intermediate=args.intermediate,

@@ -572,7 +572,11 @@ function syncFlavourDropdown(side) {
     if (!sel || !region || !flavourSel) return;
 
     const rootValue = sel.value;
-    const children = Array.isArray(HIERARCHY[rootValue]) ? HIERARCHY[rootValue] : [];
+    const rawChildren = Array.isArray(HIERARCHY[rootValue]) ? HIERARCHY[rootValue] : [];
+    const children =
+        rawChildren.length > 0 && rootValue === "jax" && !rawChildren.some((c) => c.key === "")
+            ? [{ key: "", label: "None (JAX Core — No Framework)" }, ...rawChildren]
+            : rawChildren;
     const previousValue = flavourSel.value;
     flavourSel.innerHTML = "";
 
@@ -771,8 +775,8 @@ function loadExample(key) {
     syncFlavourDropdown("tgt");
     updateRenderTabVisibility();
 
-    if (ex.srcFlavour) setSelectValue(document.getElementById("src-flavour"), ex.srcFlavour);
-    if (ex.tgtFlavour) setSelectValue(document.getElementById("tgt-flavour"), ex.tgtFlavour);
+    setSelectValue(document.getElementById("src-flavour"), ex.srcFlavour || "");
+    setSelectValue(document.getElementById("tgt-flavour"), ex.tgtFlavour || "");
 
     if (typeof ex.enableOnDevice === "boolean") {
         const chkOnDevice = document.getElementById("chk-on-device-exec");

@@ -132,6 +132,7 @@ class TensorFlowAdapter:
     """
     return {
       "tensorflow": ImportConfig(tier=SemanticTier.ARRAY_API, recommended_alias="tf"),
+      "tensorflow.keras.layers": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="layers"),
       "tensorflow.data": ImportConfig(tier=SemanticTier.EXTRAS, recommended_alias="tf_data"),
     }
 
@@ -208,13 +209,13 @@ class TensorFlowAdapter:
 
     """
     return StructuralTraits(
-      module_base="keras.Layer",
+      module_base="tf.keras.layers.Layer",
       tensor_type="tf.Tensor",
       forward_method="call",
       requires_super_init=True,
       auto_strip_magic_args=True,
-      model_base_override=("keras.Layer", "tf.keras.Model"),
-      default_imports=["import keras", "import tensorflow as tf"],
+      model_base_override=("tf.keras.layers.Layer", "tf.keras.Model"),
+      default_imports=["import tensorflow as tf"],
       layer_namespace_prefix="tf.keras.layers",
       functional_namespace_prefix="tf",
       sharding_style="distribution_layout",
@@ -271,11 +272,24 @@ class TensorFlowAdapter:
 
     """
     defs = load_definitions("tensorflow")
-    if "Linear" not in defs:
+    if "Linear" not in defs or defs["Linear"].api in ("tf.keras.layers.Dense", "tensorflow.keras.layers.Dense"):
       defs["Linear"] = StandardMap(
         api="tf.keras.layers.Dense",
-        args={"out_features": "units", "in_features": "input_dim"},
+        args={"out_features": "units", "in_features": None},
       )
+    defs.setdefault("ReLU", StandardMap(api="tf.keras.layers.ReLU"))
+    defs.setdefault("abs", StandardMap(api="tf.abs"))
+    defs.setdefault("add", StandardMap(api="tf.add"))
+    defs.setdefault("sub", StandardMap(api="tf.subtract"))
+    defs.setdefault("mul", StandardMap(api="tf.multiply"))
+    defs.setdefault("div", StandardMap(api="tf.divide"))
+    defs.setdefault("matmul", StandardMap(api="tf.linalg.matmul"))
+    defs.setdefault("mean", StandardMap(api="tf.reduce_mean", args={"dim": "axis", "keepdim": "keepdims"}))
+    defs.setdefault("sum", StandardMap(api="tf.reduce_sum", args={"dim": "axis", "keepdim": "keepdims"}))
+    defs.setdefault("zeros", StandardMap(api="tf.zeros"))
+    defs.setdefault("ones", StandardMap(api="tf.ones"))
+    defs.setdefault("relu", StandardMap(api="tf.nn.relu"))
+    defs.setdefault("matmul", StandardMap(api="tf.linalg.matmul"))
     if "Conv2d" not in defs:
       defs["Conv2d"] = StandardMap(
         api="tf.keras.layers.Conv2D",
@@ -464,24 +478,25 @@ class TensorFlowAdapter:
     return f"np.asarray({tensor_var})"
 
   def get_weight_save_code(self, state_var: str, path_var: str) -> str:
-    """Return logic (stubbed with warning) for saving weights.
+    """Return Python code saving migrated weights as a portable ``.npz`` archive with TensorFlow instructions.
 
-    TensorFlow checkpoint saving generally requires a model instance structure,
-    so raw dictionary saving is not supported in the standalone migration script.
+    TensorFlow ``tf.train.Checkpoint`` requires an instantiated model hierarchy,
+    so standalone weight scripts persist a NumPy ``.npz`` dictionary archive at
+    ``path_var`` alongside explicit model-assignment guidance.
 
     Args:
-        state_var: Unused state variable name.
-        path_var: Unused path variable name.
+        state_var: Variable name holding the converted NumPy weight dictionary.
+        path_var: Destination file path variable name.
 
     Returns:
-        Warning print code.
+        Executable Python snippet persisting ``state_var`` to ``path_var`` as ``.npz``.
 
     """
     return textwrap.dedent(
-      """
+      f"""
             print("WARNING: Saving raw dictionary to TensorFlow checkpoint is not directly supported without model structure.")
-            print("To save weights for TensorFlow, instantiate the Keras/TF model and use `model.set_weights()` or `root.save_weights()`.")
-            print(f"Weights available in converted_state variable for manual assignment.")
+            print("Persisting portable NumPy .npz archive so weights can be loaded into model.set_weights().")
+            np.savez({path_var}, **{{str(k): np.asarray(v) for k, v in {state_var}.items()}})
             """
     )
 

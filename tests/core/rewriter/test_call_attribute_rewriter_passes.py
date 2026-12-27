@@ -34,7 +34,7 @@ def compute(x):
   res_keras = engine_to_keras.run(torch_code)
   assert "axis=1" in res_keras.code
   assert "keepdims=True" in res_keras.code
-  assert "keras.ops.sum" in res_keras.code
+  assert "ops.sum" in res_keras.code
 
   # Test reverse: JAX -> PyTorch
   jax_code: str = """

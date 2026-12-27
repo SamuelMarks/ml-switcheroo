@@ -467,7 +467,9 @@ def _render_flavour_dropdown(side: str, hierarchy: HierarchyMap, active_root: st
   Returns:
       An HTML string containing the secondary dropdown element.
   """
-  children = hierarchy.get(active_root, [])
+  children = list(hierarchy.get(active_root, []))
+  if children and active_root == "jax" and all(c.get("key") != "" for c in children):
+    children = [{"key": "", "label": "None (JAX Core — No Framework)"}, *children]
   style = "display:inline-block;" if children else "display:none;"
   aria_lbl = "Source framework flavour" if side == "src" else "Target framework flavour"
   safe_side = html.escape(side, quote=True)

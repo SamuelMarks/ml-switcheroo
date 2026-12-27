@@ -16,6 +16,7 @@ import libcst as cst
 from ml_ecosystem_snapshots.compiler_manifests import load_compiler_manifest
 from ml_switcheroo_ir import AttributeValue, Ok
 from pydantic import JsonValue
+from typing_extensions import TypeIs
 
 from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, ProvenGraph
@@ -28,6 +29,7 @@ from ml_switcheroo.core.compiler.isa.cst import (
   IsaNode,
   IsaRegister,
 )
+from ml_switcheroo.core.escape_hatch import EscapeHatch, EscapeHatchNotice, LineCommentSyntax
 from ml_switcheroo.core.rewriter.context import SemanticsProtocol
 from ml_switcheroo.exceptions import BackendEmissionError
 from ml_switcheroo.semantics.schema import parse_strict_odl_yaml_str
@@ -38,10 +40,15 @@ if typing.TYPE_CHECKING:
 NodeT = typing.TypeVar("NodeT", bound=IsaNode)
 RegT = typing.TypeVar("RegT", bound=IsaRegister)
 
-MacroExpansionCallable = typing.Callable[
+MacroExpansion3Callable = typing.Callable[
   [GenericRegisterAllocator[RegT], str, typing.Mapping[str, AttributeValue]],
   typing.Sequence[NodeT],
 ]
+MacroExpansion4Callable = typing.Callable[
+  [GenericRegisterAllocator[RegT], str, typing.Mapping[str, AttributeValue], typing.Sequence[RegT]],
+  typing.Sequence[NodeT],
+]
+MacroExpansionCallable: typing.TypeAlias = MacroExpansion3Callable[RegT, NodeT] | MacroExpansion4Callable[RegT, NodeT]
 
 
 class _IsaSemanticsProtocol(typing.Protocol):
@@ -268,6 +275,7 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
     opcode: str,
     node_id: str,
     node_attrs: typing.Mapping[str, AttributeValue],
+    input_regs: typing.Sequence[RegT] = (),
   ) -> list[NodeT] | None:
     """Handle target-specific macro directives or comment opcodes before ALU emission.
 
@@ -275,11 +283,82 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
         opcode: Resolved target opcode string.
         node_id: Logical node identifier.
         node_attrs: Logical node attributes dictionary.
+        input_regs: Resolved incoming source register operands.
 
     Returns:
         List of emitted ISA AST nodes if handled, or ``None`` to proceed with standard ALU emission.
     """
+    _ = input_regs
     return None
+
+  @staticmethod
+  def _is_4arg_expander(
+    expander: MacroExpansionCallable[RegT, NodeT],
+  ) -> TypeIs[MacroExpansion4Callable[RegT, NodeT]]:
+    """Narrow ``expander`` to ``MacroExpansion4Callable`` (and its complement to 3-arg).
+
+    Args:
+        expander: Candidate macro expansion callable.
+
+    Returns:
+        ``True`` if ``expander`` accepts 4 positional parameters.
+    """
+    params = list(inspect.signature(expander).parameters.values())
+    return len(params) >= 4 or any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+
+  def _invoke_macro_expander(
+    self,
+    expander: MacroExpansionCallable[RegT, NodeT],
+    node_id: str,
+    node_attrs: typing.Mapping[str, AttributeValue],
+    input_regs: typing.Sequence[RegT],
+  ) -> list[NodeT]:
+    """Invoke a 3-argument or 4-argument macro expander inside a temporary register recycling scope.
+
+    Args:
+        expander: Macro expansion callable accepting 3 or 4 positional parameters.
+        node_id: Logical node identifier.
+        node_attrs: Logical node attributes dictionary.
+        input_regs: Resolved incoming source register operands.
+
+    Returns:
+        List of synthesized ISA AST nodes for the macro block.
+    """
+    with self.allocator.temp_scope():
+      if self._is_4arg_expander(expander):
+        return list(expander(self.allocator, node_id, node_attrs, input_regs))
+      return list(expander(self.allocator, node_id, node_attrs))
+
+  def _emit_unmapped_escape_hatch(
+    self,
+    output_nodes: list[NodeT],
+    op_type: str,
+    node_id: str,
+    *,
+    reason: str | None = None,
+    hint: str | None = None,
+  ) -> None:
+    """Emit structured ``Unmapped Op`` and ``<SWITCHEROO_FAILED_TO_TRANS>`` comment lines.
+
+    Args:
+        output_nodes: Target list of synthesized ISA AST nodes.
+        op_type: Source or abstract operation identifier.
+        node_id: Logical graph node identifier.
+        reason: Optional custom reason message.
+        hint: Optional custom completion guidance hint.
+    """
+    self._append_node(output_nodes, self.COMMENT_CLS(text=f"Unmapped Op: {op_type} ({node_id})"))
+    notice = EscapeHatchNotice(
+      source_construct=f"{op_type} ({node_id})",
+      target_dialect=self.TARGET_NAME or "isa",
+      reason=reason or f"Operation '{op_type}' has no grounded hardware ISA lowering for '{self.TARGET_NAME}'.",
+      hint=hint
+      or f"Implement an explicit '{self.TARGET_NAME}' kernel loop or lower '{op_type}' into scalar/vector ALU ops.",
+    )
+    rendered = EscapeHatch.render_dialect_block(notice, LineCommentSyntax("//"))
+    for raw_line in rendered.splitlines():
+      stripped = raw_line[3:] if raw_line.startswith("// ") else raw_line.lstrip("/ ").strip()
+      self._append_node(output_nodes, self.COMMENT_CLS(text=stripped))
 
   def _is_target_node(self, node: IsaNode) -> typing.TypeGuard[NodeT]:
     """Check whether an constructed ISA AST node matches the synthesizer's node type.
@@ -368,7 +447,7 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
       self._emit_node_trivia_comments(output_nodes, node_attrs)
 
       if op_type == "Input":
-        reg = self.allocator.get_register(node.id)
+        reg = self.allocator.get_abi_input_register(node.id)
         var_name = node_attrs.get("name", node.id)
         self._append_node(output_nodes, self.COMMENT_CLS(text=f"Input {var_name} -> {self._format_reg_for_comment(reg)}"))
 
@@ -381,19 +460,21 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
 
       else:
         abstract_id = self._resolve_abstract_id(op_type)
+        src_ids = input_map.get(node.id, [])
+        src_regs = [self.allocator.get_register(src_id) for src_id in src_ids]
 
         if abstract_id in self.macro_registry:
           expander = self.macro_registry[abstract_id]
-          output_nodes.extend(expander(self.allocator, node.id, node_attrs))
-          for src_id in input_map.get(node.id, []):
+          output_nodes.extend(self._invoke_macro_expander(expander, node.id, node_attrs, src_regs))
+          for src_id in src_ids:
             self.allocator.record_usage(src_id)
           continue
 
         suffix_id = abstract_id.split(".")[-1]
         if suffix_id in self.macro_registry:
           expander = self.macro_registry[suffix_id]
-          output_nodes.extend(expander(self.allocator, node.id, node_attrs))
-          for src_id in input_map.get(node.id, []):
+          output_nodes.extend(self._invoke_macro_expander(expander, node.id, node_attrs, src_regs))
+          for src_id in src_ids:
             self.allocator.record_usage(src_id)
           continue
 
@@ -404,20 +485,22 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
           else None
         )
         if (not variant or not variant.get("api")) and not raw_orphan_opcode:
-          self._append_node(output_nodes, self.COMMENT_CLS(text=f"Unmapped Op: {op_type} ({node.id})"))
+          self._emit_unmapped_escape_hatch(output_nodes, op_type, node.id)
+          for src_id in src_ids:
+            self.allocator.record_usage(src_id)
           continue
 
         opcode = str(variant["api"]) if (variant and variant.get("api")) else str(raw_orphan_opcode)
-        custom_nodes = self._handle_custom_opcode(opcode, node.id, node_attrs)
+        custom_nodes = self._handle_custom_opcode(opcode, node.id, node_attrs, src_regs)
         if custom_nodes is not None:
           output_nodes.extend(custom_nodes)
+          for src_id in src_ids:
+            self.allocator.record_usage(src_id)
           continue
 
         dst_reg = self.allocator.get_register(node.id)
-        operands: list[IsaNode] = [dst_reg]
-        for src_id in input_map.get(node.id, []):
-          src_reg = self.allocator.get_register(src_id)
-          operands.append(src_reg)
+        operands: list[IsaNode] = [dst_reg, *src_regs]
+        for src_id in src_ids:
           self.allocator.record_usage(src_id)
 
         self._append_node(output_nodes, self.INSTRUCTION_CLS(opcode=opcode, operands=operands))
@@ -453,7 +536,20 @@ class IsaSynthesizer(typing.Generic[NodeT, RegT]):
         else:
           clean_cmt = text.lstrip("#;/ ").strip()
           if clean_cmt and not clean_cmt.startswith(
-            ("Input ", "Return:", "Unmapped Op:", "RDNA Code Generation", "NVIDIA_SASS Code Generation")
+            (
+              "Input ",
+              "Return:",
+              "Unmapped Op:",
+              "RDNA Code Generation",
+              "NVIDIA_SASS Code Generation",
+              "NVIDIA_SASS Kernel",
+              "<SWITCHEROO_FAILED_TO_TRANS>",
+              "</SWITCHEROO_FAILED_TO_TRANS>",
+              "Untranslated construct:",
+              "Target: ",
+              "Reason: ",
+              "Hint: ",
+            )
           ):
             pending_leading_comments.append(
               cst.EmptyLine(comment=cst.Comment(value=f"# {clean_cmt}"), newline=cst.Newline())

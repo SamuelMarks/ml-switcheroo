@@ -529,11 +529,16 @@ class RegistryLoader:
 
     self._load_trait_models(fw_name, adapter, config, typed_fw=typed_fw)
 
-    tiers = adapter.supported_tiers if isinstance(adapter, SupportedTiersBearing) else []
-    if tiers:
-      config["tiers"] = [t.value for t in tiers]
-      if typed_fw is not None:
-        typed_fw.tiers = list(tiers)
+    if isinstance(adapter, SupportedTiersBearing):
+      tiers = list(adapter.supported_tiers)
+      if tiers:
+        config["tiers"] = [t.value for t in tiers]
+        if typed_fw is not None:
+          typed_fw.tiers = tiers
+      else:
+        config.pop("tiers", None)
+        if typed_fw is not None:
+          typed_fw.tiers = []
 
     seed_methods = (
       caps.rng.rng_seed_methods
@@ -677,7 +682,8 @@ class RegistryLoader:
             sub = parts[1]
 
         provider_rec = ProviderNamespaceRecord(root=root, sub=sub, alias=alias)
-        self.mgr._providers[fw_name][tier] = provider_rec.to_provider_dict()
+        if tier not in self.mgr._providers[fw_name]:
+          self.mgr._providers[fw_name][tier] = provider_rec.to_provider_dict()
 
         # 2. Register SOURCE identification
         self.mgr._source_registry[path] = (fw_name, tier)

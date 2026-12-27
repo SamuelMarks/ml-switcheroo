@@ -190,6 +190,5 @@ def capture_eval_state(node: cst.Call, ctx: HookContext) -> cst.CSTNode:
     raw_store[obj_name] = {}
   raw_store[obj_name].update(state_updates)
 
-  # 4. Strip the call (Return None)
-  # This transforms `model.eval()` into `None`.
-  return node.with_changes(func=cst.Name("None"), args=[])
+  # 4. Strip the call (Return None no-op expression, never callable None())
+  return cst.Name("None")

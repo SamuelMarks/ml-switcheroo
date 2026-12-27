@@ -109,5 +109,14 @@
 </html>
 --- Backward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
+.amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.text
+.globl switcheroo_kernel
+switcheroo_kernel:
 ; Input x -> v0
 ; Return: v0
+    s_endpgm
+.amdhsa_kernel switcheroo_kernel
+    .amdhsa_next_free_vgpr 4
+    .amdhsa_next_free_sgpr 4
+.end_amdhsa_kernel

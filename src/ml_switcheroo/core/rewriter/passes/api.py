@@ -71,6 +71,7 @@ class ApiTransformer(cst.CSTTransformer):
     self.resolver: MappingResolver = MappingResolver(self.state)
     self.attr_handler: AttributeRewriteHandler = AttributeRewriteHandler(self)
     self.call_handler: CallRewriteHandler = CallRewriteHandler(self)
+    self._elif_node_ids: set[int] = set()
 
   @property
   def _cached_source_traits(self) -> StructuralTraits | None:
@@ -486,9 +487,45 @@ class ApiTransformer(cst.CSTTransformer):
 
     return updated_node.with_changes(body=new_stmts + list(updated_node.body))
 
+  def _finalize_statement_diagnostics(
+    self,
+    original_node: cst.SimpleStatementLine | cst.BaseCompoundStatement,
+    updated_node: cst.SimpleStatementLine | cst.BaseCompoundStatement,
+    *,
+    is_compound: bool,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop the active statement diagnostic frame and wrap in ``EscapeHatch`` if failures occurred.
+
+    Args:
+        original_node: Unmodified CST statement prior to child traversal.
+        updated_node: Transformed CST statement after child traversal.
+        is_compound: Whether the statement is a compound block rather than ``SimpleStatementLine``.
+
+    Returns:
+        Marked ``FlattenSentinel`` on error (or simple-statement warning), or ``updated_node`` when clean.
+    """
+    if is_compound and len(self.context._stmt_diag_stack) <= 1:
+      return updated_node
+    stmt_errors, stmt_warnings, stmt_hints = self.context.leave_statement_scope_full()
+    if stmt_errors:
+      unique_errors = list(dict.fromkeys(stmt_errors))
+      unique_hints = list(dict.fromkeys(stmt_hints))
+      joined_hint = "; ".join(unique_hints) if unique_hints else None
+      return EscapeHatch.mark_failure(original_node, "; ".join(unique_errors), hint=joined_hint)
+
+    if stmt_warnings:
+      unique_warnings = list(dict.fromkeys(stmt_warnings))
+      if is_compound:
+        for warn_msg in unique_warnings:
+          self.context.emit_diagnostic(warn_msg)
+        return updated_node
+      return EscapeHatch.mark_failure(updated_node, "; ".join(unique_warnings))
+
+    return updated_node
+
   @override
   def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
-    """Enter class lexical scope via `Reader.local` (`push_lexical_env`) and detect `Module` subclasses.
+    """Enter class lexical & diagnostic scope and detect `Module` subclasses.
 
     Args:
         node: ``cst.ClassDef`` being visited.
@@ -497,6 +534,7 @@ class ApiTransformer(cst.CSTTransformer):
         ``True`` to traverse child nodes.
     """
     self.context.scope_stack.append(set())
+    self.context.enter_statement_scope()
 
     is_module = False
     for base in node.bases:
@@ -522,23 +560,27 @@ class ApiTransformer(cst.CSTTransformer):
     return True
 
   @override
-  def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
-    """Pop class lexical scope symmetrically, restoring outer `in_module_class` and `enclosing_class_name`.
+  def leave_ClassDef(
+    self,
+    original_node: cst.ClassDef,
+    updated_node: cst.ClassDef,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop class lexical & diagnostic scope symmetrically.
 
     Args:
         original_node: ``cst.ClassDef`` prior to child traversal.
         updated_node: ``cst.ClassDef`` after child traversal.
 
     Returns:
-        Unchanged ``updated_node``.
+        Updated or ``EscapeHatch``-wrapped ``cst.ClassDef``.
     """
     self.context.scope_stack.pop()
     self.context.pop_lexical_env()
-    return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
 
   @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
-    """Push function lexical scope and ``SignatureContext`` frame via `push_lexical_env`.
+    """Push function lexical, diagnostic, and ``SignatureContext`` frames.
 
     Args:
         node: ``cst.FunctionDef`` being visited.
@@ -547,9 +589,11 @@ class ApiTransformer(cst.CSTTransformer):
         ``True`` to traverse child nodes.
     """
     self.context.scope_stack.append(set())
+    self.context.enter_statement_scope()
 
     existing_args = {param.name.value for param in node.params.params}
-    is_init = node.name.value == "__init__"
+    init_names = {"__init__", self.target_traits.init_method_name}
+    is_init = node.name.value in init_names
     sig_ctx = SignatureContext(
       existing_args=existing_args,
       is_init=is_init,
@@ -566,15 +610,19 @@ class ApiTransformer(cst.CSTTransformer):
     return True
 
   @override
-  def leave_FunctionDef(self, original_node: cst.FunctionDef, updated_node: cst.FunctionDef) -> cst.FunctionDef:
-    """Pop function scope and apply pending signature argument and preamble injections.
+  def leave_FunctionDef(
+    self,
+    original_node: cst.FunctionDef,
+    updated_node: cst.FunctionDef,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop function scope and apply pending signature argument, preamble, and header escape hatches.
 
     Args:
         original_node: ``cst.FunctionDef`` prior to child traversal.
         updated_node: ``cst.FunctionDef`` after child traversal.
 
     Returns:
-        Updated ``cst.FunctionDef`` with injected parameters and preamble statements.
+        Updated or ``EscapeHatch``-wrapped ``cst.FunctionDef``.
     """
     self.context.scope_stack.pop()
     self.context.pop_lexical_env()
@@ -586,7 +634,167 @@ class ApiTransformer(cst.CSTTransformer):
       if sig_ctx.preamble_stmts:
         updated_node = self._apply_preamble(updated_node, sig_ctx.preamble_stmts)
 
-    return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_If(self, node: cst.If) -> bool | None:
+    """Push an isolated compound diagnostic scope on outer ``if`` blocks (delegating ``elif`` to outer ``if``).
+
+    Args:
+        node: ``cst.If`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    if isinstance(node.orelse, cst.If):
+      self._elif_node_ids.add(id(node.orelse))
+    if id(node) not in self._elif_node_ids:
+      self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_If(
+    self,
+    original_node: cst.If,
+    updated_node: cst.If,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop outer ``if`` diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: ``cst.If`` prior to child traversal.
+        updated_node: ``cst.If`` after child traversal.
+
+    Returns:
+        Updated ``cst.If`` or ``EscapeHatch``-wrapped sentinel for outer ``if`` blocks.
+    """
+    if id(original_node) in self._elif_node_ids:
+      self._elif_node_ids.discard(id(original_node))
+      return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_For(self, node: cst.For) -> bool | None:
+    """Push a compound diagnostic scope for ``for`` loop headers.
+
+    Args:
+        node: ``cst.For`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_For(
+    self,
+    original_node: cst.For,
+    updated_node: cst.For,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``for`` loop diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: ``cst.For`` prior to child traversal.
+        updated_node: ``cst.For`` after child traversal.
+
+    Returns:
+        Updated ``cst.For`` or ``EscapeHatch``-wrapped sentinel.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_While(self, node: cst.While) -> bool | None:
+    """Push a compound diagnostic scope for ``while`` loop headers.
+
+    Args:
+        node: ``cst.While`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_While(
+    self,
+    original_node: cst.While,
+    updated_node: cst.While,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``while`` loop diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: ``cst.While`` prior to child traversal.
+        updated_node: ``cst.While`` after child traversal.
+
+    Returns:
+        Updated ``cst.While`` or ``EscapeHatch``-wrapped sentinel.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_With(self, node: cst.With) -> bool | None:
+    """Push a compound diagnostic scope for ``with`` context-manager headers.
+
+    Args:
+        node: ``cst.With`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_With(
+    self,
+    original_node: cst.With,
+    updated_node: cst.With,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``with`` diagnostic scope and wrap via ``EscapeHatch`` on context-manager errors.
+
+    Args:
+        original_node: ``cst.With`` prior to child traversal.
+        updated_node: ``cst.With`` after child traversal.
+
+    Returns:
+        Updated ``cst.With`` or ``EscapeHatch``-wrapped sentinel.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_Try(self, node: cst.Try) -> bool | None:
+    """Push a compound diagnostic scope for ``try`` blocks.
+
+    Args:
+        node: ``cst.Try`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_Try(
+    self,
+    original_node: cst.Try,
+    updated_node: cst.Try,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``try`` diagnostic scope and wrap via ``EscapeHatch`` on handler header errors.
+
+    Args:
+        original_node: ``cst.Try`` prior to child traversal.
+        updated_node: ``cst.Try`` after child traversal.
+
+    Returns:
+        Updated ``cst.Try`` or ``EscapeHatch``-wrapped sentinel.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
 
   @override
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
@@ -608,7 +816,7 @@ class ApiTransformer(cst.CSTTransformer):
     original_node: cst.SimpleStatementLine,
     updated_node: cst.SimpleStatementLine,
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Pop statement diagnostic scope and wrap via ``EscapeHatch`` if diagnostics were recorded.
+    """Pop statement diagnostic scope, promote standalone in-place unrolls, and wrap via ``EscapeHatch``.
 
     Args:
         original_node: ``cst.SimpleStatementLine`` prior to child traversal.
@@ -617,16 +825,25 @@ class ApiTransformer(cst.CSTTransformer):
     Returns:
         Updated statement or ``EscapeHatch``-marked statement sentinel.
     """
-    stmt_errors, stmt_warnings = self.context.leave_statement_scope()
-    if stmt_errors:
-      unique_errors = list(dict.fromkeys(stmt_errors))
-      return EscapeHatch.mark_failure(original_node, "; ".join(unique_errors))
-
-    if stmt_warnings:
-      unique_warnings = list(dict.fromkeys(stmt_warnings))
-      return EscapeHatch.mark_failure(updated_node, "; ".join(unique_warnings))
-
-    return updated_node
+    pending = self.context.hook_context.metadata.pop("_inplace_unroll_target", None)
+    if (
+      isinstance(pending, dict)
+      and len(updated_node.body) == 1
+      and isinstance(updated_node.body[0], cst.Expr)
+      and updated_node.body[0].value is pending.get("result")
+    ):
+      recv_expr = pending.get("receiver")
+      res_expr = pending.get("result")
+      if isinstance(recv_expr, (cst.Name, cst.Attribute, cst.Subscript)) and isinstance(res_expr, cst.BaseExpression):
+        updated_node = updated_node.with_changes(
+          body=[cst.Assign(targets=[cst.AssignTarget(target=recv_expr)], value=res_expr)]
+        )
+      else:
+        self.context.report_failure(
+          "Cannot unroll in-place mutation on non-assignable receiver expression.",
+          hint="Bind receiver to a variable first: `tmp = ...; tmp = ...`.",
+        )
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=False)
 
   @override
   def visit_Import(self, node: cst.Import) -> bool | None:

@@ -108,7 +108,7 @@ def test_topk_passthrough_missing_target(rewriter_factory: typing.Callable[[str]
 
 
 def test_topk_kwargs_stripping(rewriter_factory: typing.Callable[[str], PivotRewriter]) -> None:
-  """Verifies that kwargs like largest, sorted, out are stripped.
+  """Verifies that kwargs like largest, sorted, out, dim are stripped or lowered to swapaxes.
 
   Args:
       rewriter_factory (Callable[[str], PivotRewriter]): Factory instance.
@@ -119,7 +119,8 @@ def test_topk_kwargs_stripping(rewriter_factory: typing.Callable[[str], PivotRew
   assert "largest=" not in res
   assert "sorted=" not in res
   assert "out=" not in res
-  assert "dim=1" in res
+  assert "dim=" not in res
+  assert "jnp.swapaxes(x, 1, -1)" in res
 
 
 def test_topk_missing_api() -> None:

@@ -46,6 +46,7 @@ class SymbolTable:
   def __init__(self) -> None:
     """Initialize an empty symbol table mapping."""
     self._node_types: dict[cst.CSTNode, SymbolType] = {}
+    self._name_types: dict[str, SymbolType] = {}
 
   def record_type(self, node: cst.CSTNode, sym_type: SymbolType) -> None:
     """Associate `node` with its inferred `sym_type`.
@@ -55,9 +56,13 @@ class SymbolTable:
         sym_type: Inferred `SymbolType` element.
     """
     self._node_types[node] = sym_type
+    if isinstance(node, cst.Name):
+      self._name_types[node.value] = sym_type
 
   def get_type(self, node: cst.CSTNode) -> SymbolType | None:
     """Retrieve the inferred `SymbolType` for `node`.
+
+    Falls back to identifier lookup when an earlier CST pass cloned a `cst.Name` node.
 
     Args:
         node: CST node whose type is queried.
@@ -65,7 +70,12 @@ class SymbolTable:
     Returns:
         Stored `SymbolType` if recorded, else `None`.
     """
-    return self._node_types.get(node)
+    direct = self._node_types.get(node)
+    if direct is not None:
+      return direct
+    if isinstance(node, cst.Name):
+      return self._name_types.get(node.value)
+    return None
 
 
 class SymbolTableAnalyzer(cst.CSTVisitor):
@@ -128,12 +138,22 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
 
   @override
   def visit_FunctionDef(self, node: cst.FunctionDef) -> None:
-    """Enter function scope by pushing a nested `Scope`.
+    """Enter function scope by pushing a nested `Scope` and seeding annotated tensor parameters.
 
     Args:
         node: `FunctionDef` CST node.
     """
     self.current_scope = Scope(parent=self.current_scope, name=f"func_{node.name.value}")
+    for param in node.params.params:
+      if param.annotation is not None and isinstance(param.name, cst.Name):
+        ann_name = get_full_name(param.annotation.annotation)
+        if ann_name.endswith((".Tensor", ".Array", ".ndarray")):
+          root = ann_name.split(".")[0]
+          mod_sym = self.current_scope.get(root)
+          fw = mod_sym.path.split(".")[0] if isinstance(mod_sym, ModuleSymbolType) else root
+          tensor_sym = make_tensor_symbol_type(fw)
+          self.current_scope.set(param.name.value, tensor_sym)
+          self.table.record_type(param.name, tensor_sym)
 
   @override
   def leave_FunctionDef(self, node: cst.FunctionDef) -> None:
@@ -340,6 +360,20 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
       self.table.record_type(node, make_module_symbol_type(f"{base_type.path}.{node.attr.value}"))
 
   @override
+  def leave_BinaryOperation(self, node: cst.BinaryOperation) -> None:
+    """Propagate tensor `SymbolType` across binary arithmetic expressions.
+
+    Args:
+        node: `BinaryOperation` CST node.
+    """
+    lhs = self.table.get_type(node.left)
+    rhs = self.table.get_type(node.right)
+    for cand in (lhs, rhs):
+      if cand is not None and resolve_tensor_framework(cand) is not None:
+        self.table.record_type(node, cand)
+        return
+
+  @override
   def leave_Call(self, node: cst.Call) -> None:
     """Infer and record `TensorSymbolType` on `node` from `self.semantics` return-type/tier metadata.
 
@@ -381,6 +415,10 @@ class SymbolTableAnalyzer(cst.CSTVisitor):
           fw_hint = api_path.split(".")[0]
           self.table.record_type(node, make_tensor_symbol_type(fw_hint))
           return
+      if ".optim." in api_path:
+        fw_hint = api_path.split(".")[0]
+        self.table.record_type(node, make_module_symbol_type(f"{fw_hint}.optim.Optimizer"))
+        return
     _ = TensorSymbolType
 
 

@@ -9,8 +9,41 @@ import typing
 
 import libcst as cst
 
-from ml_switcheroo.core.mlir.cst import AttributeNode, OperationNode, ValueNode
+from ml_switcheroo.core.cst.base import Trivia
+from ml_switcheroo.core.escape_hatch import EscapeHatch, EscapeHatchNotice, LineCommentSyntax
+from ml_switcheroo.core.mlir.cst import AttributeNode, OperationNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.emitter_decl import SSAContext
+
+
+def build_mlir_escape_trivia(
+  source_construct: str,
+  target_dialect: str,
+  reason: str,
+  hint: str,
+) -> list[Trivia]:
+  """Render a ``// <SWITCHEROO_FAILED_TO_TRANS>`` escape-hatch comment block into MLIR ``Trivia`` items.
+
+  Args:
+      source_construct: Source Python/IR construct label.
+      target_dialect: Target MLIR dialect name (``'mlir'`` or ``'stablehlo'``).
+      reason: Diagnostic reason explaining why lowering failed.
+      hint: Actionable completion hint for a developer or LLM.
+
+  Returns:
+      List of ``Trivia`` nodes with trailing newlines.
+  """
+  notice = EscapeHatchNotice(
+    source_construct=source_construct,
+    target_dialect=target_dialect,
+    reason=reason,
+    hint=hint,
+  )
+  rendered = EscapeHatch.render_dialect_block(notice, LineCommentSyntax("//"))
+  out: list[Trivia] = []
+  for line in rendered.splitlines():
+    out.append(Trivia(line))
+    out.append(Trivia("\n"))
+  return out
 
 
 class MlirExprEmitterHost(typing.Protocol):
@@ -170,7 +203,22 @@ class MlirExprEmitter:
       ops.append(op)
       return val, ops
 
-    return ValueNode(name="%error"), []
+    err_val = self.host.ctx.allocate_ssa(prefix="%untranslated")
+    err_op = OperationNode(
+      name="sw.op",
+      results=[err_val],
+      attributes=[AttributeNode(name="type", value=f'"untranslated.{type(expr).__name__}"')],
+      result_types=[TypeNode(body="!sw.unknown")],
+      leading_trivia=build_mlir_escape_trivia(
+        source_construct=type(expr).__name__,
+        target_dialect="mlir",
+        reason=f"Unsupported Python expression '{type(expr).__name__}' cannot be lowered directly to MLIR.",
+        hint="Rewrite expression into explicit named variable calls or arithmetic operations.",
+      ),
+      trailing_trivia=[Trivia("\n")],
+    )
+    ops.append(err_op)
+    return err_val, ops
 
   @staticmethod
   def annotation_to_string(node: cst.CSTNode) -> str:
@@ -189,4 +237,4 @@ class MlirExprEmitter:
     return "Any"
 
 
-__all__ = ["MlirExprEmitter", "MlirExprEmitterHost"]
+__all__ = ["MlirExprEmitter", "MlirExprEmitterHost", "build_mlir_escape_trivia"]

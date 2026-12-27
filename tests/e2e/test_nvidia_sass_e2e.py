@@ -109,8 +109,9 @@ def test_python_to_sass_compilation(sass_engine: ASTEngine) -> None:
   output: str = result.code
   assert "// Input x -> R0" in output
   assert "// Input y -> R1" in output
-  assert "fadd" in output.lower()
-  assert "// Return: R2" in output
+  assert "FADD" in output
+  assert "// Return: R8" in output
+  assert "EXIT;" in output
 
 
 def test_python_to_sass_unmapped_op_fallback(sass_engine: ASTEngine) -> None:

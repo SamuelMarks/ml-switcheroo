@@ -153,7 +153,7 @@ def _find_jax_jnp_fallback(
   for source_framework in ("paxml", "flax_nnx"):
     src_var = variants.get(source_framework)
     src_api = src_var.get("api", "") if isinstance(src_var, dict) else ""
-    if isinstance(src_api, str) and src_api.startswith("jnp."):
+    if isinstance(src_api, str) and src_api.startswith(("jnp.", "jax.numpy.", "jax.lax.", "jax.nn.", "optax.")):
       match = find_snapshot_api_match(src_api.split(".")[-1], fw_snap)
       if match:
         return match
@@ -176,7 +176,7 @@ def _expand_from_snapshots(
       Count of newly added framework variants.
   """
   added = 0
-  for fw in ("jax", "mlx", "keras"):
+  for fw in ("jax", "mlx", "keras", "numpy"):
     if fw in variants or fw not in snapshots:
       continue
     fw_snap = snapshots[fw]

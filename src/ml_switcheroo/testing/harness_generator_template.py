@@ -51,6 +51,14 @@ def load_module_from_path(name, path):
 def run_verification(source_path, target_path, source_framework, target_framework, hints_json_str):
     print(f"🧪 Verifying: {source_path} vs {target_path}")
 
+    try:
+        with open(target_path, "r", encoding="utf-8") as _tgt_handle:
+            if "<SWITCHEROO_FAILED_TO_TRANS>" in _tgt_handle.read():
+                print("❌ Target module contains untranslated <SWITCHEROO_FAILED_TO_TRANS> blocks.")
+                sys.exit(1)
+    except OSError:
+        pass
+
     mod_src = load_module_from_path("mod_src", source_path)
     mod_tgt = load_module_from_path("mod_tgt", target_path)
 
@@ -68,24 +76,42 @@ def run_verification(source_path, target_path, source_framework, target_framewor
 
     fuzzer = StandaloneFuzzer()
     functions = inspect.getmembers(mod_src, inspect.isfunction)
+    tgt_members = dict(inspect.getmembers(mod_tgt))
 
     passes = 0
     failures = 0
     skips = 0
 
     import numpy as np
-    import operator
+
+    def deep_compare(a, b):
+        if a is None or b is None:
+            return a is b
+
+        if isinstance(a, (np.ndarray, np.generic)) and isinstance(b, (np.ndarray, np.generic)):
+            a_arr = np.asanyarray(a)
+            b_arr = np.asanyarray(b)
+            if a_arr.shape != b_arr.shape:
+                return False
+            if a_arr.dtype.kind in ['f', 'c']:
+                return np.allclose(a_arr, b_arr, rtol=1e-3, atol=1e-4, equal_nan=True)
+            return np.array_equal(a_arr, b_arr)
+
+        if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+            if len(a) != len(b): return False
+            return all(deep_compare(x, y) for x, y in zip(a, b))
+
+        return a == b
 
     for func_name, src_func in functions:
         if func_name.startswith("_"):
             continue
 
-        try:
-            tgt_func = operator.attrgetter(func_name)(mod_tgt)
-        except AttributeError:
+        if func_name not in tgt_members:
             print(f"⚠️  Skipping {func_name}: Not found in target module.")
             skips += 1
             continue
+        tgt_func = tgt_members[func_name]
 
         try:
             sig = inspect.signature(src_func)
@@ -115,9 +141,7 @@ def run_verification(source_path, target_path, source_framework, target_framewor
 
         try:
             tgt_sig = inspect.signature(tgt_func)
-            tgt_params = list(tgt_sig.parameters.keys())
-
-            for tp in tgt_params:
+            for tp in tgt_sig.parameters.keys():
                 if tp not in tgt_inputs:
                     pass
         except ValueError:
@@ -130,25 +154,6 @@ def run_verification(source_path, target_path, source_framework, target_framewor
             val_src = to_numpy(res_src)
             val_tgt = to_numpy(res_tgt)
 
-            def deep_compare(a, b):
-                if a is None or b is None:
-                    return a is b
-
-                if isinstance(a, (np.ndarray, np.generic)) and isinstance(b, (np.ndarray, np.generic)):
-                    a_arr = np.asanyarray(a)
-                    b_arr = np.asanyarray(b)
-                    if a_arr.shape != b_arr.shape:
-                        return False
-                    if a_arr.dtype.kind in ['f', 'c']:
-                        return np.allclose(a_arr, b_arr, rtol=1e-3, atol=1e-4, equal_nan=True)
-                    return np.array_equal(a_arr, b_arr)
-
-                if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
-                    if len(a) != len(b): return False
-                    return all(deep_compare(x, y) for x, y in zip(a, b))
-
-                return a == b
-
             if deep_compare(val_src, val_tgt):
                 print(f"✅ {func_name}: Match")
                 passes += 1
@@ -159,6 +164,40 @@ def run_verification(source_path, target_path, source_framework, target_framewor
         except Exception as e:
             print(f"❌ {func_name}: Runtime Error ({e})")
             failures += 1
+
+    classes = inspect.getmembers(mod_src, inspect.isclass)
+    for cls_name, src_cls in classes:
+        if cls_name.startswith("_") or src_cls.__module__ != mod_src.__name__:
+            continue
+        tgt_cls = tgt_members.get(cls_name)
+        if not isinstance(tgt_cls, type):
+            print(f"❌ {cls_name}: Target class missing")
+            failures += 1
+            continue
+        try:
+            src_inst = src_cls()
+            tgt_inst = tgt_cls()
+            src_methods = dict(inspect.getmembers(src_inst))
+            src_entry = src_methods.get("forward") or src_methods.get("call") or src_inst
+            sig = inspect.signature(src_entry)
+            params = [p for p in sig.parameters.keys() if p not in ("self", "training", "rngs", "key")]
+            strats = fuzzer.build_strategies(params, hints=all_hints.get(cls_name, {}))
+            inputs = st.fixed_dictionaries(strats).example()
+            src_inputs = fuzzer.adapt_to_framework(inputs, source_framework)
+            tgt_inputs = fuzzer.adapt_to_framework(inputs, target_framework)
+            tgt_methods = dict(inspect.getmembers(tgt_inst))
+            tgt_entry = tgt_methods.get("forward") or tgt_methods.get("call") or tgt_inst
+            val_src = to_numpy(src_entry(**src_inputs))
+            val_tgt = to_numpy(tgt_entry(**tgt_inputs))
+            if deep_compare(val_src, val_tgt):
+                print(f"✅ {cls_name}: Match")
+                passes += 1
+            else:
+                print(f"❌ {cls_name}: Mismatch")
+                failures += 1
+        except Exception as e:
+            print(f"⚠️  Skipping class {cls_name}: Instantiation/execution requires constructor args ({e})")
+            skips += 1
 
     print("-" * 30)
     print(f"📊 Summary: {passes} Passed, {failures} Failed, {skips} Skipped")

@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 import libcst as cst
 from ml_switcheroo_ir import Err
 
-from ml_switcheroo.analysis.linter import StructuralLinter
+from ml_switcheroo.analysis.linter import StructuralLinter as StructuralLinter
+from ml_switcheroo.analysis.linter import lint_structure
 from ml_switcheroo.config import (
   RuntimeConfig,
   RuntimeConfigOverrides,
@@ -61,6 +62,9 @@ from ml_switcheroo.core.tracer import TraceLogger, bind_tracer
 from ml_switcheroo.exceptions import MLSwitcherooError, TranslationError
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.manager import SemanticsManager
+
+if typing.TYPE_CHECKING:
+  from ml_switcheroo.analysis.symbol_table import SymbolTable
 
 # Visualization
 from ml_switcheroo.utils.visualizer import MermaidGenerator
@@ -364,6 +368,24 @@ class ASTEngine:
     """
     return MermaidGenerator().generate(tree)
 
+  @staticmethod
+  def _collect_escape_hatch_errors(code: str, tracer: TraceLogger, *, marker_hint: str) -> list[str]:
+    """Check ``code`` for multi-dialect escape-hatch markers and log a warning when present.
+
+    Args:
+        code: Generated target source text.
+        tracer: Execution tracer recording phase warnings.
+        marker_hint: Human-readable marker summary included in the diagnostic message.
+
+    Returns:
+        Single-element error list when escape hatches exist, otherwise ``[]``.
+    """
+    if EscapeHatch.count_hatches_any_dialect(code) > 0:
+      msg = f"Escape Hatches Detected: Partial conversion. Inspect output for '{marker_hint}' blocks."
+      tracer.log_warning(msg)
+      return [msg]
+    return []
+
   def run_compiler_pipeline(self, code: str, tracer: TraceLogger) -> ConversionResult:
     """Execute the Graph-based compiler pipeline.
 
@@ -524,12 +546,18 @@ class ASTEngine:
       backend.configure_emission(emit_trivia_comments=True)
 
     output_code = backend.compile(graph)
+    compiler_errors = self._collect_escape_hatch_errors(
+      output_code,
+      tracer,
+      marker_hint="<SWITCHEROO_FAILED_TO_TRANS>",
+    )
 
     tracer.log_mutation("Codegen", "(Graph)", output_code)
     tracer.end_phase()
     return ConversionResult(
       code=output_code,
       success=True,
+      errors=compiler_errors,
       warnings=warnings,
       trace_events=tracer.export(),
       runtime_trace=runtime_trace,
@@ -651,16 +679,15 @@ class ASTEngine:
 
       tracer.end_phase()
 
-    # - Analysis
+    # 2. Static Pre-Analysis (SymbolTable + Lifecycle)
+    symbol_table, pre_warnings = self._run_pre_rewrite_analysis(tree, tracer)
     tracer.log_snapshot("After Analysis", self._graph_to_mermaid(tree), self.to_source(tree))
 
     # 3. Rewriting (Pipeline)
-    # Construct Context
     context = RewriterContext(
       semantics=self.semantics,
       config=self.config,
-      # Symbol table logic can be injected here if analysis passes are added to engine
-      symbol_table=None,
+      symbol_table=symbol_table,
       runtime_trace=runtime_trace,
       hook_registry=self.hook_registry,
     ).with_tracer(tracer)
@@ -695,6 +722,7 @@ class ASTEngine:
         plan=resolution_plan,
         source_frameworks=source_frameworks,
         used_names=used_names,
+        has_escape_hatches=EscapeHatch.count_hatches_any_dialect(tree.code) > 0,
       )
       tree = tree.visit(fixer)
       tracer.log_snapshot("After Import Fixing", self._graph_to_mermaid(tree), self.to_source(tree))
@@ -705,22 +733,121 @@ class ASTEngine:
     # Trace
 
     # 6. Checks
-    errors = []
-    if EscapeHatch.START_MARKER in final_code:
-      msg = "Escape Hatches Detected: Partial conversion. Inspect output for '# <SWITCHEROO...' blocks."
-      errors.append(msg)
-      tracer.log_warning(msg)
+    errors = self._collect_escape_hatch_errors(final_code, tracer, marker_hint="# <SWITCHEROO...")
 
     if self.strict_mode:
       tracer.start_phase("Structural Linter", "Safety Verification")
-      linter = StructuralLinter(forbidden_roots={self.source})
-      list_errors = linter.check(final_code)
+      struct_diags = lint_structure(tree, self.target, forbidden_roots={self.source})
+      list_errors = [d.message for d in struct_diags]
       if list_errors:
         tracer.log_warning(f"Linter errors: {list_errors}")
         errors.extend(list_errors)
       tracer.end_phase()
 
+    warnings = self._collect_post_rewrite_warnings(tree, symbol_table, pre_warnings, tracer)
+
+    tracer.end_phase()
+    return ConversionResult(
+      code=final_code,
+      success=True,
+      errors=errors,
+      warnings=warnings,
+      trace_events=tracer.export(),
+      runtime_trace=runtime_trace,
+    )
+
+  def _run_pre_rewrite_analysis(
+    self,
+    tree: cst.Module,
+    tracer: TraceLogger,
+  ) -> "tuple[SymbolTable | None, list[str]]":
+    """Run ``SymbolTableAnalyzer`` and ``InitializationTracker`` prior to CST rewriting.
+
+    Args:
+        tree: Ingested source ``cst.Module``.
+        tracer: Active ``TraceLogger``.
+
+    Returns:
+        Tuple of ``(symbol_table_or_none, lifecycle_warnings)``.
+    """
+    from ml_switcheroo.analysis.lifecycle import InitializationTracker
+    from ml_switcheroo.analysis.symbol_table import SymbolTable, SymbolTableAnalyzer
+
+    symbol_table: SymbolTable | None = None
     warnings: list[str] = []
+    try:
+      analyzer = SymbolTableAnalyzer(self.semantics, raise_on_fault=False)
+      tree.visit(analyzer)
+      symbol_table = analyzer.table
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+      import logging
+
+      logging.getLogger(__name__).debug("SymbolTableAnalyzer skipped: %s", exc)
+
+    try:
+      tracker = InitializationTracker()
+      tree.visit(tracker)
+      for msg in tracker.warnings:
+        warnings.append(msg)
+        tracer.log_warning(msg)
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+      import logging
+
+      logging.getLogger(__name__).debug("InitializationTracker skipped: %s", exc)
+    return symbol_table, warnings
+
+  def _collect_post_rewrite_warnings(
+    self,
+    tree: cst.Module,
+    symbol_table: "SymbolTable | None",
+    initial_warnings: list[str],
+    tracer: TraceLogger,
+  ) -> list[str]:
+    """Collect post-rewrite purity and static-safety warnings on ``tree``.
+
+    Args:
+        tree: Rewritten ``cst.Module``.
+        symbol_table: Optional ``SymbolTable`` from pre-analysis.
+        initial_warnings: Pre-analysis warnings (e.g. lifecycle warnings).
+        tracer: Active ``TraceLogger``.
+
+    Returns:
+        Combined list of advisory warning strings.
+    """
+    warnings = list(initial_warnings)
+    from ml_switcheroo.semantics.schema import PluginTraits
+
+    @typing.runtime_checkable
+    class _PluginTraitsAdapter(typing.Protocol):
+      """Protocol for adapters exposing ``plugin_traits``."""
+
+      @property
+      def plugin_traits(self) -> PluginTraits:
+        """Return plugin capability flags.
+
+        Returns:
+            ``PluginTraits`` model.
+        """
+        ...
+
+    target_adapter = get_adapter(self.target)
+    if isinstance(target_adapter, _PluginTraitsAdapter) and target_adapter.plugin_traits.enforce_purity_analysis:
+      try:
+        from ml_switcheroo.analysis.purity import PurityEnv, analyze_purity
+
+        _, purity_diags = analyze_purity(
+          tree,
+          PurityEnv(semantics=self.semantics, source_framework=self.source, symbol_table=symbol_table),
+        )
+        for pdiag in purity_diags:
+          pmsg = f"[purity] {pdiag.message}"
+          warnings.append(pmsg)
+          tracer.log_warning(pmsg)
+      except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, AttributeError, RuntimeError) as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("PurityScanner skipped: %s", exc)
+
     try:
       from ml_switcheroo.analysis.static_safety import StaticSafetyScanner
 
@@ -733,16 +860,7 @@ class ASTEngine:
       import logging
 
       logging.getLogger(__name__).debug("StaticSafetyScanner skipped in rewriter pipeline: %s", exc)
-
-    tracer.end_phase()
-    return ConversionResult(
-      code=final_code,
-      success=True,
-      errors=errors,
-      warnings=warnings,
-      trace_events=tracer.export(),
-      runtime_trace=runtime_trace,
-    )
+    return warnings
 
   def _is_sharding_fusion_target(self) -> bool:
     """Check whether the target framework requires sharded QKV/SwiGLU/VisionPatch fusion passes.
@@ -750,9 +868,25 @@ class ASTEngine:
     Returns:
         True if target framework uses functional XLA/pjit sharding fusion.
     """
+    from ml_switcheroo.semantics.schema import PluginTraits
+
+    @typing.runtime_checkable
+    class _PluginTraitsAdapter(typing.Protocol):
+      """Protocol for adapters exposing ``plugin_traits``."""
+
+      @property
+      def plugin_traits(self) -> PluginTraits:
+        """Return plugin capability flags.
+
+        Returns:
+            ``PluginTraits`` model.
+        """
+        ...
+
     adapter = get_adapter(self.target)
-    if adapter is not None:
-      return bool(adapter.plugin_traits.supports_sharding or adapter.plugin_traits.enforce_purity_analysis)
+    if isinstance(adapter, _PluginTraitsAdapter):
+      pt = adapter.plugin_traits
+      return bool(pt.supports_sharding or pt.enforce_purity_analysis)
     return False
 
   @property

@@ -1,4 +1,4 @@
-"""NVIDIA SASS Macros for activation."""
+"""NVIDIA SASS Macros for pointwise activation functions with explicit ``MUFU.<subop>`` modifiers."""
 
 import typing
 
@@ -18,23 +18,23 @@ def expand_relu(
   allocator: RegisterAllocatorProtocol[NvidiaSassRegister],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue],
+  input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for ReLU.
-
-  Performs element-wise maximum comparison against zero using `FMAX`.
+  """Generate the NVIDIA_SASS assembly kernel for ReLU using ``FMAX(x, RZ)``.
 
   Args:
       allocator: The register manager.
-      node_id (str): The unique ID of the operation node (used for output reg).
-      metadata (Mapping[str, AttributeValue]): Layer metadata.
+      node_id: Unique ID of the operation node (used for output reg).
+      metadata: Layer metadata.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      List[NvidiaSassNode]: Sequence of instructions implementing ReLU.
-
+      Sequence of instructions implementing ReLU.
   """
+  _ = metadata
   nodes: list[NvidiaSassNode] = []
   r_dst = allocator.get_register(node_id)
-  r_src = allocator.allocate_temp()  # Assume input is loaded here
+  r_src = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
   nodes.append(NvidiaSassComment(text=f"BEGIN ReLU ({node_id})"))
   nodes.append(NvidiaSassInstruction(opcode="FMAX", operands=[r_dst, r_src, NvidiaSassRegister(name="RZ")]))
   nodes.append(NvidiaSassComment(text=f"END ReLU ({node_id})"))
@@ -45,41 +45,32 @@ def expand_sigmoid(
   allocator: RegisterAllocatorProtocol[NvidiaSassRegister],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue],
+  input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for Sigmoid.
-
-  1 / (1 + exp(-x)) -> 1 / (1 + exp2(-x * log2(e)))
+  """Generate the NVIDIA_SASS assembly kernel for Sigmoid via ``MUFU.EX2`` and ``MUFU.RCP``.
 
   Args:
       allocator: The register manager.
-      node_id (str): The unique ID of the operation node.
-      metadata (Mapping[str, AttributeValue]): Layer configuration.
+      node_id: Unique ID of the operation node.
+      metadata: Layer configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      List[NvidiaSassNode]: Sequence of instructions.
+      Sequence of instructions implementing ``1 / (1 + exp2(-x * log2(e)))``.
   """
+  _ = metadata
   nodes: list[NvidiaSassNode] = []
   r_dst = allocator.get_register(node_id)
-  r_src = allocator.allocate_temp()  # Assume loaded from R2
+  r_src = allocator.allocate_temp()
   r_tmp = allocator.allocate_temp()
+  in_reg = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Sigmoid ({node_id})"))
-
-  # R_SRC = x (Assume it is passed in R2 for simple ops)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, NvidiaSassRegister(name="R2")]))
-
-  # x * -log2(e) -> R_TMP (approx -1.442695)
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, in_reg]))
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_tmp, r_src, NvidiaSassImmediate(value=-1.442695)]))
-
-  # MUFU.EX2
-  nodes.append(NvidiaSassInstruction(opcode="MUFU", operands=[r_tmp, r_tmp]))  # EX2 mode implicit
-
-  # 1 + exp2
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.EX2", operands=[r_tmp, r_tmp]))
   nodes.append(NvidiaSassInstruction(opcode="FADD", operands=[r_tmp, r_tmp, NvidiaSassImmediate(value=1.0)]))
-
-  # 1 / (1 + exp2) -> MUFU.RCP
-  nodes.append(NvidiaSassInstruction(opcode="MUFU", operands=[r_dst, r_tmp]))  # RCP mode implicit
-
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.RCP", operands=[r_dst, r_tmp]))
   nodes.append(NvidiaSassComment(text=f"END Sigmoid ({node_id})"))
   return nodes
 
@@ -88,25 +79,28 @@ def expand_tanh(
   allocator: RegisterAllocatorProtocol[NvidiaSassRegister],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue],
+  input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for Tanh.
+  """Generate the NVIDIA_SASS assembly kernel for Tanh via ``MUFU.TANH``.
 
   Args:
       allocator: The register manager.
-      node_id (str): The unique ID of the operation node (used for output reg).
-      metadata (Mapping[str, AttributeValue]): Layer configuration.
+      node_id: Unique ID of the operation node (used for output reg).
+      metadata: Layer configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      List[NvidiaSassNode]: Sequence of instructions.
+      Sequence of instructions implementing ``MUFU.TANH``.
   """
+  _ = metadata
   nodes: list[NvidiaSassNode] = []
   r_dst = allocator.get_register(node_id)
   r_src = allocator.allocate_temp()
+  in_reg = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Tanh ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, NvidiaSassRegister(name="R2")]))
-  # Simplified macro representation for Tanh
-  nodes.append(NvidiaSassInstruction(opcode="MUFU", operands=[r_dst, r_src]))  # Tanh implicit in our IR
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, in_reg]))
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_dst, r_src]))
   nodes.append(NvidiaSassComment(text=f"END Tanh ({node_id})"))
   return nodes
 
@@ -115,32 +109,33 @@ def expand_gelu(
   allocator: RegisterAllocatorProtocol[NvidiaSassRegister],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue],
+  input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for GELU.
+  """Generate the NVIDIA_SASS assembly kernel for GELU via ``x * sigmoid(1.702 * x)`` (`MUFU.EX2`/`MUFU.RCP`).
 
   Args:
       allocator: The register manager.
-      node_id (str): The unique ID of the operation node (used for output reg).
-      metadata (Mapping[str, AttributeValue]): Layer configuration.
+      node_id: Unique ID of the operation node (used for output reg).
+      metadata: Layer configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      List[NvidiaSassNode]: Sequence of instructions.
+      Sequence of instructions implementing fast GELU approximation.
   """
+  _ = metadata
   nodes: list[NvidiaSassNode] = []
   r_dst = allocator.get_register(node_id)
   r_src = allocator.allocate_temp()
   r_tmp = allocator.allocate_temp()
+  in_reg = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
 
   nodes.append(NvidiaSassComment(text=f"BEGIN GELU ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, NvidiaSassRegister(name="R2")]))
-  # Fast approx: x * sigmoid(1.702 * x)
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_src, in_reg]))
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_tmp, r_src, NvidiaSassImmediate(value=1.702)]))
-  # Sigmoid inline
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_tmp, r_tmp, NvidiaSassImmediate(value=-1.442695)]))
-  nodes.append(NvidiaSassInstruction(opcode="MUFU", operands=[r_tmp, r_tmp]))
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.EX2", operands=[r_tmp, r_tmp]))
   nodes.append(NvidiaSassInstruction(opcode="FADD", operands=[r_tmp, r_tmp, NvidiaSassImmediate(value=1.0)]))
-  nodes.append(NvidiaSassInstruction(opcode="MUFU", operands=[r_tmp, r_tmp]))
-
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.RCP", operands=[r_tmp, r_tmp]))
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_dst, r_src, r_tmp]))
   nodes.append(NvidiaSassComment(text=f"END GELU ({node_id})"))
   return nodes

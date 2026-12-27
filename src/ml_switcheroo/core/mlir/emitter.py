@@ -356,26 +356,54 @@ class PythonToMlirEmitter:
     return ops
 
   def _emit_while(self, node: cst.While) -> list[OperationNode]:
-    """Convert a ``while`` statement (overridden in dialect-specific subclasses).
+    """Emit an escape-hatch diagnostic operation for ``while`` in the base ``sw`` emitter.
 
     Args:
         node: ``cst.While`` node.
 
     Returns:
-        List of generated ``OperationNode`` instances.
+        Single-element ``OperationNode`` list carrying ``// <SWITCHEROO_FAILED_TO_TRANS>``.
     """
-    return []
+    _ = node
+    from ml_switcheroo.core.mlir.emitter_expr import build_mlir_escape_trivia
+
+    return [
+      OperationNode(
+        name="sw.op",
+        attributes=[AttributeNode(name="type", value='"untranslated.while"')],
+        leading_trivia=build_mlir_escape_trivia(
+          source_construct="while",
+          target_dialect="mlir",
+          reason="While-loop control flow is not lowered in the base 'sw' MLIR emitter.",
+          hint="Target 'stablehlo' for structured 'stablehlo.while' regions or unroll the loop.",
+        ),
+      )
+    ]
 
   def _emit_if(self, node: cst.If) -> list[OperationNode]:
-    """Convert an ``if`` statement (overridden in dialect-specific subclasses).
+    """Emit an escape-hatch diagnostic operation for ``if`` in the base ``sw`` emitter.
 
     Args:
         node: ``cst.If`` node.
 
     Returns:
-        List of generated ``OperationNode`` instances.
+        Single-element ``OperationNode`` list carrying ``// <SWITCHEROO_FAILED_TO_TRANS>``.
     """
-    return []
+    _ = node
+    from ml_switcheroo.core.mlir.emitter_expr import build_mlir_escape_trivia
+
+    return [
+      OperationNode(
+        name="sw.op",
+        attributes=[AttributeNode(name="type", value='"untranslated.if"')],
+        leading_trivia=build_mlir_escape_trivia(
+          source_construct="if",
+          target_dialect="mlir",
+          reason="Conditional 'if' control flow is not lowered in the base 'sw' MLIR emitter.",
+          hint="Target 'stablehlo' for structured 'stablehlo.if' regions or use tensor 'where' selection.",
+        ),
+      )
+    ]
 
   def _emit_return(self, node: cst.Return) -> list[OperationNode]:
     """Convert a ``return`` statement into expression ops followed by ``sw.return``.

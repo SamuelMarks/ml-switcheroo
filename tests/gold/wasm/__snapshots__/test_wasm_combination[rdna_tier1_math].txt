@@ -112,6 +112,20 @@
 </html>
 --- Backward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
+.amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.text
+.globl switcheroo_kernel
+switcheroo_kernel:
 ; Input x -> v0
 ; Unmapped Op: dsl.V_add_f32 (func_v_add_f32)
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'dsl.V_add_f32 (func_v_add_f32)' -> target 'rdna'
+; Reason: Operation 'dsl.V_add_f32' has no grounded hardware ISA lowering for 'rdna'.
+; Hint: Implement an explicit 'rdna' kernel loop or lower 'dsl.V_add_f32' into scalar/vector ALU ops.
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; Return: v1
+    s_endpgm
+.amdhsa_kernel switcheroo_kernel
+    .amdhsa_next_free_vgpr 4
+    .amdhsa_next_free_sgpr 4
+.end_amdhsa_kernel

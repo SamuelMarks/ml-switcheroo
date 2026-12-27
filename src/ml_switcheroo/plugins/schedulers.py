@@ -24,8 +24,21 @@ Addresses the architectural difference between:
 
 import libcst as cst
 
-from ml_switcheroo.core.hooks import HookContext, register_hook
+from ml_switcheroo.core.hooks import HookContext, PluginMetadataValue, register_hook
 from ml_switcheroo.plugins.utils import create_dotted_name
+
+
+def _safe_metadata(ctx: HookContext) -> dict[str, PluginMetadataValue] | None:
+  """Return ``ctx._metadata`` when initialized as a ``dict``, else ``None`` for bare mocks.
+
+  Args:
+      ctx: Active ``HookContext`` or mock object.
+
+  Returns:
+      Mutable plugin metadata dictionary or ``None``.
+  """
+  raw_meta = ctx._metadata
+  return raw_meta if isinstance(raw_meta, dict) else None
 
 
 def _create_dotted_name(name_str: str) -> cst.BaseExpression:
@@ -39,6 +52,73 @@ def _create_dotted_name(name_str: str) -> cst.BaseExpression:
       A LibCST expression node corresponding to the dotted name structure.
   """
   return create_dotted_name(name_str)
+
+
+_INIT_LR_KEYWORDS = frozenset({"init_value", "initial_learning_rate", "initial_lr", "lr"})
+
+
+def _extract_lr_from_optimizer_expr(expr: cst.BaseExpression) -> cst.BaseExpression | None:
+  """Extract a learning-rate expression from an inline optimizer constructor or numeric literal.
+
+  Args:
+      expr: Optimizer argument expression passed to a PyTorch scheduler constructor.
+
+  Returns:
+      Extracted learning-rate ``cst.BaseExpression`` if traceable, else ``None``.
+  """
+  if isinstance(expr, (cst.Float, cst.Integer)):
+    return expr
+  if isinstance(expr, cst.Call):
+    for arg in expr.args:
+      if arg.keyword is not None and arg.keyword.value in ("lr", "learning_rate"):
+        return arg.value
+    if len(expr.args) >= 2 and expr.args[1].keyword is None and isinstance(expr.args[1].value, (cst.Float, cst.Integer)):
+      return expr.args[1].value
+  return None
+
+
+def _resolve_initial_lr(
+  opt_arg: cst.Arg | None,
+  remaining_args: list[cst.Arg],
+  ctx: HookContext,
+) -> tuple[cst.BaseExpression, list[cst.Arg]]:
+  """Resolve the initial learning rate for a functional schedule or report an escape-hatch diagnostic.
+
+  Args:
+      opt_arg: Stripped first argument (typically the optimizer reference), if present.
+      remaining_args: Remaining scheduler constructor arguments.
+      ctx: Active ``HookContext``.
+
+  Returns:
+      Tuple of ``(init_lr_expression, filtered_remaining_args)``.
+  """
+  filtered: list[cst.Arg] = []
+  explicit_lr: cst.BaseExpression | None = None
+  for arg in remaining_args:
+    if arg.keyword is not None and arg.keyword.value in _INIT_LR_KEYWORDS:
+      explicit_lr = arg.value
+      continue
+    filtered.append(arg)
+  if explicit_lr is not None:
+    return explicit_lr, filtered
+
+  if opt_arg is not None:
+    inline_lr = _extract_lr_from_optimizer_expr(opt_arg.value)
+    if inline_lr is not None:
+      return inline_lr, filtered
+    meta = _safe_metadata(ctx)
+    if isinstance(opt_arg.value, cst.Name) and meta is not None:
+      traced_map = meta.get("traced_optimizer_lrs")
+      if isinstance(traced_map, dict):
+        traced_val = traced_map.get(opt_arg.value.value)
+        if isinstance(traced_val, cst.BaseExpression):
+          return traced_val, filtered
+
+  ctx.report_failure(
+    "Cannot infer initial learning rate for functional scheduler from imperative optimizer variable.",
+    hint="Pass explicit `init_value=<base_lr>` to the schedule and pass the schedule into your optimizer.",
+  )
+  return cst.Float("1.0"), filtered
 
 
 def _get_target_arg_name(ctx: HookContext, std_name: str, default: str) -> str:
@@ -105,19 +185,15 @@ def _transform_step_lr(node: cst.Call, ctx: HookContext, target_api: str) -> cst
   """
   # Parse Args
   args = list(node.args)
-  # Remove Optimizer (Arg 0)
-  if args:
-    args.pop(0)
+  opt_arg = args.pop(0) if args else None
+  init_lr_expr, args = _resolve_initial_lr(opt_arg, args, ctx)
 
   new_args = []
 
-  # 1. init_value (Inject 1.0 placeholder, user must adjust)
-  # Note: Required because functional schedules usually return a callable f(step) -> lr
-  # that multiplies a base LR, or defines the LR path itself.
   init_val_kw = _get_target_arg_name(ctx, "initial_learning_rate", "init_value")
   new_args.append(
     cst.Arg(
-      value=cst.Float("1.0"),
+      value=init_lr_expr,
       keyword=cst.Name(init_val_kw),
       equal=cst.AssignEqual(whitespace_before=cst.SimpleWhitespace(""), whitespace_after=cst.SimpleWhitespace("")),
       comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")),
@@ -194,15 +270,15 @@ def _transform_cosine_lr(node: cst.Call, ctx: HookContext, target_api: str) -> c
       The transformed CST Call node with mapped cosine annealing parameters.
   """
   args = list(node.args)
-  if args:
-    args.pop(0)  # Remove optimizer
+  opt_arg = args.pop(0) if args else None
+  init_lr_expr, args = _resolve_initial_lr(opt_arg, args, ctx)
 
   new_args = []
   # 1. init_value
   init_val_kw = _get_target_arg_name(ctx, "initial_learning_rate", "init_value")
   new_args.append(
     cst.Arg(
-      value=cst.Float("1.0"),
+      value=init_lr_expr,
       keyword=cst.Name(init_val_kw),
       equal=cst.AssignEqual(whitespace_before=cst.SimpleWhitespace(""), whitespace_after=cst.SimpleWhitespace("")),
       comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")),

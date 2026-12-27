@@ -28,6 +28,19 @@ if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class EscapeHatchEntry:
+  """Immutable escape-hatch diagnostic entry recorded on a statement lexical frame.
+
+  Attributes:
+      reason: Deterministic failure message explaining why translation stopped.
+      hint: Optional actionable completion hint for a human developer or LLM.
+  """
+
+  reason: str
+  hint: str | None = None
+
+
 @typing.runtime_checkable
 class _ModelDumpProtocol(typing.Protocol):
   """Protocol for objects providing a `model_dump()` method."""
@@ -126,8 +139,9 @@ class RewriterContext:
     # Maps import aliases to canonical names (e.g., 't' -> 'torch')
     self.alias_map: dict[str, str] = {}
 
-    # Accumulates error/warning messages for the current statement via lexical stack frames
+    # Accumulates error/warning/hint messages for the current statement via lexical stack frames
     self._stmt_diag_stack: list[tuple[list[str], list[str]]] = [([], [])]
+    self._stmt_hints_stack: list[list[str]] = [[]]
 
     # Pure Writer outputs (monoidal DiagnosticLog + module-level preamble buffer)
     self.diagnostic_log: DiagnosticLog = DIAGNOSTIC_LOG_MONOID.empty()
@@ -158,6 +172,9 @@ class RewriterContext:
       preamble_injector=final_pre_injector,
       symbol_table=symbol_table,
       hook_registry=self.hook_registry,
+    ).bind_diagnostic_reporters(
+      failure_reporter=self._report_hook_failure,
+      warning_reporter=self.report_warning,
     )
 
     # Pre-populate alias map with source defaults
@@ -275,9 +292,74 @@ class RewriterContext:
     errors, _ = self._stmt_diag_stack[-1]
     self._stmt_diag_stack[-1] = (errors, warnings)
 
+  @property
+  def current_stmt_hints(self) -> list[str]:
+    """Return mutable completion-hint buffer for the active statement lexical frame.
+
+    Returns:
+        List of hint strings for the current statement.
+    """
+    return self._stmt_hints_stack[-1]
+
+  def _report_hook_failure(self, reason: str, hint: str | None) -> None:
+    """Bridge ``HookContext.report_failure`` callback into ``self.report_failure``.
+
+    Args:
+        reason: Failure explanation text.
+        hint: Optional completion hint text.
+    """
+    self.report_failure(reason, hint=hint)
+
+  def report_failure(self, reason: str, *, hint: str | None = None) -> None:
+    """Record a statement-scoped failure (and optional hint) and emit an ``ESCAPE_HATCH`` diagnostic.
+
+    Args:
+        reason: Deterministic explanation of why translation could not complete.
+        hint: Optional actionable completion hint for a human developer or LLM.
+    """
+    entry = EscapeHatchEntry(reason=reason, hint=hint)
+    self.current_stmt_errors.append(entry.reason)
+    if entry.hint is not None and entry.hint.strip():
+      self.current_stmt_hints.append(entry.hint.strip())
+    self.emit_diagnostic(
+      entry.reason,
+      code="ESCAPE_HATCH",
+      severity=DiagnosticSeverity.ESCAPE_HATCH,
+    )
+
+  def report_warning(self, message: str) -> None:
+    """Record a statement-scoped warning and emit a ``WARNING`` diagnostic.
+
+    Args:
+        message: Human-readable warning message.
+    """
+    self.current_stmt_warnings.append(message)
+    self.emit_diagnostic(
+      message,
+      code="WARNING",
+      severity=DiagnosticSeverity.WARNING,
+    )
+
   def enter_statement_scope(self) -> None:
-    """Push a fresh `(errors, warnings)` statement frame so nested statements isolate diagnostics."""
+    """Push a fresh `(errors, warnings, hints)` statement frame so nested statements isolate diagnostics."""
     self._stmt_diag_stack.append(([], []))
+    self._stmt_hints_stack.append([])
+
+  def leave_statement_scope_full(self) -> tuple[list[str], list[str], list[str]]:
+    """Pop and return `(errors, warnings, hints)` for the completed statement frame.
+
+    Returns:
+        Tuple `(errors, warnings, hints)` recorded within the statement scope.
+    """
+    if len(self._stmt_diag_stack) > 1:
+      errors, warnings = self._stmt_diag_stack.pop()
+      hints = self._stmt_hints_stack.pop()
+      return errors, warnings, hints
+    errors, warnings = self._stmt_diag_stack[0]
+    hints = list(self._stmt_hints_stack[0])
+    self._stmt_diag_stack[0] = ([], [])
+    self._stmt_hints_stack[0] = []
+    return errors, warnings, hints
 
   def leave_statement_scope(self) -> tuple[list[str], list[str]]:
     """Pop and return `(errors, warnings)` for the completed statement frame.
@@ -285,10 +367,7 @@ class RewriterContext:
     Returns:
         Tuple `(errors, warnings)` recorded within the statement scope.
     """
-    if len(self._stmt_diag_stack) > 1:
-      return self._stmt_diag_stack.pop()
-    errors, warnings = self._stmt_diag_stack[0]
-    self._stmt_diag_stack[0] = ([], [])
+    errors, warnings, _ = self.leave_statement_scope_full()
     return errors, warnings
 
   def emit_diagnostic(
@@ -416,4 +495,4 @@ class RewriterContext:
       logging.getLogger(__name__).debug("Startup alias hydration skipped: %s", exc)
 
 
-__all__ = ["RewriterContext", "SignatureContext"]
+__all__ = ["EscapeHatchEntry", "RewriterContext", "SignatureContext"]

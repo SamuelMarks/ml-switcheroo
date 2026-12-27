@@ -1,14 +1,23 @@
 --- Forward ---
-import jax.nn as nn
 import jax.numpy as jnp
-import flax.nnx as nnx
+import torch.nn as nn, flax.nnx as nnx
 
 class DynamicShapeNet(nnx.Module):
     def __init__(self, rngs: nnx.Rngs):
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'torch.nn.Flatten' -> 'flax_nnx'
+        # Hint: Replace 'torch.nn.Flatten' with an explicit 'flax_nnx' implementation.
         # Flatten dynamic spatial dimensions (2, 3, 4, 4) -> (2, 48)
         self.flat = nn.Flatten()
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'torch.nn.LazyLinear' -> 'flax_nnx'
+        # Hint: Replace 'torch.nn.LazyLinear' with an explicit 'flax_nnx' implementation.
         # LazyLinear resolves in_features=48 on-device
         self.fc = nn.LazyLinear(10)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
     def __call__(self, x):
         # Dynamic reshape with -1 and symbolic batch size
@@ -17,17 +26,26 @@ class DynamicShapeNet(nnx.Module):
         return self.fc(x)
 
 --- Backward ---
-import torch.nn.functional as F
 import torch
-import torch.nn as nn
+import torch.nn as nn, torch.nn as nn
 
 class DynamicShapeNet(nn.Module):
     def __init__(self):
         super().__init__()
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'torch.nn.Flatten' -> 'flax_nnx'
+        # Hint: Replace 'torch.nn.Flatten' with an explicit 'flax_nnx' implementation.
         # Flatten dynamic spatial dimensions (2, 3, 4, 4) -> (2, 48)
         self.flat = nn.Flatten()
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'torch.nn.LazyLinear' -> 'flax_nnx'
+        # Hint: Replace 'torch.nn.LazyLinear' with an explicit 'flax_nnx' implementation.
         # LazyLinear resolves in_features=48 on-device
         self.fc = nn.LazyLinear(10)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
     def forward(self, x):
         # Dynamic reshape with -1 and symbolic batch size

@@ -722,14 +722,20 @@ def test_executor_edge_branches() -> None:
   val_fd, op_fd = ex._eval_expr(cst.parse_expression("x // 2"))
   assert op_fd == "BinaryOp"
   assert val_fd.shape == (2, 4)
-  # Test Comparison fallback (Equal)
+  # Test Comparison Equal and fallback (Is)
   val_eq, op_eq = ex._eval_expr(cst.parse_expression("x == 0"))
-  assert op_eq == "Compare"
+  assert op_eq == "Equal"
   assert val_eq.dtype == "bool"
-  # Test Subscript with Slice (non-Index)
+  val_is, op_is = ex._eval_expr(cst.parse_expression("x is 0"))
+  assert op_is == "Compare"
+  assert val_is.dtype == "bool"
+  # Test Subscript with Slice (non-Index) and Ellipsis fallback
   val_sub, op_sub = ex._eval_expr(cst.parse_expression("x[0:1]"))
   assert op_sub == "Slice"
-  assert val_sub.shape == (2, 4)
+  assert val_sub.shape == (1, 4)
+  val_ell, op_ell = ex._eval_expr(cst.parse_expression("x[...]"))
+  assert op_ell == "Slice"
+  assert val_ell.shape == (2, 4)
   # Test general Expr fallback (e.g. Lambda)
   val_lam, op_lam = ex._eval_expr(cst.parse_expression("lambda z: z"))
   assert op_lam == "Expr"

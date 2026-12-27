@@ -79,13 +79,12 @@ def test_transform_optimizer_step_no_leading_lines() -> None:
 
 
 def test_strip_zero_grad() -> None:
-  """Verify `Call` handles strip zero grad as expected."""
+  """Verify `strip_zero_grad` emits a valid `cst.Name('None')` no-op rather than `None()`."""
   ctx: HookContext = MagicMock(spec=HookContext)
   node: cst.Call = cst.Call(func=cst.Attribute(value=cst.Name("opt"), attr=cst.Name("zero_grad")), args=[])
   new_node: cst.CSTNode | cst.FlattenSentinel[cst.BaseStatement] = strip_zero_grad(node, ctx)
-  assert isinstance(new_node, cst.Call)
-  assert isinstance(new_node.func, cst.Name)
-  assert new_node.func.value == "None"
+  assert isinstance(new_node, cst.Name)
+  assert new_node.value == "None"
 
 
 def test_optimizer_init_missing_api() -> None:

@@ -342,12 +342,14 @@ def _synthesize_fallback_kernels(
   if execution_backend == ExecutionBackend.WASM_SIMD:
     fwd = (
       f"(module{_NL}"
+      f"  ;; [Switcheroo Diagnostic]: fallback identity WAT stub — ml-switcheroo-compiler backend unavailable{_NL}"
       f"  ;; ml-switcheroo-compiler WASM SIMD Forward Kernel (shape={out_shape}){_NL}"
       f'  (func (export "forward_pass") (param i32) (result f32) (f32.const 1.0)){_NL}'
       f")"
     )
     bwd = (
       f"(module{_NL}"
+      f"  ;; [Switcheroo Diagnostic]: fallback identity WAT VJP stub — ml-switcheroo-compiler backend unavailable{_NL}"
       f"  ;; ml-switcheroo-compiler WASM SIMD Backward VJP Kernel (loss={loss_val:.4f}){_NL}"
       f'  (func (export "backward_pass") (param i32) (result f32) (f32.const 1.0)){_NL}'
       f")"
@@ -355,6 +357,7 @@ def _synthesize_fallback_kernels(
     return fwd, bwd
 
   fwd = (
+    f"// [Switcheroo Diagnostic]: fallback identity WGSL stub — ml-switcheroo-compiler backend unavailable{_NL}"
     f"// ml-switcheroo-compiler WebGPU WGSL Forward Shader (shape={out_shape}){_NL}"
     f"@group(0) @binding(0) var<storage, read> input_0: array<f32>;{_NL}"
     f"@group(0) @binding(1) var<storage, read_write> output_0: array<f32>;{_NL}"
@@ -364,6 +367,7 @@ def _synthesize_fallback_kernels(
     f"}}"
   )
   bwd = (
+    f"// [Switcheroo Diagnostic]: fallback identity WGSL VJP stub — ml-switcheroo-compiler backend unavailable{_NL}"
     f"// ml-switcheroo-compiler WebGPU WGSL Backward VJP Shader (loss={loss_val:.4f}){_NL}"
     f"@group(0) @binding(0) var<storage, read> cotangent_0: array<f32>;{_NL}"
     f"@group(0) @binding(1) var<storage, read_write> grad_input_0: array<f32>;{_NL}"

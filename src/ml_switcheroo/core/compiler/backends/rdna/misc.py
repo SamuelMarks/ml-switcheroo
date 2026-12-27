@@ -1,4 +1,4 @@
-"""RDNA Macros for misc."""
+"""RDNA Macros for structural/stateful operations emitting honest ``EscapeHatch`` diagnostics."""
 
 import typing
 
@@ -6,129 +6,218 @@ from ml_switcheroo_ir import AttributeValue
 
 from ml_switcheroo.core.compiler.frontends.rdna.cst import RdnaComment, RdnaNode, RdnaReg
 from ml_switcheroo.core.compiler.isa.allocator import RegisterAllocatorProtocol
+from ml_switcheroo.core.escape_hatch import EscapeHatch, EscapeHatchNotice, LineCommentSyntax
+
+
+def build_rdna_escape_hatch(
+  kind: str,
+  node_id: str,
+  reason: str,
+  hint: str,
+) -> list[RdnaNode]:
+  """Build a ``BEGIN``/``END``-wrapped ``; <SWITCHEROO_FAILED_TO_TRANS>`` block for unsupported RDNA ops.
+
+  Args:
+      kind: Canonical operation or macro kind name.
+      node_id: Logical node identifier.
+      reason: Deterministic explanation of why single-lane RDNA synthesis cannot lower ``kind``.
+      hint: Actionable completion hint for an RDNA/ROCm developer or LLM.
+
+  Returns:
+      List of ``RdnaComment`` nodes carrying provenance markers and the escape-hatch block.
+  """
+  notice = EscapeHatchNotice(
+    source_construct=f"{kind} ({node_id})",
+    target_dialect="rdna",
+    reason=reason,
+    hint=hint,
+  )
+  rendered = EscapeHatch.render_dialect_block(notice, LineCommentSyntax(";"))
+  nodes: list[RdnaNode] = [RdnaComment(text=f"BEGIN {kind} ({node_id})")]
+  for raw_line in rendered.splitlines():
+    stripped = raw_line[2:] if raw_line.startswith("; ") else raw_line.lstrip("; ").strip()
+    nodes.append(RdnaComment(text=stripped))
+  nodes.append(RdnaComment(text=f"END {kind} ({node_id})"))
+  return nodes
 
 
 def expand_flatten(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Generate the RDNA assembly kernel for Flatten.
+  """Emit an honest ``EscapeHatch`` block for logical tensor ``Flatten`` on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN Flatten ({node_id})"), RdnaComment(text=f"END Flatten ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "Flatten",
+    node_id,
+    reason="Flatten alters host tensor stride metadata rather than executing an RDNA VALU/SALU instruction.",
+    hint="Collapse leading/trailing spatial dimensions in the consumer global_load_dword byte-stride formula.",
+  )
 
 
 def expand_reshape(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Generate the RDNA assembly kernel for Reshape.
+  """Emit an honest ``EscapeHatch`` block for logical tensor ``Reshape`` on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN Reshape ({node_id})"), RdnaComment(text=f"END Reshape ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "Reshape",
+    node_id,
+    reason="Reshape requires contiguous layout verification or strided index remapping across wavefront lanes.",
+    hint="Fold the target shape strides into downstream v[lo:hi] global address calculations.",
+  )
 
 
 def expand_dropout(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Expand a dropout operation into RDNA nodes.
+  """Emit an honest ``EscapeHatch`` block for stochastic ``Dropout`` on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN Dropout ({node_id})"), RdnaComment(text=f"END Dropout ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "Dropout",
+    node_id,
+    reason="Stochastic Dropout requires a Philox/Xoroshiro PRNG state buffer not bound in the RDNA kernel ABI.",
+    hint="Pass a uniform random mask buffer in kernarg s[0:1] and mask via v_cmp_ge_f32 + v_cndmask_b32.",
+  )
 
 
 def expand_variable(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Expand a variable operation into RDNA nodes.
+  """Emit an honest ``EscapeHatch`` block for host-allocated ``Variable`` state on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN Variable ({node_id})"), RdnaComment(text=f"END Variable ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "Variable",
+    node_id,
+    reason="Persistent parameter Variable allocation is managed by the HIP/HSA host runtime.",
+    hint="Load the 64-bit buffer pointer from kernarg segment s[0:1] via s_load_dwordx2.",
+  )
 
 
 def expand_transpose(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Expand a transpose operation into RDNA nodes.
+  """Emit an honest ``EscapeHatch`` block for strided ``transpose`` on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN transpose ({node_id})"), RdnaComment(text=f"END transpose ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "transpose",
+    node_id,
+    reason="2D/N-D matrix transpose requires LDS (ds_write_b32 / ds_read_b32 + s_barrier) tile swizzling.",
+    hint="Tile through Local Data Share (LDS) with +1 bank-conflict padding and s_waitcnt lgkmcnt(0).",
+  )
 
 
 def expand_adam(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Expand an adam operation into RDNA nodes.
+  """Emit an honest ``EscapeHatch`` block for stateful ``adam`` optimizer steps on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN adam ({node_id})"), RdnaComment(text=f"END adam ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "adam",
+    node_id,
+    reason="Adam optimizer step mutates persistent exp_avg and exp_avg_sq device buffers across steps.",
+    hint="Implement a HIP/RDNA elementwise update kernel reading param, grad, m, and v 64-bit pointers.",
+  )
 
 
 def expand_l(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Expand an l operation into RDNA nodes.
+  """Emit an honest ``EscapeHatch`` block for unresolved ``l`` placeholder nodes on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
-      metadata: Metadata containing configuration details.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
+      metadata: Metadata configuration.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  return [RdnaComment(text=f"BEGIN l ({node_id})"), RdnaComment(text=f"END l ({node_id})")]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "l",
+    node_id,
+    reason="Unqualified layer placeholder 'l' lacks concrete RDNA ISA lowering semantics.",
+    hint="Resolve the concrete operation type before RDNA synthesis.",
+  )

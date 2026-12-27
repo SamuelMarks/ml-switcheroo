@@ -37,5 +37,5 @@ def test_nvidia_sass_macro_avgpool2d() -> None:
   opcodes = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
   assert "FADD" in opcodes
   assert "FMUL" in opcodes
-  assert "LDG.E.F32" in opcodes
+  assert "LDG.E" in opcodes
   assert "ISETP.LT.AND" in opcodes

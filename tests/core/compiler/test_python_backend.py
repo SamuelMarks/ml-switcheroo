@@ -90,13 +90,17 @@ def test_python_snippet_emit_call_expr() -> None:
 
 
 def test_python_snippet_emit_expression_error() -> None:
-  """Verify `PythonSnippetEmitter` handles python snippet emit expression error as expected."""
+  """Verify `PythonSnippetEmitter` records escape-hatch diagnostics and returns `Ellipsis` on expression parse error."""
   emitter = PythonSnippetEmitter()
   # Invalid python expression string in metadata to cause parser error
   node = LogicalNode(id="bad", op_type="bad", attributes={"key": "def class *"})
   expr = emitter.emit_expression(node, [])
-  assert isinstance(expr, cst.Name)
-  assert expr.value == "None"
+  assert isinstance(expr, cst.Ellipsis)
+  assert len(emitter.diagnostics) == 1
+
+  call_stmt = emitter.emit_call(node, [], "out")
+  call_code = cst.Module(body=[call_stmt]).code
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in call_code
 
 
 def test_python_snippet_resolve_api_name() -> None:
@@ -108,8 +112,11 @@ def test_python_snippet_resolve_api_name() -> None:
   assert emitter_torch._resolve_api_name("a.b.c") == "a.b.c"
 
   emitter_jax = PythonSnippetEmitter("jax")
-  assert emitter_jax._resolve_api_name("Linear") == "nnx.Linear"
+  assert emitter_jax._resolve_api_name("Linear") == "Linear"
   assert emitter_jax._resolve_api_name("add") == "jnp.add"
+
+  emitter_flax = PythonSnippetEmitter("flax_nnx")
+  assert emitter_flax._resolve_api_name("Linear") == "nnx.Linear"
 
   emitter_keras = PythonSnippetEmitter("keras")
   assert emitter_keras._resolve_api_name("Linear") == "keras.layers.Linear"
@@ -293,23 +300,28 @@ def test_python_backend_build_layer_init_torch_specials() -> None:
 
 
 def test_python_backend_build_layer_init_jax_specials() -> None:
-  """Verify `PythonBackend` handles python backend build layer init JAX specials as expected."""
-  backend = PythonBackend("jax")
+  """Verify `PythonBackend` emits `nnx.*` only for `flax_nnx` and escape hatches for stateless `jax`."""
+  backend_flax = PythonBackend("flax_nnx")
   node = LogicalNode(id="l", op_type="Conv2d")
-  code = cst.Module(body=[backend._generate_layer_init(node)]).code
+  code = cst.Module(body=[backend_flax._generate_layer_init(node)]).code
   assert "nnx.Conv" in code
 
   node_swi = LogicalNode(id="s", op_type="SwiGLU")
-  code_swi = cst.Module(body=[backend._generate_layer_init(node_swi)]).code
+  code_swi = cst.Module(body=[backend_flax._generate_layer_init(node_swi)]).code
   assert "nnx.SwiGLU" in code_swi
 
   node_rope = LogicalNode(id="r", op_type="RoPE")
-  code_rope = cst.Module(body=[backend._generate_layer_init(node_rope)]).code
+  code_rope = cst.Module(body=[backend_flax._generate_layer_init(node_rope)]).code
   assert "nnx.RoPE" in code_rope
 
   node_vpe = LogicalNode(id="v", op_type="VisionPatchEmbedding")
-  code_vpe = cst.Module(body=[backend._generate_layer_init(node_vpe)]).code
+  code_vpe = cst.Module(body=[backend_flax._generate_layer_init(node_vpe)]).code
   assert "nnx.VisionPatchEmbedding" in code_vpe
+
+  backend_jax = PythonBackend("jax")
+  code_jax = cst.Module(body=[backend_jax._generate_layer_init(node)]).code
+  assert "nnx." not in code_jax
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in code_jax
 
 
 def test_python_backend_build_layer_init_paxml_specials() -> None:
@@ -442,15 +454,19 @@ def test_python_backend_prefix_stripping() -> None:
 
 
 def test_python_backend_implicit_prefixes() -> None:
-  """Verify `PythonBackend` handles python backend implicit prefixes as expected."""
-  backends = ["torch", "jax", "flax", "flax_nnx", "keras", "tensorflow", "mlx", "paxml"]
-  prefixes = ["nn.", "nnx.", "nnx.", "nnx.", "keras.layers.", "tf.keras.layers.", "nn.", "pl."]
+  """Verify `PythonBackend` layer namespace prefixes across neural frameworks and stateless `jax`."""
+  backends = ["torch", "flax_nnx", "keras", "tensorflow", "mlx", "paxml"]
+  prefixes = ["nn.", "nnx.", "keras.layers.", "tf.keras.layers.", "nn.", "pl."]
 
   for fw, pfx in zip(backends, prefixes, strict=False):
     b = PythonBackend(fw)
     node = LogicalNode(id="n", op_type="Linear")
     code = cst.Module(body=[b._generate_layer_init(node)]).code
     assert pfx + "Linear" in code
+
+  jax_code = cst.Module(body=[PythonBackend("jax")._generate_layer_init(LogicalNode(id="n", op_type="Linear"))]).code
+  assert "nnx." not in jax_code
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in jax_code
 
 
 def test_python_backend_mlx_swiglu() -> None:

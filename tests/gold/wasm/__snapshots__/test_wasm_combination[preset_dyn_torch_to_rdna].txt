@@ -1,29 +1,49 @@
 --- Forward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
+.amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.text
+.globl switcheroo_kernel
+switcheroo_kernel:
 ; Input x -> v0
 ; symbolic -1 view
 ; Unmapped Op: x.view (func_view)
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'x.view (func_view)' -> target 'rdna'
+; Reason: Operation 'x.view' has no grounded hardware ISA lowering for 'rdna'.
+; Hint: Implement an explicit 'rdna' kernel loop or lower 'x.view' into scalar/vector ALU ops.
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; Flatten dynamic spatial dimensions (2, 3, 4, 4) -> (2, 48)
 ; Dynamic reshape with -1 and symbolic batch size
 ; flatten spatial dims
 ; BEGIN Flatten (flat)
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'Flatten (flat)' -> target 'rdna'
+; Reason: Flatten alters host tensor stride metadata rather than executing an RDNA VALU/SALU instruction.
+; Hint: Collapse leading/trailing spatial dimensions in the consumer global_load_dword byte-stride formula.
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; END Flatten (flat)
 ; LazyLinear resolves in_features=48 on-device
 ; BEGIN Linear (fc)
-    v_mov_b32       v1, 0;
-    s_mov_b32       v2, 0;
+    v_mov_b32       v3, 0
+    v_mov_b32       v6, v2
+    s_mov_b32       s2, 0
 L_GEMM_fc:
-    global_load_dword v3, v5, off;
-    global_load_dword v4, v6, off;
-    s_waitcnt       vmcnt(0);
-    v_fmac_f32      v1, v3, v4;
-    v_add_u32       v5, v5, 4;
-    v_add_u32       v6, v6, 4;
-    s_add_i32       v2, v2, 1;
-    s_cmp_lt_i32    v2, 128;
-    s_cbranch_scc1  L_GEMM_fc;
+    global_load_dword v4, v[6:7], off
+    global_load_dword v5, v[8:9], off
+    s_waitcnt       vmcnt(0)
+    v_fmac_f32      v3, v4, v5
+    v_add_u32       v6, v6, 4
+    v_add_u32       v8, v8, 4
+    s_add_i32       s2, s2, 1
+    s_cmp_lt_i32    s2, 128
+    s_cbranch_scc1  L_GEMM_fc
 ; END Linear (fc)
-; Return: v1
+; Return: v3
+    s_endpgm
+.amdhsa_kernel switcheroo_kernel
+    .amdhsa_next_free_vgpr 10
+    .amdhsa_next_free_sgpr 4
+.end_amdhsa_kernel
 
 --- Backward ---
 import torch

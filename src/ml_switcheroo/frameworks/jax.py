@@ -9,6 +9,8 @@ to a high-level neural network library like Flax or Haiku. It maps:
 It specifically enables `requires_explicit_rng` in plugin traits.
 """
 
+import importlib
+import inspect
 import logging
 import textwrap
 from types import ModuleType
@@ -67,12 +69,15 @@ class JaxCoreAdapter(JAXStackMixin):
 
   @property
   def supported_tiers(self) -> list[SemanticTier]:
-    """Return unrestricted tier filter (`[]`) so JAX accepts array, neural-flavour, and extras tiers.
+    """Return supported semantic tiers for pure functional JAX (array, functional neural ops, and extras).
+
+    Stateful OOP neural module hierarchies (`SemanticTier.NEURAL`) belong to child flavours
+    such as `flax_nnx` and `paxml`, never core `jax`.
 
     Returns:
-        Empty list indicating all standard tiers are eligible.
+        List of supported `SemanticTier` values excluding `SemanticTier.NEURAL`.
     """
-    return []
+    return [SemanticTier.ARRAY_API, SemanticTier.NEURAL_OPS, SemanticTier.EXTRAS]
 
   def __init__(self) -> None:
     """Initialize the JAX adapter.
@@ -118,7 +123,7 @@ class JaxCoreAdapter(JAXStackMixin):
 
   @property
   def import_namespaces(self) -> dict[str, ImportConfig]:
-    """Self-declared namespace roles.
+    """Self-declared namespace roles for pure JAX (excluding Flax NNX).
 
     Returns:
         Dict[str, ImportConfig]: Map of paths to configuration.
@@ -126,8 +131,7 @@ class JaxCoreAdapter(JAXStackMixin):
     return {
       "jax.numpy": ImportConfig(tier=SemanticTier.ARRAY_API, recommended_alias="jnp"),
       "optax": ImportConfig(tier=SemanticTier.EXTRAS, recommended_alias="optax"),
-      "jax.nn": ImportConfig(tier=SemanticTier.NEURAL_OPS, recommended_alias="nn"),
-      "flax.nnx": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="nnx"),
+      "jax.nn": ImportConfig(tier=SemanticTier.NEURAL_OPS, recommended_alias="jnn"),
     }
 
   @property
@@ -157,11 +161,16 @@ class JaxCoreAdapter(JAXStackMixin):
     return textwrap.dedent(
       """
             def _make_jax_key(seed):
-                "Attempts to create a JAX PRNGKey."
+                "Creates a JAX PRNGKey or skips/raises when JAX is unavailable."
                 try:
                     return jax.random.PRNGKey(seed)
-                except (ImportError, AttributeError):
-                    return "mock_jax_key"
+                except (ImportError, AttributeError, NameError) as exc:
+                    try:
+                        import pytest
+                        pytest.skip(f"JAX PRNGKey unavailable: {exc}")
+                    except ImportError:
+                        pass
+                    raise RuntimeError(f"JAX PRNGKey unavailable: {exc}") from exc
         """
     ).strip()
 
@@ -193,14 +202,15 @@ class JaxCoreAdapter(JAXStackMixin):
       lifecycle_strip_methods=[],
       lifecycle_warn_methods=[],
       jit_static_args=["axis", "axes", "dim", "dims", "keepdim", "keepdims", "ord", "mode", "dtype"],
-      default_imports=["from flax import nnx", "import jax.numpy as jnp"],
-      layer_namespace_prefix="nnx",
+      default_imports=["import jax", "import jax.numpy as jnp"],
+      layer_namespace_prefix=None,
       functional_namespace_prefix="jnp",
-      requires_rng_in_init=True,
+      requires_rng_in_init=False,
+      auto_strip_magic_args=True,
       sharding_style="with_sharding_constraint",
-      module_base_short_prefix=("flax.nnx.", "nnx."),
-      fallback_module_base="flax.nnx.Module",
-      fallback_magic_injection=("rngs", "nnx.Rngs"),
+      module_base_short_prefix=None,
+      fallback_module_base=None,
+      fallback_magic_injection=None,
       zero_runtime_package="zero_jax",
       zero_module_aliases={
         "jax": "zero_jax",
@@ -256,12 +266,19 @@ class JaxCoreAdapter(JAXStackMixin):
   def definitions(self) -> dict[str, StandardMap]:
     """Static Definitions for JAX Core, Optax, Orbax, and Types.
 
-    Loaded dynamically from `frameworks/definitions/jax.json`.
+    Loaded dynamically from `frameworks/definitions/jax.json` with core Array API parity defaults.
 
     Returns:
         Dict[str, StandardMap]: Mapping of definitions.
     """
-    return load_definitions("jax")
+    defs = load_definitions("jax")
+    defs["zeros"] = StandardMap(api="jax.numpy.zeros", args={})
+    defs["ones"] = StandardMap(api="jax.numpy.ones", args={})
+    defs.setdefault("full", StandardMap(api="jax.numpy.full"))
+    defs.setdefault("empty", StandardMap(api="jax.numpy.empty"))
+    defs.setdefault("matmul", StandardMap(api="jax.numpy.matmul"))
+    defs.setdefault("relu", StandardMap(api="jax.nn.relu"))
+    return defs
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:
     """Load ghost references from the snapshot for the given semantic category.
@@ -280,7 +297,16 @@ class JaxCoreAdapter(JAXStackMixin):
     Returns:
         List of discovered loss `GhostRef` definitions.
     """
-    return []
+    try:
+      optax_mod = importlib.import_module("optax")
+      members = inspect.getmembers(optax_mod)
+    except (ImportError, TypeError, ValueError, RuntimeError):
+      return []
+    return [
+      GhostRef(name=name, api_path=f"optax.{name}", kind="function")
+      for name, fn in members
+      if not name.startswith("_") and callable(fn) and not isinstance(fn, type) and "loss" in name
+    ]
 
   def _scan_optax_optimizers(self) -> list[GhostRef]:
     """Scan installed Optax optimizers when available.
@@ -288,7 +314,17 @@ class JaxCoreAdapter(JAXStackMixin):
     Returns:
         List of discovered optimizer `GhostRef` definitions.
     """
-    return []
+    known_opts = {"adam", "adamw", "sgd", "rmsprop", "adagrad", "adamax", "lion", "novograd", "lamb", "lars"}
+    try:
+      optax_mod = importlib.import_module("optax")
+      members = inspect.getmembers(optax_mod)
+    except (ImportError, TypeError, ValueError, RuntimeError):
+      return []
+    return [
+      GhostRef(name=name, api_path=f"optax.{name}", kind="function")
+      for name, fn in members
+      if name in known_opts and callable(fn)
+    ]
 
   def _scan_jax_activations(self) -> list[GhostRef]:
     """Scan installed `jax.nn` activation functions when available.
@@ -296,7 +332,16 @@ class JaxCoreAdapter(JAXStackMixin):
     Returns:
         List of discovered activation `GhostRef` definitions.
     """
-    return []
+    try:
+      jnn_mod = importlib.import_module("jax.nn")
+      members = inspect.getmembers(jnn_mod)
+    except (ImportError, TypeError, ValueError, RuntimeError):
+      return []
+    return [
+      GhostRef(name=name, api_path=f"jax.nn.{name}", kind="function")
+      for name, fn in members
+      if not name.startswith("_") and callable(fn) and not isinstance(fn, type)
+    ]
 
   def _collect_live(self, category: SemanticTier) -> list[GhostRef]:
     """Scan installed JAX/Optax modules to collect live references.

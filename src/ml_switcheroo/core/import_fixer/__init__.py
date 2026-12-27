@@ -35,6 +35,8 @@ class ImportFixer(cst.CSTTransformer):
     plan: ResolutionPlan,
     source_frameworks: str | typing.Iterable[str] | None = None,
     used_names: set[str] | None = None,
+    *,
+    has_escape_hatches: bool = False,
   ) -> None:
     """Initialize ``ImportFixer`` and its composed collaborator components.
 
@@ -42,11 +44,13 @@ class ImportFixer(cst.CSTTransformer):
         plan: Pre-calculated ``ResolutionPlan`` describing required imports and mappings.
         source_frameworks: Framework(s) to explicitly strip imports for (e.g. ``'torch'``).
         used_names: Set of names referenced in the code body for dead-code elimination.
+        has_escape_hatches: Whether preserved escape-hatch blocks exist in the module.
     """
     self.state: ImportFixerState = ImportFixerState.create(
       plan=plan,
       source_frameworks=source_frameworks,
       used_names=used_names,
+      has_escape_hatches=has_escape_hatches,
     )
     self.attribute_simplifier: AttributeAliasSimplifier = AttributeAliasSimplifier(self.state)
     self.import_rewriter: ImportStatementRewriter = ImportStatementRewriter(self.state)

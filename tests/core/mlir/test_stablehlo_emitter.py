@@ -251,7 +251,9 @@ def test_higher_order_lambdas_literals_and_resolution_helpers(monkeypatch: pytes
   assert emitter._extract_literal(cst.SimpleString('"hello"')) == "hello"
   assert emitter._extract_literal(cst.List(elements=[cst.Element(value=cst.Integer("1"))])) == [1]
   assert emitter._extract_literal(cst.Tuple(elements=[cst.Element(value=cst.Integer("2"))])) == [2]
-  assert emitter._extract_literal(cst.Pass()) == "%error"
+  assert emitter._extract_literal(cst.Name("True")) is True
+  assert emitter._extract_literal(cst.Name("False")) is False
+  assert emitter._extract_literal(cst.Pass()) == "%untranslated"
 
   assert emitter._map_py_type_to_mlir("float") == "f32"
   assert emitter._map_py_type_to_mlir("bool") == "i1"
@@ -263,12 +265,14 @@ def test_higher_order_lambdas_literals_and_resolution_helpers(monkeypatch: pytes
   assert real_emitter._lookup_stablehlo_op("unmapped.op") is None
   assert real_emitter._lookup_stablehlo_op("torch.abs") == "stablehlo.abs"
 
-  # Keyword args with non-literal boolean vs integer literal
-  kw_call = cst.ensure_type(cst.parse_expression("custom(is_true=False, some_int=42)"), cst.Call)
+  # Keyword args with boolean literal, dynamic non-literal expression, and integer literal
+  kw_call = cst.ensure_type(cst.parse_expression("custom(is_true=False, dyn_kw=foo(), some_int=42)"), cst.Call)
   _, kw_ops = emitter._emit_call(kw_call)
   assert kw_ops[0].attributes[0].name == "is_true"
-  assert "%error" in str(kw_ops[0].attributes[0].value)
-  assert kw_ops[0].attributes[1].value == "42"
+  assert kw_ops[0].attributes[0].value == "false"
+  assert kw_ops[0].attributes[1].name == "dyn_kw"
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in kw_ops[0].to_text()
+  assert kw_ops[0].attributes[2].value == "42"
 
   # Binary op expression resolution and unknown outer call with binary inner arg + non-name callee
   _, bin_ops = emitter._emit_expression(cst.BinaryOperation(cst.Integer("1"), cst.Add(), cst.Integer("2")))

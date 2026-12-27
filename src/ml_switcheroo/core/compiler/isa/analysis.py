@@ -124,8 +124,9 @@ class IsaAnalyzer:
     metadata: dict[str, str | int | float] = {}
     loop_limits: list[int | float] = []
 
+    cmp_upper = cls.CMP_OPCODE.upper()
     for inst in instructions:
-      if inst.opcode == cls.CMP_OPCODE:
+      if inst.opcode.upper() == cmp_upper:
         loop_limits.extend(op.value for op in inst.operands if isinstance(op, cls.IMMEDIATE_TYPE))
 
     if not loop_limits:

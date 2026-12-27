@@ -44,7 +44,7 @@ def test_nvidia_sass_macro_crossentropyloss() -> None:
   assert f"BEGIN CrossEntropyLoss ({node_id})" in comments
 
   opcodes: list[str] = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
-  assert "MUFU" in opcodes
+  assert "MUFU.LG2" in opcodes
   assert "FMUL" in opcodes
 
 

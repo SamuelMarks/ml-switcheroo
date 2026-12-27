@@ -533,15 +533,15 @@ class AdapterRegistry:
     return list(self.adapters.keys())
 
   def get_adapter_class(self, name: str) -> type[FrameworkAdapter] | None:
-    """Look up the registered adapter class for `name` (or `{name}_nnx` fallback).
+    """Look up the registered adapter class for ``name``.
 
     Args:
         name: Registered framework name.
 
     Returns:
-        Registered `FrameworkAdapter` class if found, else `None`.
+        Registered ``FrameworkAdapter`` class if found, else ``None``.
     """
-    return self.adapters.get(name) or self.adapters.get(f"{name}_nnx")
+    return self.adapters.get(name)
 
   def get_adapter(self, name: str) -> FrameworkAdapter | None:
     """Return a cached `FrameworkAdapter` instance for `name`, instantiating lazily on first request.

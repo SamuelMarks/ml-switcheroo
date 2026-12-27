@@ -4,6 +4,7 @@ This module provides the StableHloBackend class, which compiles a logical graph 
 of computations into StableHLO-flavored MLIR code representation.
 """
 
+import re
 import typing
 
 from ml_switcheroo_ir import AttributeValue
@@ -25,10 +26,10 @@ from ml_switcheroo.core.mlir.cst import (
   BlockNode,
   ModuleNode,
   OperationNode,
-  StableHloConstantOp,
   TypeNode,
   ValueNode,
 )
+from ml_switcheroo.core.mlir.emitter_expr import build_mlir_escape_trivia
 from ml_switcheroo.core.mlir.types import format_mlir_tensor_type
 
 if typing.TYPE_CHECKING:
@@ -77,18 +78,23 @@ class StableHloBackend(CompilerBackend):
     """
     if not self.semantics:
       return op_type
-    defn = self.semantics.get_definition(op_type)
-    variants_0 = defn[1].get("variants") if defn else None
-    if not defn or not isinstance(variants_0, dict) or "stablehlo" not in variants_0:
-      alias = _LOGICAL_OP_ALIASES.get(op_type)
-      if alias:
-        defn = self.semantics.get_definition(alias)
-    if defn:
-      _, details = defn
-      raw_variants = details.get("variants", {})
-      shlo_var = raw_variants.get("stablehlo") if isinstance(raw_variants, dict) else None
-      if isinstance(shlo_var, dict) and shlo_var.get("api"):
-        return str(shlo_var["api"])
+    snake_op = re.sub(r"(?<!^)(?=[A-Z])", "_", op_type).lower()
+    candidates: list[str] = [op_type]
+    alias = _LOGICAL_OP_ALIASES.get(op_type)
+    if alias:
+      candidates.append(alias)
+    for extra in (op_type.lower(), snake_op, f"stablehlo.{snake_op}"):
+      if extra not in candidates:
+        candidates.append(extra)
+
+    for cand in candidates:
+      defn = self.semantics.get_definition(cand)
+      if defn:
+        _, details = defn
+        raw_variants = details.get("variants", {})
+        shlo_var = raw_variants.get("stablehlo") if isinstance(raw_variants, dict) else None
+        if isinstance(shlo_var, dict) and shlo_var.get("api"):
+          return str(shlo_var["api"])
     return op_type
 
   @staticmethod
@@ -109,78 +115,113 @@ class StableHloBackend(CompilerBackend):
       attrs.append(AttributeNode(name=k, value=val_str))
     return attrs
 
+  @staticmethod
+  def _node_tensor_type(node: LogicalNode) -> tuple[bool, str]:
+    """Compute whether ``node`` has ranked shape metadata and its formatted MLIR tensor type.
+
+    Args:
+        node: ``LogicalNode`` to inspect.
+
+    Returns:
+        Tuple of ``(has_ranked_shape, mlir_tensor_type_str)``.
+    """
+    shape_meta = node.shape_metadata
+    dtype_str = str(node.dtype or "float32")
+    has_ranked_shape = isinstance(shape_meta, tuple) and bool(shape_meta)
+    ranked_type_str = format_mlir_tensor_type(shape_meta, dtype_str) if has_ranked_shape else "tensor<f32>"
+    return has_ranked_shape, ranked_type_str
+
   def _compile_node(self, node: LogicalNode, incoming_sources: list[str]) -> OperationNode:
-    """Compile a single ``LogicalNode`` into its corresponding MLIR ``OperationNode``.
+    """Compile a single non-``Input`` ``LogicalNode`` into its corresponding MLIR ``OperationNode``.
 
     Args:
         node: Logical computation node.
         incoming_sources: Ordered upstream producer node IDs.
 
     Returns:
-        Constructed ``OperationNode`` or ``StableHloConstantOp``.
+        Constructed ``OperationNode``.
     """
     op_type = str(node.op_type)
-    shape_meta = node.shape_metadata
-    dtype_str = str(node.dtype or "float32")
-    has_ranked_shape = isinstance(shape_meta, tuple) and bool(shape_meta)
-    ranked_type_str = format_mlir_tensor_type(shape_meta, dtype_str) if has_ranked_shape else "tensor<f32>"
+    has_ranked_shape, ranked_type_str = self._node_tensor_type(node)
     leading_triv = extract_mlir_node_trivia(node.attributes)
 
-    if op_type == "Input":
-      return StableHloConstantOp(
-        name="stablehlo.constant",
-        results=[ValueNode(name=f"%{node.id}")],
-        attributes=[AttributeNode(name="value", value="dense<0.0>")],
-        result_types=[TypeNode(body=ranked_type_str)],
-        leading_trivia=leading_triv,
-      )
     if op_type == "Output":
       return OperationNode(
         name="return",
         operands=[ValueNode(name=f"%{src}") for src in incoming_sources],
         leading_trivia=leading_triv,
+        has_parens=False,
       )
 
     op_name = self._resolve_stablehlo_op_name(op_type)
     res_types_list = [TypeNode(body=ranked_type_str)] if has_ranked_shape else []
     attrs = self._build_node_attributes(node.attributes)
+    operand_vals = [ValueNode(name=f"%{src}") for src in incoming_sources]
 
     if op_name == op_type:
       bare_name = op_type.lower().split(".")[-1]
+      hatch_triv = build_mlir_escape_trivia(
+        source_construct=f"{op_type} ({node.id})",
+        target_dialect="stablehlo",
+        reason=f"Operation '{op_type}' has no grounded StableHLO dialect op; emitted custom_call placeholder.",
+        hint=f"Replace @{bare_name} custom_call with explicit StableHLO tensor operations.",
+      )
       return OperationNode(
         name="stablehlo.custom_call",
         results=[ValueNode(name=f"%{node.id}")],
+        operands=operand_vals,
         attributes=[AttributeNode(name="call_target_name", value=f'"@{bare_name}"'), *attrs],
         result_types=res_types_list,
-        leading_trivia=leading_triv,
+        leading_trivia=[*hatch_triv, *leading_triv],
+        has_parens=False,
       )
     return OperationNode(
       name=op_name,
       results=[ValueNode(name=f"%{node.id}")],
-      operands=[ValueNode(name=f"%{src}") for src in incoming_sources],
+      operands=operand_vals,
       attributes=attrs,
       result_types=res_types_list,
       leading_trivia=leading_triv,
+      has_parens=False,
     )
 
   def compile_to_module(self, proven: ProvenGraph[AcyclicSortedPhase]) -> ModuleNode:
     """Compile a ``ProvenGraph[AcyclicSortedPhase]`` into a StableHLO ``ModuleNode`` CST.
 
+    ``Input`` nodes are emitted as ``@main`` block parameters on ``ModuleNode.body.arguments``
+    rather than zero-filled constant literals.
+
     Args:
         proven: Phantom-typed acyclic graph proof witness.
 
     Returns:
-        Constructed ``ModuleNode`` containing StableHLO operations.
+        Constructed ``ModuleNode`` containing StableHLO operations and ``@main`` block parameters.
     """
     from collections import defaultdict
 
-    in_edges: dict[str, list[str]] = defaultdict(list)
-    for edge in proven.frozen_graph.edges:
-      in_edges[edge.target].append(edge.source)
+    from ml_switcheroo.core.cst.base import Trivia
+
+    in_edges_ranked: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
+    for edge_idx, edge in enumerate(proven.frozen_graph.edges):
+      in_edges_ranked[edge.target].append((edge.target_idx, edge_idx, edge.source))
+    in_edges: dict[str, list[str]] = {tgt: [src for _, _, src in sorted(items)] for tgt, items in in_edges_ranked.items()}
+
+    block_args: list[tuple[ValueNode, TypeNode]] = []
+    block_leading: list[Trivia] = []
+    ops: list[OperationNode] = []
+    for node in proven.ordered_nodes:
+      if str(node.op_type) == "Input":
+        _, input_type_str = self._node_tensor_type(node)
+        block_args.append((ValueNode(name=f"%{node.id}"), TypeNode(body=input_type_str)))
+        block_leading.extend(extract_mlir_node_trivia(node.attributes))
+      else:
+        ops.append(self._compile_node(node, in_edges.get(node.id, [])))
 
     block = BlockNode(
       label="",
-      operations=[self._compile_node(node, in_edges[node.id]) for node in proven.ordered_nodes],
+      arguments=block_args,
+      operations=ops,
+      leading_trivia=block_leading,
     )
     return ModuleNode(body=block)
 

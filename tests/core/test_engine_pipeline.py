@@ -177,10 +177,12 @@ def test_engine_run_rewriter_pipeline() -> None:
 
     engine = ASTEngine.from_options(source="torch", target="jax", strict_mode=True)  # strict mode on to trigger linter
 
-    with patch("ml_switcheroo.core.engine.StructuralLinter") as mock_linter_class:
-      mock_linter = mock_linter_class.return_value
-      mock_linter.check.return_value = ["linter_error"]
+    from ml_switcheroo.core.diagnostics import Diagnostic, DiagnosticSeverity
 
+    with patch(
+      "ml_switcheroo.core.engine.lint_structure",
+      return_value=[Diagnostic(code="LINT", severity=DiagnosticSeverity.ERROR, message="linter_error")],
+    ):
       res: ConversionResult = engine._run_rewriter_pipeline("code", MagicMock())
 
       assert res.success is True

@@ -3,15 +3,35 @@ import jax.numpy as jnp
 from torch.utils.data import DataLoader, TensorDataset
 
 def create_loader(data, targets):
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'torch.utils.data.TensorDataset' -> 'jax'
+    # Hint: Replace 'torch.utils.data.TensorDataset' with an explicit 'jax' implementation.
     # Tier 3: Data Loader
     ds = TensorDataset(data, targets)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'torch.utils.data.DataLoader' -> 'jax'
+    # Hint: Replace 'torch.utils.data.DataLoader' with an explicit 'jax' implementation.
     return DataLoader(ds, batch_size=32, num_workers=4)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
 
 --- Backward ---
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 def create_loader(data, targets):
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'torch.utils.data.TensorDataset' -> 'jax'
+    # Hint: Replace 'torch.utils.data.TensorDataset' with an explicit 'jax' implementation.
     # Tier 3: Data Loader
     ds = torch.utils.data.TensorDataset(data, targets)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'torch.utils.data.DataLoader' -> 'jax'
+    # Hint: Replace 'torch.utils.data.DataLoader' with an explicit 'jax' implementation.
     return torch.utils.data.DataLoader(ds, batch_size=32, num_workers=4)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...

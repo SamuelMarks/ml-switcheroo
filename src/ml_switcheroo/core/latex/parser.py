@@ -24,6 +24,36 @@ _LATEX_TOKEN_SPEC: list[tuple[str, str]] = [
 ]
 
 
+_LATEX_UNESCAPES: list[tuple[str, str]] = [
+  (r"\_", "_"),
+  (r"\%", "%"),
+  (r"\&", "&"),
+  (r"\#", "#"),
+  (r"\$", "$"),
+  (r"\{", "{"),
+  (r"\}", "}"),
+  (r"\textasciicircum{}", "^"),
+  (r"\textasciitilde{}", "~"),
+  (r"\textbackslash{}", "\\"),
+]
+
+
+def _unescape_latex_token(raw: str) -> str:
+  """Unescape LaTeX special character sequences in a parsed macro argument.
+
+  Args:
+      raw: Raw macro argument text.
+
+  Returns:
+      Unescaped identifier or parameter string.
+  """
+  out = raw
+  for esc, plain in _LATEX_UNESCAPES:
+    if esc in out:
+      out = out.replace(esc, plain)
+  return out
+
+
 class _LatexRecursiveDescentParser(RecursiveDescentParser):
   """Recursive descent parser over tokenized MIDL LaTeX streams."""
 
@@ -134,11 +164,13 @@ class LatexParser:
     input_node: InputNode | None = None
     return_node: ReturnNode | None = None
 
-    for macro_name, args in raw_macros:
+    for macro_name, raw_args in raw_macros:
+      args = [_unescape_latex_token(a) for a in raw_args]
       if macro_name == "Attribute" and len(args) >= 3:
         memory_nodes.append(MemoryNode(args[0], args[1], self._parse_config_string(args[2])))
       elif macro_name == "Input" and len(args) >= 2:
-        input_node = InputNode(args[0], args[1])
+        if input_node is None:
+          input_node = InputNode(args[0], args[1])
       elif macro_name == "Op" and len(args) >= 4:
         compute_nodes.append(ComputeNode(args[0], args[1], self._parse_arg_list(args[2]), args[3]))
       elif macro_name == "StateOp" and len(args) >= 4:
@@ -146,7 +178,13 @@ class LatexParser:
       elif macro_name == "Return" and len(args) >= 1:
         return_node = ReturnNode(args[0])
 
-    class_def = self._synthesize_class(model_name, memory_nodes, input_node, compute_nodes, return_node)
+    class_def = self._synthesize_class(
+      _unescape_latex_token(model_name),
+      memory_nodes,
+      input_node,
+      compute_nodes,
+      return_node,
+    )
 
     # Inject `import midl` at file level
     imports = cst.SimpleStatementLine([cst.Import(names=[cst.ImportAlias(name=cst.Name("midl"))])])

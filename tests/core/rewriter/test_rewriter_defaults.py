@@ -29,14 +29,17 @@ def manager(monkeypatch: pytest.MonkeyPatch) -> SemanticsManager:
     "std_args": [{"name": "x"}, {"name": "eps", "type": "float", "default": 1e-05}],
     "variants": {
       "torch": {"api": "torch.nn.LayerNorm", "args": {"eps": "eps"}},
-      "jax": {"api": "jax.nn.layer_norm", "args": {"eps": "epsilon"}},
+      "jax": {"api": "jax.nn.layer_norm", "args": {"eps": "epsilon"}, "inject_defaults": True},
     },
   }
   mgr.data["LayerNorm"] = op
   mgr._reverse_index["torch.nn.LayerNorm"] = ("LayerNorm", op)
   op_drop: dict[str, JsonValue] = {
     "std_args": [{"name": "x"}, {"name": "p", "type": "float", "default": 0.5}],
-    "variants": {"torch": {"api": "torch.dropout"}, "jax": {"api": "jax.random.bernoulli", "args": {"p": "p"}}},
+    "variants": {
+      "torch": {"api": "torch.dropout"},
+      "jax": {"api": "jax.random.bernoulli", "args": {"p": "p"}, "inject_defaults": True},
+    },
   }
   mgr.data["Dropout"] = op_drop
   mgr._reverse_index["torch.dropout"] = ("Dropout", op_drop)
@@ -140,3 +143,9 @@ def test_inject_default_dropout(rewriter: TestRewriter) -> None:
   code: str = "import torch\ny = torch.dropout(x)"
   res: str = rewrite(rewriter, code)
   assert "p=0.5" in res
+
+  from ml_switcheroo.core.rewriter.normalization_utils import _materialize_default_args
+
+  found_none: dict[str, cst.Arg] = {}
+  _materialize_default_args(["eps"], {"eps": 1e-5}, found_none, {"eps": None})
+  assert "eps" not in found_none

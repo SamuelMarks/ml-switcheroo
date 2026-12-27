@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
+import types
 import typing
 from dataclasses import dataclass
 
@@ -18,6 +19,7 @@ from pydantic import JsonValue
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.dsl import FrameworkVariant, ImportReq, OperationDef, UnsupportedRewrite
 from ml_switcheroo.core.hooks import HookContext
+from ml_switcheroo.core.rewriter.calls.pre import IMPLICIT_RECEIVER_METHOD_OPS
 from ml_switcheroo.core.rewriter.calls.utils import is_neural_on_math_backend
 from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.tracer import get_tracer
@@ -187,13 +189,14 @@ class ApiPassState:
     traits = self.source_traits
     return (set(traits.lifecycle_strip_methods), set(traits.lifecycle_warn_methods))
 
-  def report_failure(self, reason: str) -> None:
-    """Record a failure diagnostic on the current statement buffer.
+  def report_failure(self, reason: str, *, hint: str | None = None) -> None:
+    """Record a failure diagnostic and optional hint on the current statement buffer.
 
     Args:
         reason: Failure description message.
+        hint: Optional actionable completion hint for human or LLM editing.
     """
-    self.context.current_stmt_errors.append(reason)
+    self.context.report_failure(reason, hint=hint)
 
   def report_warning(self, reason: str) -> None:
     """Record a warning diagnostic on the current statement buffer.
@@ -474,7 +477,11 @@ class MappingResolver:
     silent: bool,
     reporter: typing.Callable[[str], None],
   ) -> None:
-    """Emit strict-mode diagnostics when ``name`` is absent or lacks a target variant.
+    """Emit diagnostics when ``name`` is unmapped on ``target_framework`` or unknown in strict mode.
+
+    Known source-framework operations (``abstract_id is not None``) that lack a target variant
+    always report an escape-hatch failure—even when ``strict_mode=False``—so untranslatable
+    constructs never remain silently in the target output.
 
     Args:
         name: Source API name.
@@ -482,9 +489,11 @@ class MappingResolver:
         silent: Whether diagnostics are suppressed.
         reporter: Callback recording failure diagnostics.
     """
-    if silent or not self.state.strict_mode:
+    if silent:
       return
     if abstract_id is None:
+      if not self.state.strict_mode:
+        return
       root = name.split(".")[0]
       if root == self.state.source_framework or (self.state.context.alias_map and root in self.state.context.alias_map):
         reporter(f"API '{name}' not found in semantics.")
@@ -498,8 +507,36 @@ class MappingResolver:
         f"Cannot map neural network abstraction '{name}' directly to pure math backend "
         f"'{self.state.target_framework}'. Use a framework like Flax or Keras."
       )
+      hint = (
+        f"Pass explicit weight/bias arrays or PyTree parameters to pure '{self.state.target_framework}' "
+        f"functions instead of stateful '{name}'."
+      )
+      if hint not in self.state.context.current_stmt_hints:
+        self.state.context.current_stmt_hints.append(hint)
     else:
       reporter(f"No mapping available for '{name}' -> '{self.state.target_framework}'")
+      hint = f"Replace '{name}' with an explicit '{self.state.target_framework}' implementation."
+      if hint not in self.state.context.current_stmt_hints:
+        self.state.context.current_stmt_hints.append(hint)
+
+  def _is_unqualified_local_identifier(self, name: str) -> bool:
+    """Return ``True`` when ``name`` is a bare single-token variable absent from concrete reverse indexes.
+
+    Args:
+        name: Candidate source function identifier.
+
+    Returns:
+        ``True`` if ``name`` has no module dot and is not a concrete registered API.
+    """
+    if "." in name or name in IMPLICIT_RECEIVER_METHOD_OPS:
+      return False
+    from ml_switcheroo.semantics.manager import SemanticsManager as _MgrCls
+
+    sem = self.state.semantics
+    get_def_method = sem.get_definition
+    if not (isinstance(get_def_method, types.MethodType) and get_def_method.__func__ is _MgrCls.get_definition):
+      return False
+    return name not in sem._typed_reverse_index and name not in sem._reverse_index
 
   def resolve_typed_mapping(
     self,
@@ -518,6 +555,8 @@ class MappingResolver:
     Returns:
         Tuple of ``(abstract_id, op_def, target_variant)`` if resolved and verified, else ``None``.
     """
+    if self._is_unqualified_local_identifier(name):
+      return None
     reporter = report_failure_fn if report_failure_fn is not None else self.state.report_failure
     sem = self.state.semantics
     lookup = query_resolve_operation(sem, name)
@@ -561,6 +600,8 @@ class MappingResolver:
     Returns:
         Target variant mapping dictionary if found and verified, else ``None``.
     """
+    if self._is_unqualified_local_identifier(name):
+      return None
     reporter = report_failure_fn if report_failure_fn is not None else self.state.report_failure
     sem = self.state.semantics
     lookup = sem.get_definition(name)

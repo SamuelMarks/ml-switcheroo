@@ -40,10 +40,14 @@ def test_python_snippet_emitter_init_call_expression_and_api_resolution() -> Non
   assert cst.Module([e_torch.emit_call(LogicalNode("in", "Input"), ["x"], "x")]).code.strip() == "pass"
   assert cst.Module([e_torch.emit_call(LogicalNode("in", "Input"), ["x_in"], "x")]).code.strip() == "x = x_in"
 
-  # `emit_expression` invalid identifier fallback -> `cst.Name("None")`
+  # `emit_expression` invalid identifier fallback -> `cst.Ellipsis()` + escape-hatch diagnostic
   bad_expr = e_torch.emit_expression(LogicalNode("bad", "func_add"), input_vars=["*invalid*"])
-  assert isinstance(bad_expr, cst.Name)
-  assert bad_expr.value == "None"
+  assert isinstance(bad_expr, cst.Ellipsis)
+  assert len(e_torch.diagnostics) == 1
+
+  stateless_init = cst.Module([e_other.emit_init(LogicalNode("fc1", "Linear"))]).code
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in stateless_init
+  assert len(e_other.diagnostics) == 1
 
   # `_is_stateful_layer`, `_resolve_api_name`, and `_build_args_from_metadata({})`
   for non_stateful in ("Input", "Output", "func_add", "functional_add", "ops_add", "torch.nn.functional.relu", "add"):

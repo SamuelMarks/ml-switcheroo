@@ -4,38 +4,72 @@
  */
 
 /**
- * Compiles or validates a WASM module descriptor from emitted WAT/WASM source.
+ * Validates and compiles a binary WASM module from Uint8Array bytes.
+ * Text WAT strings cannot be executed directly by `WebAssembly.instantiate`
+ * without a WAT-to-WASM assembler and therefore return `compiled: false` with a diagnostic reason.
  *
  * @param {string|Uint8Array} wasmCode - Emitted WAT text or binary WASM kernel bytes.
- * @returns {Promise<{compiled: boolean, sizeBytes: number}>} Compilation status descriptor.
+ * @returns {Promise<{compiled: boolean, sizeBytes: number, reason?: string, instance?: WebAssembly.Instance}>} Compilation status descriptor.
  */
 async function compileWasmFromCode(wasmCode) {
     if (!wasmCode || typeof WebAssembly === "undefined") {
-        return { compiled: false, sizeBytes: 0 };
-    }
-    if (wasmCode instanceof Uint8Array) {
         return {
-            compiled: WebAssembly.validate(wasmCode),
-            sizeBytes: wasmCode.byteLength
+            compiled: false,
+            sizeBytes: 0,
+            reason: "WebAssembly runtime unavailable or empty kernel input."
         };
     }
     if (typeof wasmCode === "string") {
-        const trimmed = wasmCode.trim();
+        if (wasmCode.includes("<SWITCHEROO_FAILED_TO_TRANS>")) {
+            return {
+                compiled: false,
+                sizeBytes: wasmCode.length,
+                reason: "WAT output contains untranslated <SWITCHEROO_FAILED_TO_TRANS> constructs."
+            };
+        }
         return {
-            compiled: trimmed.length > 0 && trimmed.includes("(module"),
-            sizeBytes: wasmCode.length
+            compiled: false,
+            sizeBytes: wasmCode.length,
+            reason: "Text WAT output requires binary WASM assembly before browser instantiation."
         };
     }
-    return { compiled: false, sizeBytes: 0 };
+    if (wasmCode instanceof Uint8Array) {
+        if (!WebAssembly.validate(wasmCode)) {
+            return {
+                compiled: false,
+                sizeBytes: wasmCode.byteLength,
+                reason: "Invalid WebAssembly binary module bytes."
+            };
+        }
+        try {
+            const instantiated = await WebAssembly.instantiate(wasmCode, {});
+            return {
+                compiled: true,
+                sizeBytes: wasmCode.byteLength,
+                instance: instantiated.instance
+            };
+        } catch (err) {
+            return {
+                compiled: false,
+                sizeBytes: wasmCode.byteLength,
+                reason: err && err.message ? String(err.message) : "WebAssembly instantiation failed."
+            };
+        }
+    }
+    return {
+        compiled: false,
+        sizeBytes: 0,
+        reason: "Unsupported WASM payload type."
+    };
 }
 
 /**
- * Executes a forward pass kernel using the in-browser WASM SIMD runtime.
+ * Executes a forward pass kernel using an instantiated binary WASM module.
  *
- * @param {string|Uint8Array} wasmCode - Forward WASM/WAT kernel source.
+ * @param {string|Uint8Array} wasmCode - Forward WASM binary bytes (or WAT text).
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} inputsMeta - Input tensor descriptors.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} outputsMeta - Output tensor descriptors.
- * @returns {Promise<{executed: boolean, backend: string, outputShapes: Object<string, Array<number>>}>} Forward execution summary.
+ * @returns {Promise<{executed: boolean, backend: string, reason?: string, outputShapes: Object<string, Array<number>>}>} Forward execution summary.
  */
 async function runWasmCompute(wasmCode, inputsMeta, outputsMeta) {
     const modInfo = await compileWasmFromCode(wasmCode);
@@ -43,26 +77,35 @@ async function runWasmCompute(wasmCode, inputsMeta, outputsMeta) {
     for (const key of Object.keys(outputsMeta || {})) {
         outputShapes[key] = outputsMeta[key].shape || [1];
     }
+    if (!modInfo.compiled || !modInfo.instance) {
+        return {
+            executed: false,
+            backend: "wasm_simd_unexecuted",
+            reason: modInfo.reason || "WASM kernel was not instantiated.",
+            outputShapes: outputShapes
+        };
+    }
     return {
-        executed: modInfo.compiled,
+        executed: true,
         backend: "wasm_simd",
         outputShapes: outputShapes
     };
 }
 
 /**
- * Executes a backward VJP pass kernel using the in-browser WASM SIMD runtime.
+ * Executes a backward VJP pass kernel using an instantiated binary WASM module.
  *
- * @param {string|Uint8Array} backwardWasmCode - Backward WASM/WAT kernel source.
+ * @param {string|Uint8Array} backwardWasmCode - Backward WASM binary bytes (or WAT text).
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} inputsMeta - Input descriptors.
  * @param {Object<string, {binding: number, shape: Array<number>, numel: number, dtype: string}>} outputsMeta - Gradient output descriptors.
- * @returns {Promise<{executed: boolean, backend: string, gradShapes: Object<string, Array<number>>}>} Backward execution summary.
+ * @returns {Promise<{executed: boolean, backend: string, reason?: string, gradShapes: Object<string, Array<number>>}>} Backward execution summary.
  */
 async function runWasmBackward(backwardWasmCode, inputsMeta, outputsMeta) {
     const res = await runWasmCompute(backwardWasmCode, inputsMeta, outputsMeta);
     return {
         executed: res.executed,
         backend: res.backend,
+        reason: res.reason,
         gradShapes: res.outputShapes
     };
 }

@@ -83,7 +83,7 @@ class MockHardwareSemantics(SemanticsManager):
 
 
 @pytest.mark.parametrize("hardware_target", ["rdna", "nvidia_sass"])
-@pytest.mark.parametrize("python_target", ["torch", "jax", "mlx", "keras"])
+@pytest.mark.parametrize("python_target", ["torch", "flax_nnx", "mlx", "keras"])
 def test_full_roundtrip_hardware_python_matrix(hardware_target: str, python_target: str) -> None:
   """Verifies the bidirectional translation between hardware ISAs and Python frameworks.
 
@@ -150,7 +150,7 @@ def test_full_roundtrip_hardware_python_matrix(hardware_target: str, python_targ
   if python_target == "torch":
     assert "(nn.Module):" in py_code
     assert "def forward(self, x):" in py_code
-  elif python_target == "jax":
+  elif python_target == "flax_nnx":
     assert "nnx.Rngs" in py_code
     assert "def __call__(self, x):" in py_code
   elif python_target == "mlx":
@@ -216,16 +216,16 @@ class Net(nn.Module):
 @pytest.mark.parametrize(
   ("src_fw", "dst_fw"),
   [
-    ("torch", "jax"),
-    ("jax", "torch"),
+    ("torch", "flax_nnx"),
+    ("flax_nnx", "torch"),
     ("torch", "mlx"),
     ("mlx", "torch"),
     ("torch", "keras"),
     ("keras", "torch"),
-    ("jax", "mlx"),
-    ("mlx", "jax"),
-    ("jax", "keras"),
-    ("keras", "jax"),
+    ("flax_nnx", "mlx"),
+    ("mlx", "flax_nnx"),
+    ("flax_nnx", "keras"),
+    ("keras", "flax_nnx"),
     ("mlx", "keras"),
     ("keras", "mlx"),
   ],
@@ -245,7 +245,7 @@ def test_full_high_level_python_bidirectional_matrix(src_fw: str, dst_fw: str) -
       "    def __init__(self):\n        super().__init__()\n        self.conv = nn.Conv2d(3, 16, 3)\n"
       "    def forward(self, x):\n        return self.conv(x)\n"
     ),
-    "jax": (
+    "flax_nnx": (
       "import jax.numpy as jnp\nimport flax.nnx as nnx\nclass Net(nnx.Module):\n"
       "    def __init__(self, rngs: nnx.Rngs):\n        self.conv = nnx.Conv(3, 16, 3, rngs=rngs)\n"
       "    def __call__(self, x):\n        return self.conv(x)\n"

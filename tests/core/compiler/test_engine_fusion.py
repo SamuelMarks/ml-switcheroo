@@ -17,7 +17,7 @@ def test_engine_fusion_jax() -> None:
   config: RuntimeConfig = RuntimeConfig(
     source_framework="torch",
     target_framework="jax",
-    target_flavour="linen",
+    target_flavour="flax_nnx",
     enable_sharding=True,
     enable_graph_optimization=True,
   )
@@ -34,7 +34,11 @@ def test_engine_fusion_gap() -> None:
     "\n        import torch.nn as nn\n        class Model(nn.Module):\n            def __init__(self):\n                super().__init__()\n                self.fc = nn.Linear(10, 10)\n            def forward(self, x):\n                return self.fc(x)\n    "
   )
   config: RuntimeConfig = RuntimeConfig(
-    source_framework="torch", target_framework="jax", enable_sharding=True, enable_graph_optimization=True
+    source_framework="torch",
+    target_framework="jax",
+    target_flavour="flax_nnx",
+    enable_sharding=True,
+    enable_graph_optimization=True,
   )
   sm: SemanticsManager = SemanticsManager()
   engine: ASTEngine = ASTEngine(sm, config)

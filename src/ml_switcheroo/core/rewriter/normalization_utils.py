@@ -15,7 +15,7 @@ from ml_switcheroo_ir import Invalid, Valid, Validation
 from ml_switcheroo_ir.typeclasses import collect_unit_validations, tuple_monoid
 from pydantic import JsonValue
 
-from ml_switcheroo.core.dsl import DirectCallRewrite, FrameworkVariant, OperationDef, ParameterDef
+from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef, ParameterDef
 from ml_switcheroo.enums import RuntimeTensorOrValue
 
 
@@ -366,20 +366,21 @@ def _extract_source_arg_map(
 
 
 def _resolve_variant_inject_defaults(variant: FrameworkVariant) -> bool:
-  """Return whether ``variant`` enables standard argument default injection.
+  """Return whether ``variant`` explicitly opts into standard argument default injection.
+
+  Default values from ``std_args`` (such as PyTorch-only ``inplace=False``) are never
+  injected unless the variant explicitly declares ``inject_defaults=True`` in its extras.
 
   Args:
       variant: Target ``FrameworkVariant`` specification.
 
   Returns:
-      ``False`` when ``inject_defaults`` is disabled via ``model_extra`` or ``DirectCallRewrite``, else ``True``.
+      ``True`` only when ``inject_defaults`` is explicitly enabled on ``variant``.
   """
   extra_flag = (variant.model_extra or {}).get("inject_defaults")
   if isinstance(extra_flag, bool):
     return extra_flag
-  if isinstance(variant.rewrite, DirectCallRewrite):
-    return variant.rewrite.inject_defaults
-  return True
+  return False
 
 
 def _build_normalization_maps(
@@ -444,7 +445,7 @@ def _build_normalization_maps(
       if isinstance(raw_kwargs_map, dict)
       else {}
     ),
-    should_inject_defaults=bool(target_impl.get("inject_defaults", True)),
+    should_inject_defaults=bool(target_impl.get("inject_defaults") is True),
   )
 
 
@@ -503,36 +504,56 @@ def _materialize_default_args(
   std_args_order: list[str],
   defaults_map: dict[str, JsonValue],
   found_args: dict[str, cst.Arg],
+  target_arg_map: dict[str, str | None] | None = None,
 ) -> None:
-  """Populate missing standard arguments in ``found_args`` from ``defaults_map``.
+  """Populate missing standard arguments in ``found_args`` from ``defaults_map`` when supported by target.
 
   Args:
       std_args_order: Ordered standard parameter names.
       defaults_map: Default values keyed by standard parameter name.
       found_args: Mutable bound standard argument dictionary.
+      target_arg_map: Optional target parameter map restricting materialized defaults to supported params.
   """
   for std_name in std_args_order:
-    if std_name not in found_args and std_name in defaults_map:
-      try:
-        lit_val_node = convert_value_to_cst(defaults_map[std_name])
-        found_args[std_name] = cst.Arg(
-          keyword=cst.Name(std_name),
-          value=lit_val_node,
-          equal=cst.AssignEqual(
-            whitespace_before=cst.SimpleWhitespace(""),
-            whitespace_after=cst.SimpleWhitespace(""),
-          ),
-        )
-      except (
-        cst.ParserSyntaxError,
-        cst.CSTValidationError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        RuntimeError,
-      ):
-        pass
+    if std_name in found_args or std_name not in defaults_map:
+      continue
+    if target_arg_map and (std_name not in target_arg_map or target_arg_map[std_name] is None):
+      continue
+    try:
+      lit_val_node = convert_value_to_cst(defaults_map[std_name])
+      found_args[std_name] = cst.Arg(
+        keyword=cst.Name(std_name),
+        value=lit_val_node,
+        equal=cst.AssignEqual(
+          whitespace_before=cst.SimpleWhitespace(""),
+          whitespace_after=cst.SimpleWhitespace(""),
+        ),
+      )
+    except (
+      cst.ParserSyntaxError,
+      cst.CSTValidationError,
+      ValueError,
+      TypeError,
+      KeyError,
+      AttributeError,
+      RuntimeError,
+    ):
+      pass
+
+
+def _target_order_differs(std_args_order: list[str], target_arg_map: dict[str, str | None]) -> bool:
+  """Return whether ``target_arg_map`` declares standard keys in a different relative order than ``std_args_order``.
+
+  Args:
+      std_args_order: Canonical standard parameter ordering.
+      target_arg_map: Target variant ``args`` mapping.
+
+  Returns:
+      ``True`` if mapped non-None keys appear in a reordered sequence relative to ``std_args_order``.
+  """
+  mapped_in_target_order = [k for k, v in target_arg_map.items() if v is not None and k in std_args_order]
+  mapped_in_std_order = [k for k in std_args_order if k in target_arg_map and target_arg_map[k] is not None]
+  return len(mapped_in_target_order) >= 2 and mapped_in_target_order != mapped_in_std_order
 
 
 def _emit_ordered_target_args(
@@ -540,34 +561,52 @@ def _emit_ordered_target_args(
   variadic_arg_name: str | None,
   found_args: dict[str, cst.Arg],
   maps: _NormalizationMaps,
+  *,
+  allow_keyword_promotion: bool = True,
 ) -> list[cst.Arg]:
   """Emit ordered ``cst.Arg`` nodes aligned and renamed for the target implementation.
+
+  Promotes positional arguments to explicit target keyword arguments whenever an earlier
+  standard parameter was omitted in the target variant (e.g. ``nn.Linear(10, 5)`` ->
+  ``Dense(units=5)``), when the target variant reorders renamed parameters, or after any
+  earlier keyword argument has already been emitted.
 
   Args:
       std_args_order: Ordered standard parameter names.
       variadic_arg_name: Optional variadic standard parameter name.
       found_args: Bound standard arguments dictionary.
       maps: Parsed normalization maps.
+      allow_keyword_promotion: Whether positional arguments may be promoted to keyword
+          arguments when unmapped trailing positional ``extra_args`` are absent.
 
   Returns:
       Ordered list of target ``cst.Arg`` nodes prior to extra/injected arguments.
   """
   emitted: list[cst.Arg] = []
+  skipped_earlier_std_arg = False
+  emitted_keyword = False
+  reordered_target = _target_order_differs(std_args_order, maps.target_arg_map)
+
   for std_name in std_args_order:
     if std_name not in found_args:
       continue
     current_arg = found_args[std_name]
     if std_name == variadic_arg_name and maps.pack_target_kw:
       emitted.append(current_arg)
+      emitted_keyword = True
       continue
 
     raw_alias = maps.target_arg_map.get(std_name, std_name)
     if raw_alias is None:
+      skipped_earlier_std_arg = True
       continue
     tg_alias = str(raw_alias)
     final_val_node = _resolve_target_arg_value(std_name, current_arg, maps.target_val_map)
+    promote_kw = allow_keyword_promotion and (skipped_earlier_std_arg or (reordered_target and tg_alias != std_name))
+    needs_kw = emitted_keyword or current_arg.keyword is not None or promote_kw
 
-    if current_arg.keyword is not None:
+    if needs_kw:
+      emitted_keyword = True
       emitted.append(
         current_arg.with_changes(
           keyword=cst.Name(tg_alias),
@@ -640,9 +679,16 @@ def normalize_arguments(
   )
 
   if maps.should_inject_defaults:
-    _materialize_default_args(std_args_order, defaults_map, found_args)
+    _materialize_default_args(std_args_order, defaults_map, found_args, maps.target_arg_map)
 
-  new_args_list = _emit_ordered_target_args(std_args_order, variadic_arg_name, found_args, maps)
+  has_unmapped_positional_extra = any(arg.keyword is None and not arg.star for arg in extra_args)
+  new_args_list = _emit_ordered_target_args(
+    std_args_order,
+    variadic_arg_name,
+    found_args,
+    maps,
+    allow_keyword_promotion=not has_unmapped_positional_extra,
+  )
 
   if maps.kwargs_map:
     extra_args = [

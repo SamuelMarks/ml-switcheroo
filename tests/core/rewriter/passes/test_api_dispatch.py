@@ -266,6 +266,7 @@ def test_api_transformer_version_warnings_strict_errors_and_preambles(monkeypatc
 
   fn_doc = cst.ensure_type(cst.parse_module(f"def f(self):{_NL}    'doc'{_NL}    pass").body[0], cst.FunctionDef)
   fn_rewritten = transformer.leave_FunctionDef(fn_doc, fn_doc)
+  assert isinstance(fn_rewritten, cst.FunctionDef)
   fn_code = cst.Module(body=[fn_rewritten]).code
   assert "def f(self, rng: Any):" in fn_code
   assert "'doc'" in fn_code

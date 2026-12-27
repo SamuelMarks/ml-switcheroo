@@ -86,14 +86,29 @@ class LatexBackend(CompilerBackend):
     container = self._transcode_graph(graph, name)
     return self._wrap_document(container.to_latex())
 
+  @staticmethod
+  def _format_node_shape(node: LogicalNode | None) -> str:
+    """Format ``node.shape_metadata`` into MIDL bracket notation or ``'[_]'`` when unranked.
+
+    Args:
+        node: Optional ``LogicalNode`` holding ``shape_metadata``.
+
+    Returns:
+        Bracketed shape descriptor string (e.g. ``'[2, 4]'`` or ``'[_]'``).
+    """
+    if node is not None and isinstance(node.shape_metadata, tuple) and node.shape_metadata:
+      dims = ", ".join(str(d) for d in node.shape_metadata)
+      return f"[{dims}]"
+    return "[_]"
+
   def _wrap_document(self, content: str) -> str:
-    """Wrap raw LaTeX content into a standalone document structure.
+    """Wrap raw LaTeX content into a standalone document structure with inline ``midl`` fallback macros.
 
     Args:
         content: The raw LaTeX content body representing the model.
 
     Returns:
-        str: The complete standalone LaTeX document string including package imports.
+        str: The complete standalone LaTeX document string including package imports and fallback macros.
     """
     nl = chr(10)
     comment_block = nl.join(
@@ -109,7 +124,14 @@ class LatexBackend(CompilerBackend):
     header = nl.join(
       [
         r"\documentclass[tikz, border=10pt, landscape]{standalone}",
-        r"\usepackage{midl}",
+        r"\IfFileExists{midl.sty}{\usepackage{midl}}{%",
+        r"  \newenvironment{DefModel}[1]{\begin{tikzpicture}\node[align=left,draw,rounded corners]\bgroup\textbf{\detokenize{#1}}\\[4pt]}{\egroup;\end{tikzpicture}}",
+        r"  \providecommand{\Attribute}[3]{\texttt{attr \detokenize{#1}: \detokenize{#2}(\detokenize{#3})}\\}",
+        r"  \providecommand{\Input}[2]{\texttt{input \detokenize{#1}: \detokenize{#2}}\\}",
+        r"  \providecommand{\Op}[4]{\texttt{\detokenize{#1} = \detokenize{#2}(\detokenize{#3}) -> \detokenize{#4}}\\}",
+        r"  \providecommand{\StateOp}[4]{\texttt{\detokenize{#1} = self.\detokenize{#2}(\detokenize{#3}) -> \detokenize{#4}}\\}",
+        r"  \providecommand{\Return}[1]{\texttt{return \detokenize{#1}}}",
+        r"}",
         r"\begin{document}",
         "",
       ]
@@ -167,7 +189,7 @@ class LatexBackend(CompilerBackend):
       clean_type = clean_type[5:]
     elif "." in clean_type:
       clean_type = clean_type.split(".")[-1]
-    return ComputeNode(step_id, clean_type.capitalize(), args + meta_args, "[_]")
+    return ComputeNode(step_id, clean_type.capitalize(), args + meta_args, LatexBackend._format_node_shape(node_data))
 
   @staticmethod
   def _build_return_node(graph: LogicalGraph, id_map: dict[str, str]) -> ReturnNode:
@@ -199,10 +221,14 @@ class LatexBackend(CompilerBackend):
     state_registry = dict(graph.nodes)
     children: list[LatexNode] = self._build_memory_nodes(state_registry)
 
-    input_node = next((n for n in graph.nodes.values() if n.op_type == "Input"), None)
+    input_nodes = [n for n in graph.nodes.values() if n.op_type == "Input"]
+    input_node = input_nodes[0] if input_nodes else None
     input_name = "input"
-    children.append(InputNode(name=input_name, shape="[_]"))
+    children.append(InputNode(name=input_name, shape=self._format_node_shape(input_node)))
     id_map: dict[str, str] = {input_node.id if input_node else "input": input_name}
+    for extra_inp in input_nodes[1:]:
+      children.append(InputNode(name=extra_inp.id, shape=self._format_node_shape(extra_inp)))
+      id_map[extra_inp.id] = extra_inp.id
 
     output_node = next((n for n in graph.nodes.values() if n.op_type == "Output"), None)
     visited_ops: set[str] = set()
@@ -210,6 +236,10 @@ class LatexBackend(CompilerBackend):
     all_edges = list(graph.edges)
     if isinstance(graph, _PendingEdgesProtocol) and isinstance(graph._pending_edges, list):
       all_edges.extend(graph._pending_edges)
+
+    incoming_by_target: dict[str, list[tuple[int, int, str]]] = {}
+    for edge_idx, e_item in enumerate(all_edges):
+      incoming_by_target.setdefault(e_item.target, []).append((e_item.target_idx, edge_idx, e_item.source))
 
     for edge in all_edges:
       target_id = edge.target
@@ -221,10 +251,15 @@ class LatexBackend(CompilerBackend):
       op_type = str(node_data.op_type) if node_data else "Unknown"
       step_id = f"op_{target_id}"
       id_map[target_id] = step_id
-      args = [id_map.get(edge.source, f"op_{edge.source}")]
+
+      ordered_sources: list[str] = []
+      for _, _, src_id in sorted(incoming_by_target.get(target_id, [])):
+        if src_id not in ordered_sources:
+          ordered_sources.append(src_id)
+      args = [id_map.get(src_id, f"op_{src_id}") for src_id in ordered_sources]
 
       if is_stateful:
-        children.append(StateOpNode(step_id, target_id, args, "[_]"))
+        children.append(StateOpNode(step_id, target_id, args, self._format_node_shape(node_data)))
       else:
         children.append(self._build_compute_node(step_id, op_type, args, node_data))
       visited_ops.add(target_id)

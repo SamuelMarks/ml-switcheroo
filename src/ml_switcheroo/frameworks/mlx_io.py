@@ -94,11 +94,11 @@ class MlxIOMixin:
             else:
                 loaded = mx.load({path_var}) # supports safetensors implicitly usually
 
-            # If load returns array, wrap in dict
+            # If load returns a single array (.npy), wrap in a deterministic dictionary
             if isinstance(loaded, dict):
                  raw_state = loaded
             else:
-                 raw_state = loaded
+                 raw_state = {{"array": loaded}}
             """
     )
 

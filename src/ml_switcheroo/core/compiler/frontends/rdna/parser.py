@@ -44,7 +44,8 @@ from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.exceptions import SyntaxParseError
 
 TOKEN_REGEX: tuple[tuple[str, str], ...] = (
-  ("COMMENT", ";[^\x0a]*"),
+  ("BLOCK_COMMENT", r"/\*[\s\S]*?\*/"),
+  ("COMMENT", r"(?:;|//)[^\x0a]*"),
   ("WS", "[\x20\x09\x0c\x0d\x0a]+"),
   ("HEX_NUMBER", r"0x[0-9a-fA-F]+"),
   ("NUMBER", r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"),
@@ -238,6 +239,22 @@ class RdnaTransformer(
         RdnaComment: Constructed comment node.
     """
     return RdnaComment(text=text, leading_trivia=leading)
+
+  @override
+  def comment_stmt(self, children: typing.Sequence[IsaChild]) -> RdnaComment:
+    """Transform a ``;`` or ``//`` comment token into an ``RdnaComment`` preserving prefix.
+
+    Args:
+        children: Single-element sequence containing the comment token.
+
+    Returns:
+        RdnaComment: Constructed RDNA comment CST node.
+    """
+    raw_tok = _tok_val(children[0])
+    leading = _get_trivia(children[0])
+    if raw_tok.startswith("//"):
+      return RdnaComment(text=raw_tok[2:], prefix="//", leading_trivia=leading)
+    return self._create_comment(raw_tok[1:], leading)
 
   @override
   def _create_directive(self, name: str, params: list[str], leading: list[Trivia]) -> RdnaDirective:

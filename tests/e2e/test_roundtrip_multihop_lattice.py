@@ -35,17 +35,17 @@ def test_triangle_1_torch_jax_keras_torch_math() -> None:
 
 
 def test_triangle_1_torch_jax_keras_torch_neural() -> None:
-  """Tests Triangular lattice 1 with neural network: torch -> jax -> keras -> torch."""
+  """Tests Triangular lattice 1 with neural network: torch -> flax_nnx -> keras -> torch."""
   torch_adapter = get_adapter("torch")
   assert torch_adapter is not None
   code = torch_adapter.get_tiered_examples()["tier2_neural_simple"]
 
-  # Step 1: torch -> jax
-  step1 = convert(code, source="torch", target="jax")
+  # Step 1: torch -> flax_nnx
+  step1 = convert(code, source="torch", target="flax_nnx")
   ast.parse(step1)
 
-  # Step 2: jax -> keras
-  step2 = convert(step1, source="jax", target="keras")
+  # Step 2: flax_nnx -> keras
+  step2 = convert(step1, source="flax_nnx", target="keras")
   ast.parse(step2)
 
   # Step 3: keras -> torch

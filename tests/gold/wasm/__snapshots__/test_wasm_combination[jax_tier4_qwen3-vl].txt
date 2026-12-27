@@ -8,6 +8,9 @@ class VisionFrontEnd:
         self.patch_conv_w = kernel
 
     def __call__(self, x):
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'jax.lax.conv_general_dilated' -> 'numpy'
+        # Hint: Replace 'jax.lax.conv_general_dilated' with an explicit 'numpy' implementation.
         # Vision Patch Embedding Extraction
         return lax.conv_general_dilated(
             lhs=x,
@@ -16,6 +19,8 @@ class VisionFrontEnd:
             padding='VALID',
             dimension_numbers=('NCDHW', 'OIDHW', 'NCDHW')
         )
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
 --- Backward ---
 import jax.numpy as jnp
@@ -27,6 +32,12 @@ class VisionFrontEnd:
         self.patch_conv_w = kernel
 
     def __call__(self, x):
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'jax.lax.conv_general_dilated' -> 'jax'
+        # Hint: Replace 'jax.lax.conv_general_dilated' with an explicit 'jax' implementation.
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'jax.lax.conv_general_dilated' -> 'numpy'
+        # Hint: Replace 'jax.lax.conv_general_dilated' with an explicit 'numpy' implementation.
         # Vision Patch Embedding Extraction
         return lax.conv_general_dilated(
             lhs=x,
@@ -35,3 +46,7 @@ class VisionFrontEnd:
             padding='VALID',
             dimension_numbers=('NCDHW', 'OIDHW', 'NCDHW')
         )
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...

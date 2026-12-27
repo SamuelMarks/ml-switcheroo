@@ -99,21 +99,18 @@ class StableHloAdapter(FrameworkAdapter, HarnessExecutable, CapabilityBearingDia
     """
     return """
 import jax
-from jax.lib import xla_bridge
+import jax.extend.backend as jbackend
 import numpy as np
 
-_client = xla_bridge.get_backend()
+_client = jbackend.get_backend()
 
 def _execute_mlir(mlir_code: str, *args: int | float | str | list | dict) -> int | float | str | list | dict | tuple:
     # PJRT Compilation requires wrapping standard func in a main module if not already
     if "module {" not in mlir_code:
-        mlir_code = f"module {{
-{mlir_code}
-}}"
+        mlir_code = f"module {{\\n{mlir_code}\\n}}"
 
     executable = _client.compile(mlir_code)
-    # Convert NumPy inputs to PJRT buffers
-    buffers = [_client.buffer_from_pyval(a) for a in args]
+    buffers = [jax.device_put(np.asarray(a)) for a in args]
     res = executable.execute(buffers)
 
     if len(res) == 1:

@@ -7,7 +7,6 @@ and gradient resets to functional factory patterns driven by
 
 import libcst as cst
 
-from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.plugins.utils import (
   create_dotted_name,
@@ -91,27 +90,32 @@ def transform_optimizer_step(node: cst.Call, ctx: HookContext) -> cst.CSTNode | 
       ctx: Active ``HookContext``.
 
   Returns:
-      CST node wrapped with EscapeHatch comments.
+      Original CST call node after reporting a statement-level escape-hatch failure on ``ctx``.
   """
   reason = (
     f"Imperative `{_get_func_name(node)}` cannot be automatically converted to functional update. "
     "Manual intervention required (e.g. `updates, state = opt.update(grads, state)`)."
   )
-  return EscapeHatch.mark_failure(node, reason)
+  ctx.report_failure(
+    reason,
+    hint="Compute explicit gradients and apply `updates, opt_state = opt.update(grads, opt_state)`.",
+  )
+  return node
 
 
 @register_hook("optimizer_zero_grad")
 def strip_zero_grad(node: cst.Call, ctx: HookContext) -> cst.CSTNode | cst.FlattenSentinel[cst.BaseStatement]:
-  """Replace imperative ``optimizer.zero_grad()`` calls with a no-op expression.
+  """Replace imperative ``optimizer.zero_grad()`` calls with a valid ``None`` no-op expression.
 
   Args:
       node: Original CST call node.
       ctx: Active ``HookContext``.
 
   Returns:
-      Call rewritten to ``None`` no-op expression.
+      ``cst.Name("None")`` no-op expression node.
   """
-  return node.with_changes(func=cst.Name("None"), args=[])
+  _ = (node, ctx)
+  return cst.Name("None")
 
 
 def _get_func_name(node: cst.Call) -> str:

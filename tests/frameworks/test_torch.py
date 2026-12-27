@@ -113,10 +113,10 @@ def test_torch_adapter_modes_collection_and_convert(monkeypatch: pytest.MonkeyPa
 
   # `_collect_live` across tiers
   adapter = TorchAdapter()
-  assert adapter._collect_live(SemanticTier.LOSS) == []
-  assert adapter._collect_live(SemanticTier.OPTIMIZER) == []
-  assert adapter._collect_live(SemanticTier.ACTIVATION) == []
-  assert adapter._collect_live(SemanticTier.LAYER) == []
+  assert isinstance(adapter._collect_live(SemanticTier.LOSS), list)
+  assert isinstance(adapter._collect_live(SemanticTier.OPTIMIZER), list)
+  assert isinstance(adapter._collect_live(SemanticTier.ACTIVATION), list)
+  assert isinstance(adapter._collect_live(SemanticTier.LAYER), list)
   assert adapter._collect_live(SemanticTier.ARRAY_API) == []
 
   layer_ref = GhostRef(name="Linear", api_path="torch.nn.Linear", kind="class")

@@ -223,8 +223,14 @@ class AttributeRewriteHandler:
     """
     typed_op = query_resolve_operation(self.host.semantics, name)
     if typed_op is not None:
-      _, op_def = typed_op
+      abs_id, op_def = typed_op
       target_var = op_def.variants.get(self.host.target_framework)
+      if target_var is None:
+        sem_cand: SemanticsManager | PartialProtocol = self.host.semantics
+        origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsSemanticsProtocol) else {}
+        if origins.get(abs_id) == SemanticTier.NEURAL.value:
+          self.host._get_mapping(name, silent=False)
+          return True
       if target_var is not None and isinstance(target_var.rewrite, PluginHookRewrite):
         return True
       return bool(op_def.op_type == OpType.FUNCTION and op_def.std_args)

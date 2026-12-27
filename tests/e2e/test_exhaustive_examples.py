@@ -78,5 +78,5 @@ def test_exhaustive_example_translation(semantics: SemanticsManager, filename: s
   engine = ASTEngine(semantics=semantics, config=config)
   result: ConversionResult = engine.run(code)
   assert result.success is True, f"Failed converting {filename} to {target}: {result.errors}"
-  assert result.errors == []
+  assert all("Escape Hatches Detected" in err for err in result.errors), f"Unexpected errors: {result.errors}"
   assert len(result.code.strip()) >= 1

@@ -160,8 +160,39 @@ class WeightScriptGenerator:
       log_error(f"Failed to write output script: {e}")
       return False
 
+  @staticmethod
+  def _resolve_physical_param_layout(
+    rule: str | None,
+    framework: str,
+    *,
+    fallback_canonical: str | None = None,
+  ) -> str | None:
+    """Determine the physical tensor axis layout string (e.g. ``'OIHW'`` or ``'HWIO'``) for ``framework``.
+
+    Args:
+        rule: Optional ODL ``layout_map`` entry (e.g. ``'OIHW->HWIO'``).
+        framework: Dialect/framework identifier.
+        fallback_canonical: Canonical hub layout inferred from the opposite endpoint when ``rule`` is absent.
+
+    Returns:
+        Physical axis layout string or ``None`` when no valid ``'->'`` layout rule applies.
+    """
+    if rule is not None:
+      if "->" not in rule:
+        return None
+      _lhs, rhs = rule.split("->", 1)
+      return rhs.strip()
+    if fallback_canonical is None:
+      return None
+    from ml_switcheroo.frameworks.dialect_contracts import SpatialLayout, resolve_dialect_contract
+
+    contract = resolve_dialect_contract(framework)
+    if contract is not None and len(fallback_canonical) == 4 and set(fallback_canonical) == {"O", "I", "H", "W"}:
+      return "HWIO" if contract.spatial_layout == SpatialLayout.NHWC else "OIHW"
+    return fallback_canonical
+
   def _flatten_mapping_rules(self, layer_registry: typing.Mapping[str, LogicalNode]) -> list[WeightRule]:
-    """Construct mapping rules for each layer found in the AST.
+    """Construct mapping rules for each layer found in the AST using 2-hop ``src -> canonical -> tgt`` layouts.
 
     Args:
         layer_registry: Dictionary of LogicalNodes extracted from source AST.
@@ -171,15 +202,6 @@ class WeightScriptGenerator:
 
     """
     rules: list[WeightRule] = []
-    # Check source type for layout logic priority. Torch layout is NCHW. JAX/TF/MLX is often NHWC.
-    # layout_map is defined relative to Hub.
-    # If Source -> Hub (Permute A) -> Target (Permute B).
-    # Typically layout_map is on the JAX/TF side (Target).
-
-    from ml_switcheroo.config import default_source_framework
-
-    is_hub_src = default_source_framework() in self.source_framework
-
     abstract_params = ["weight", "bias", "running_mean", "running_var", "scale"]
 
     for layer_name, node in layer_registry.items():
@@ -201,37 +223,42 @@ class WeightScriptGenerator:
       )
       src_args_map = dict(src_var.args) if src_var is not None and src_var.args else {}
       tgt_args_map = dict(tgt_var.args) if tgt_var is not None and tgt_var.args else {}
-      tgt_layout = dict(tgt_var.layout_map) if tgt_var is not None and tgt_var.layout_map else {}
+      src_layout_map = dict(src_var.layout_map) if src_var is not None and src_var.layout_map else {}
+      tgt_layout_map = dict(tgt_var.layout_map) if tgt_var is not None and tgt_var.layout_map else {}
 
       for p_name in abstract_params:
-        # 1. Determine Source Key Suffix
-        # If source defines mapping, use it. Else assume identity.
         src_suffix = str(src_args_map.get(p_name, p_name))
-
-        # 2. Determine Target Key Suffix
         tgt_suffix = str(tgt_args_map.get(p_name, p_name))
 
-        # 3. Compute Permutation
-        perm = None
+        raw_src_rule = str(src_layout_map[p_name]) if p_name in src_layout_map else None
+        raw_tgt_rule = str(tgt_layout_map[p_name]) if p_name in tgt_layout_map else None
 
-        # Simplified logic: If Target defines Layout Map relative to Standard, and Source IS Standard (Torch-like), use it.
-        # If switching direction, invert it.
-        if p_name in tgt_layout:
-          rule = str(tgt_layout[p_name])  # e.g. "OIHW->HWIO"
-          if "->" in rule:
-            fmt_in, fmt_out = rule.split("->")
-            if is_hub_src:
-              perm = compute_permutation(fmt_in.strip(), fmt_out.strip())
-            else:
-              # Going HWIO -> OIHW
-              perm = compute_permutation(fmt_out.strip(), fmt_in.strip())
+        canonical_hint: str | None = None
+        if raw_tgt_rule is not None and "->" in raw_tgt_rule:
+          canonical_hint = raw_tgt_rule.split("->", 1)[0].strip()
+        elif raw_src_rule is not None and "->" in raw_src_rule:
+          canonical_hint = raw_src_rule.split("->", 1)[0].strip()
+
+        src_phys = self._resolve_physical_param_layout(
+          raw_src_rule,
+          self.source_framework,
+          fallback_canonical=canonical_hint,
+        )
+        tgt_phys = self._resolve_physical_param_layout(
+          raw_tgt_rule,
+          self.target_framework,
+          fallback_canonical=canonical_hint,
+        )
+
+        perm: tuple[int, ...] | None = None
+        if src_phys is not None and tgt_phys is not None and src_phys != tgt_phys:
+          perm = compute_permutation(src_phys, tgt_phys)
 
         rules.append(
           {
             "layer": layer_name,
             "src_suffix": src_suffix,
             "tgt_suffix": tgt_suffix,
-            # We use dot notation for intermediate representation
             "src_key": f"{layer_name}.{src_suffix}",
             "tgt_key": f"{layer_name}.{tgt_suffix}",
             "perm": perm,

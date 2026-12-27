@@ -331,6 +331,10 @@ class NvidiaSassInstruction(IsaInstruction, NvidiaSassNode):
     res = "".join(t.text for t in self.leading_trivia)
     if self.predicate:
       pred_text = self.predicate.to_text()
+      stripped_pred = pred_text.lstrip()
+      if stripped_pred and not stripped_pred.startswith("@"):
+        lead_len = len(pred_text) - len(stripped_pred)
+        pred_text = pred_text[:lead_len] + "@" + stripped_pred
       res += pred_text
       if not self.leading_trivia and not self.predicate.trailing_trivia:
         res += " "
@@ -354,7 +358,7 @@ class NvidiaSassInstruction(IsaInstruction, NvidiaSassNode):
 
 
 class NvidiaSassLabel(IsaLabel, NvidiaSassOperand):
-  """Represent a jump target label.
+  """Represent a jump target label declaration (``NAME:``).
 
   Attributes:
       name (str): The label identifier.
@@ -380,6 +384,26 @@ class NvidiaSassLabel(IsaLabel, NvidiaSassOperand):
       leading_trivia=leading_trivia if leading_trivia is not None else [],
       trailing_trivia=trailing_trivia if trailing_trivia is not None else [],
     )
+
+
+class NvidiaSassLabelRef(NvidiaSassLabel):
+  """Represent a branch/jump target label operand without a trailing colon.
+
+  Attributes:
+      name (str): The target label identifier.
+  """
+
+  @override
+  def to_text(self) -> str:
+    """Render the branch target label reference without a trailing colon.
+
+    Returns:
+        str: Label identifier with surrounding trivia.
+    """
+    res = "".join(t.text for t in self.leading_trivia)
+    res += self.name
+    res += "".join(t.text for t in self.trailing_trivia)
+    return res
 
 
 class NvidiaSassDirective(IsaDirective, NvidiaSassNode):

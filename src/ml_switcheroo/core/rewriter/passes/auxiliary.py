@@ -71,6 +71,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     """
     self.context = context
     self._cached_traits: StructuralTraits | None = None
+    self._elif_node_ids: set[int] = set()
 
   # --- Properties ---
 
@@ -165,33 +166,247 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     """
     self.context.current_stmt_warnings.append(reason)
 
-  @override
-  def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
-    """Push enclosing class name onto `self.context`'s lexical environment stack.
+  def _finalize_statement_diagnostics(
+    self,
+    original_node: cst.SimpleStatementLine | cst.BaseCompoundStatement,
+    updated_node: cst.SimpleStatementLine | cst.BaseCompoundStatement,
+    *,
+    is_compound: bool,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop the active statement diagnostic frame and wrap via ``EscapeHatch`` on errors.
 
     Args:
-        node: The `cst.ClassDef` node being visited.
+        original_node: Original CST statement prior to child traversal.
+        updated_node: Transformed CST statement after child traversal.
+        is_compound: Whether the node is a compound statement rather than ``SimpleStatementLine``.
 
     Returns:
-        `True` to continue visiting children.
+        Marked ``FlattenSentinel`` on error (or simple-statement warning), or ``updated_node`` when clean.
     """
+    if is_compound and len(self.context._stmt_diag_stack) <= 1:
+      return updated_node
+    stmt_errors, stmt_warnings, stmt_hints = self.context.leave_statement_scope_full()
+    if stmt_errors:
+      unique_errors = list(dict.fromkeys(stmt_errors))
+      unique_hints = list(dict.fromkeys(stmt_hints))
+      joined_hint = "; ".join(unique_hints) if unique_hints else None
+      return EscapeHatch.mark_failure(original_node, "; ".join(unique_errors), hint=joined_hint)
+
+    if stmt_warnings:
+      unique_warnings = list(dict.fromkeys(stmt_warnings))
+      if is_compound:
+        for warn_msg in unique_warnings:
+          self.context.emit_diagnostic(warn_msg)
+        return updated_node
+      return EscapeHatch.mark_failure(updated_node, "; ".join(unique_warnings))
+
+    return updated_node
+
+  @override
+  def visit_ClassDef(self, node: cst.ClassDef) -> bool | None:
+    """Push enclosing class name and statement diagnostic scope onto ``self.context``.
+
+    Args:
+        node: The ``cst.ClassDef`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    self.context.enter_statement_scope()
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, enclosing_class_name=node.name.value))
     return True
 
   @override
-  def leave_ClassDef(self, original_node: cst.ClassDef, updated_node: cst.ClassDef) -> cst.ClassDef:
-    """Pop enclosing class lexical environment symmetrically.
+  def leave_ClassDef(
+    self,
+    original_node: cst.ClassDef,
+    updated_node: cst.ClassDef,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop enclosing class lexical environment and compound diagnostic scope symmetrically.
 
     Args:
-        original_node: Original `cst.ClassDef` node.
-        updated_node: Updated `cst.ClassDef` node.
+        original_node: Original ``cst.ClassDef`` node.
+        updated_node: Updated ``cst.ClassDef`` node.
 
     Returns:
-        Unchanged `updated_node`.
+        Updated or ``EscapeHatch``-wrapped ``cst.ClassDef``.
     """
-    _ = original_node
     self.context.pop_lexical_env()
-    return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_FunctionDef(self, node: cst.FunctionDef) -> bool | None:
+    """Push compound diagnostic scope for function decorators and signatures.
+
+    Args:
+        node: The ``cst.FunctionDef`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_FunctionDef(
+    self,
+    original_node: cst.FunctionDef,
+    updated_node: cst.FunctionDef,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop function diagnostic scope and wrap via ``EscapeHatch`` on decorator/signature errors.
+
+    Args:
+        original_node: Original ``cst.FunctionDef`` node.
+        updated_node: Updated ``cst.FunctionDef`` node.
+
+    Returns:
+        Updated or ``EscapeHatch``-wrapped ``cst.FunctionDef``.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_If(self, node: cst.If) -> bool | None:
+    """Push compound diagnostic scope for outer ``if`` blocks (delegating ``elif`` to outer ``if``).
+
+    Args:
+        node: ``cst.If`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    if isinstance(node.orelse, cst.If):
+      self._elif_node_ids.add(id(node.orelse))
+    if id(node) not in self._elif_node_ids:
+      self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_If(
+    self,
+    original_node: cst.If,
+    updated_node: cst.If,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop outer ``if`` diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: Original ``cst.If`` node.
+        updated_node: Updated ``cst.If`` node.
+
+    Returns:
+        Updated or ``EscapeHatch``-wrapped ``cst.If``.
+    """
+    if id(original_node) in self._elif_node_ids:
+      self._elif_node_ids.discard(id(original_node))
+      return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_While(self, node: cst.While) -> bool | None:
+    """Push compound diagnostic scope for ``while`` blocks.
+
+    Args:
+        node: ``cst.While`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_While(
+    self,
+    original_node: cst.While,
+    updated_node: cst.While,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``while`` diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: Original ``cst.While`` node.
+        updated_node: Updated ``cst.While`` node.
+
+    Returns:
+        Updated or ``EscapeHatch``-wrapped ``cst.While``.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_With(self, node: cst.With) -> bool | None:
+    """Push compound diagnostic scope for ``with`` blocks.
+
+    Args:
+        node: ``cst.With`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_With(
+    self,
+    original_node: cst.With,
+    updated_node: cst.With,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``with`` diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: Original ``cst.With`` node.
+        updated_node: Updated ``cst.With`` node.
+
+    Returns:
+        Updated or ``EscapeHatch``-wrapped ``cst.With``.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_Try(self, node: cst.Try) -> bool | None:
+    """Push compound diagnostic scope for ``try`` blocks.
+
+    Args:
+        node: ``cst.Try`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
+
+  @override
+  def leave_Try(
+    self,
+    original_node: cst.Try,
+    updated_node: cst.Try,
+  ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement]:
+    """Pop ``try`` diagnostic scope and wrap via ``EscapeHatch`` on header errors.
+
+    Args:
+        original_node: Original ``cst.Try`` node.
+        updated_node: Updated ``cst.Try`` node.
+
+    Returns:
+        Updated or ``EscapeHatch``-wrapped ``cst.Try``.
+    """
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)
+
+  @override
+  def visit_For(self, node: cst.For) -> bool | None:
+    """Push compound diagnostic scope for ``for`` loops.
+
+    Args:
+        node: ``cst.For`` node being visited.
+
+    Returns:
+        ``True`` to continue visiting children.
+    """
+    _ = node
+    self.context.enter_statement_scope()
+    return True
 
   @override
   def visit_SimpleStatementLine(self, node: cst.SimpleStatementLine) -> bool | None:
@@ -213,27 +428,16 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     original_node: cst.SimpleStatementLine,
     updated_node: cst.SimpleStatementLine,
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Pop statement diagnostic scope and wrap with `EscapeHatch` if warnings or errors occurred.
+    """Pop statement diagnostic scope and wrap with ``EscapeHatch`` prioritizing errors over warnings.
 
     Args:
         original_node: The original SimpleStatementLine node.
         updated_node: The updated SimpleStatementLine node.
 
     Returns:
-        The updated node, or an error-marked node if warnings/errors occurred.
+        The updated node, or an error-marked node if errors/warnings occurred.
     """
-    stmt_errors, stmt_warnings = self.context.leave_statement_scope()
-    if stmt_warnings:
-      unique = list(dict.fromkeys(stmt_warnings))
-      msg = "; ".join(unique)
-      return EscapeHatch.mark_failure(updated_node, msg)
-
-    if stmt_errors:
-      unique = list(dict.fromkeys(stmt_errors))
-      msg = "; ".join(unique)
-      return EscapeHatch.mark_failure(original_node, msg)
-
-    return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=False)
 
   # --- Decorator Logic ---
 
@@ -296,14 +500,14 @@ class AuxiliaryTransformer(cst.CSTTransformer):
   def leave_For(
     self, original_node: cst.For, updated_node: cst.For
   ) -> cst.BaseStatement | cst.FlattenSentinel[cst.BaseStatement] | cst.RemovalSentinel:
-    """Process 'for' loops for safety checks and unrolling.
+    """Process 'for' loops for safety checks, unrolling, and scoped header diagnostics.
 
     Args:
         original_node: The original For loop node.
         updated_node: The updated For loop node.
 
     Returns:
-        The transformed loop node, unrolled statement list, or the original node in case of errors.
+        The transformed loop node, unrolled statement list, or an EscapeHatch block on error.
     """
     # 1. Attempt Static Unroll (Optimization Hook)
     static_hook = get_hook("transform_for_loop_static")
@@ -311,6 +515,7 @@ class AuxiliaryTransformer(cst.CSTTransformer):
       try:
         new_node = static_hook(updated_node, self.context.hook_context)
         if new_node is not updated_node and _is_loop_return(new_node):
+          self.context.leave_statement_scope_full()
           return new_node
       except (cst.CSTValidationError, ValueError, TypeError, KeyError, IndexError, AttributeError, RuntimeError) as e:
         import traceback
@@ -318,19 +523,23 @@ class AuxiliaryTransformer(cst.CSTTransformer):
         traceback.print_exc()
         self._report_warning(f"Static loop unrolling failed: {e!s}")
 
-    # -  General Safety Check Hook
+    # 2. General Safety Check Hook
     hook = get_hook("transform_for_loop")
     if hook:
       try:
         new_node = hook(updated_node, self.context.hook_context)
         if new_node is not updated_node and _is_loop_return(new_node):
+          self.context.leave_statement_scope_full()
           return new_node
       except (cst.CSTValidationError, ValueError, TypeError, KeyError, IndexError, AttributeError, RuntimeError) as e:
         self._report_failure(f"Loop transformation failed: {e!s}")
-        # Since Compound statements aren't handled by leave_SimpleStatementLine error logic,
-        # we must wrap manually here.
-        failed = EscapeHatch.mark_failure(original_node, f"Loop transformation failed: {e!s}")
+        self.context.leave_statement_scope_full()
+        failed: cst.CSTNode | cst.RemovalSentinel | cst.FlattenSentinel[cst.BaseStatement] = EscapeHatch.mark_failure(
+          original_node,
+          f"Loop transformation failed: {e!s}",
+        )
         if isinstance(failed, (cst.BaseStatement, cst.FlattenSentinel)):
           return failed
+        return updated_node
 
-    return updated_node
+    return self._finalize_statement_diagnostics(original_node, updated_node, is_compound=True)

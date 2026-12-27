@@ -19,6 +19,7 @@ import libcst as cst
 from ml_switcheroo_ir import AttributeValue
 
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalNode, ProvenGraph
+from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.exceptions import BackendEmissionError, SyntaxParseError
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
@@ -30,6 +31,11 @@ class PythonSnippetEmitter:
   Adapts generation logic based on the target framework's ``StructuralTraits``
   to ensure idiomatic code (e.g., injecting `rngs` when required, resolving layer
   and functional namespace prefixes).
+
+  Attributes:
+      framework: Resolved target framework key.
+      traits: Resolved ``StructuralTraits`` for ``framework``.
+      diagnostics: Accumulated escape-hatch diagnostic messages from emission failures.
   """
 
   def __init__(self, framework: str = "") -> None:
@@ -42,9 +48,40 @@ class PythonSnippetEmitter:
     from ml_switcheroo.config import default_source_framework
 
     resolved_fw = framework or default_source_framework()
-    self.framework = resolved_fw
+    self.framework: str = resolved_fw
     adapter = get_adapter(resolved_fw)
     self.traits: StructuralTraits = adapter.structural_traits if adapter is not None else StructuralTraits()
+    self.diagnostics: list[str] = []
+    self._last_expr_error: str | None = None
+
+  def _consume_last_expr_error(self) -> str | None:
+    """Return and reset ``_last_expr_error`` captured during ``emit_expression``.
+
+    Returns:
+        Captured expression emission error string, or ``None`` if emission succeeded.
+    """
+    err = self._last_expr_error
+    self._last_expr_error = None
+    return err
+
+  @staticmethod
+  def _hatch_leading_lines(reason: str, hint: str) -> list[cst.EmptyLine]:
+    """Build single-line escape-hatch leading comment lines for a degraded CST statement.
+
+    Args:
+        reason: Diagnostic reason string (may span multiple lines).
+        hint: Actionable completion hint string (may span multiple lines).
+
+    Returns:
+        List of ``cst.EmptyLine`` comment headers bounded by ``EscapeHatch`` markers.
+    """
+    reason_lines = [part.strip() for part in reason.splitlines() if part.strip()] or ["Unspecified emission failure."]
+    hint_lines = [part.strip() for part in hint.splitlines() if part.strip()]
+    out: list[cst.EmptyLine] = [cst.EmptyLine(comment=cst.Comment(EscapeHatch.START_MARKER), newline=cst.Newline())]
+    out.extend(cst.EmptyLine(comment=cst.Comment(f"# Reason: {line}"), newline=cst.Newline()) for line in reason_lines)
+    out.extend(cst.EmptyLine(comment=cst.Comment(f"# Hint: {line}"), newline=cst.Newline()) for line in hint_lines)
+    out.append(cst.EmptyLine(comment=cst.Comment(EscapeHatch.END_MARKER), newline=cst.Newline()))
+    return out
 
   def emit_init(self, node: LogicalNode) -> cst.SimpleStatementLine:
     """Generate the initialization statement for a stateful layer.
@@ -73,6 +110,11 @@ class PythonSnippetEmitter:
     call_node = cst.Call(func=func_node, args=args_list)
     assign_target = cst.AssignTarget(target=cst.Attribute(value=cst.Name("self"), attr=cst.Name(node.id)))
     assign = cst.Assign(targets=[assign_target], value=call_node)
+    if self.traits.module_base is None and self.traits.fallback_module_base is None:
+      reason = f"Stateful layer '{node.op_type}' cannot be initialized on stateless target '{self.framework}'."
+      hint = f"Pass explicit weight/bias arrays instead of stateful attribute 'self.{node.id}'."
+      self.diagnostics.append(reason)
+      return cst.SimpleStatementLine(body=[assign], leading_lines=self._hatch_leading_lines(reason, hint))
 
     return cst.SimpleStatementLine(body=[assign])
 
@@ -100,21 +142,33 @@ class PythonSnippetEmitter:
         )
       return cst.SimpleStatementLine(body=[cst.Pass()])
 
+    self._last_expr_error = None
     call_expr = self.emit_expression(node, input_vars)
+    leading: list[cst.EmptyLine] = []
+    expr_err = self._consume_last_expr_error()
+    if expr_err is not None:
+      leading = self._hatch_leading_lines(
+        expr_err,
+        f"Provide a valid '{self.framework}' call expression for '{node.op_type}'.",
+      )
 
     return cst.SimpleStatementLine(
-      body=[cst.Assign(targets=[cst.AssignTarget(target=cst.Name(output_var))], value=call_expr)]
+      body=[cst.Assign(targets=[cst.AssignTarget(target=cst.Name(output_var))], value=call_expr)],
+      leading_lines=leading,
     )
 
   def emit_expression(self, node: LogicalNode, input_vars: list[str]) -> cst.BaseExpression:
     """Generate the function call expression (without assignment).
+
+    Records an escape-hatch diagnostic on ``self.diagnostics`` and returns ``cst.Ellipsis()``
+    if ``node`` or ``input_vars`` cannot be parsed into valid Python CST nodes.
 
     Args:
         node: The logical node.
         input_vars: List of input variable names.
 
     Returns:
-        A LibCST expression node.
+        A LibCST expression node (``cst.Call`` or ``cst.Ellipsis`` on syntax error).
 
     """
     try:
@@ -133,8 +187,11 @@ class PythonSnippetEmitter:
         args_list.extend(extra_args)
 
       return cst.Call(func=func_node, args=args_list)
-    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, BackendEmissionError, SyntaxParseError):
-      return cst.Name("None")
+    except (cst.ParserSyntaxError, SyntaxError, ValueError, TypeError, BackendEmissionError, SyntaxParseError) as exc:
+      reason = f"Failed to synthesize Python expression for '{node.op_type}' ({node.id}): {exc}"
+      self.diagnostics.append(reason)
+      self._last_expr_error = reason
+      return cst.Ellipsis()
 
   def _is_stateful_layer(self, node: LogicalNode) -> bool:
     """Determine if a logical node represents a stateful layer.

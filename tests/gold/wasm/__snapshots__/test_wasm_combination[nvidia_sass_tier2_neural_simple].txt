@@ -1,37 +1,117 @@
 --- Forward ---
-; RDNA Code Generation Initialized (Arch: gfx1030)
-; BEGIN Linear (fc)
-    v_mov_b32       v0, 0;
-    s_mov_b32       v1, 0;
-L_GEMM_fc:
-    global_load_dword v2, v4, off;
-    global_load_dword v3, v5, off;
-    s_waitcnt       vmcnt(0);
-    v_fmac_f32      v0, v2, v3;
-    v_add_u32       v4, v4, 4;
-    v_add_u32       v5, v5, 4;
-    s_add_i32       v1, v1, 1;
-    s_cmp_lt_i32    v1, 10;
-    s_cbranch_scc1  L_GEMM_fc;
-; END Linear (fc)
-; BEGIN ReLU (relu)
-    v_max_f32       v6, v7, 0;
-; END ReLU (relu)
+<!DOCTYPE html>
+<html>
+<head>
+<style>
+  .sw-grid {
+      display: grid;
+      grid-template-columns: 1fr 200px 1fr;
+      gap: 40px;
+      position: relative;
+      max-width: 950px;
+      font-family: sans-serif;
+      font-size: 14px;
+      background-color: #fcfcfc;
+      padding: 20px;
+    }
 
+    /* Middle Column Borders (Background) */
+    .col-mid-bg {
+      grid-column: 2;
+      /* Span from row 1 to the end */
+      grid-row: 1 / -1;
+      border-left: 2px dotted #bbb;
+      border-right: 2px dotted #bbb;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* HEADERS */
+    .sw-grid h3 { margin: 0; font-size: 16px; text-decoration: underline; white-space: nowrap; align-self: end; padding-bottom: 10px; color: #333; }
+
+    /* BOX STYLES */
+    .sw-grid .box {
+      border: 2px solid;
+      padding: 8px 12px;
+      border-radius: 6px;
+      background: white;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      box-sizing: border-box;
+      height: 100%;
+      z-index: 2;
+    }
+
+    .sw-grid .header-txt { font-weight: bold; color: black; margin-bottom: 4px; display: block; }
+    .sw-grid code { font-family: monospace; font-size: 12px; color: #444; display: block; background: rgba(0,0,0,0.05); padding: 2px; border-radius: 3px; }
+
+    /* COLORS & SPECIFICS */
+    .sw-grid .r { border-color: #d00; background: #ffecec; }
+    .sw-grid .b { border-color: #00d; background: #ecf0ff; width: 90%; justify-self: center; }
+    .sw-grid .g { border-color: #080; background: #ecffec; }
+
+    .sw-grid .circ {
+      width: 60px; height: 60px;
+      border-radius: 50%;
+      background: darkblue; color: white;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: bold;
+      justify-self: center; align-self: center;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+      z-index: 2;
+    }
+
+    /* SVG Overlays */
+    .sw-arrow {
+      position: absolute;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 10;
+      width: 1px;
+      height: 1px;
+    }
+
+    .sw-grid .s-red   { stroke: #d00; stroke-width: 2; stroke-dasharray: 4; fill: none; }
+    .sw-grid .s-blue  { stroke: #00d; stroke-width: 2; fill: none; }
+    .sw-grid .s-green { stroke: #080; stroke-width: 2; stroke-dasharray: 4; fill: none; }
+  /* Explicit Row Heights */
+  .sw-grid {
+    grid-template-rows: 30px repeat(5, 80px);
+  }
+</style>
+</head>
+<body>
+
+<!-- MARKERS: Must be visible to DOM engine but hidden from layout -->
+<svg style="width:0;height:0;position:absolute;overflow:hidden;" aria-hidden="true">
+  <defs>
+    <marker id="mr" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#d00"/></marker>
+    <marker id="mb" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#00d"/></marker>
+    <marker id="mg" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#080"/></marker>
+  </defs>
+</svg>
+
+<h3>Model: DecompiledModel</h3>
+
+<div class="sw-grid">
+  <div class="col-mid-bg"></div>
+
+  <!-- HEADERS -->
+  <div style="grid-row:1; grid-column:1;"><h3>Memory (Init)</h3></div>
+  <div style="grid-row:1; grid-column:2; text-align:center;"><h3>Computer (forward)</h3></div>
+  <div style="grid-row:1; grid-column:3;"><h3>Data (shape)</h3></div>
+
+<div class="box r" style="grid-row:2; grid-column:1; z-index:1000;"><span class="header-txt">fc: Linear</span><code>in_features=10, 10</code><svg class="sw-arrow" style="left:100%; top:60px;"><line x1="0" y1="0" x2="60" y2="80" class="s-red" marker-end="url(#mr)"/></svg></div>
+<div class="box b" style="grid-row:3; grid-column:2; z-index:999;"><span class="header-txt">Call (fc)</span><code>args: x</code><svg class="sw-arrow" style="top:-52px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="170" class="s-blue" marker-end="url(#mb)"/></svg></div>
+<div class="box g" style="grid-row:3; grid-column:3; z-index:998;"><span class="header-txt">out_fc</span>[_]</div>
+<div class="box r" style="grid-row:4; grid-column:1; z-index:997;"><span class="header-txt">relu: Relu</span><svg class="sw-arrow" style="left:100%; top:60px;"><line x1="0" y1="0" x2="60" y2="80" class="s-red" marker-end="url(#mr)"/></svg></div>
+<div class="box b" style="grid-row:5; grid-column:2; z-index:996;"><span class="header-txt">Call (relu)</span><code>args: x</code><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg></div>
+<div class="box g" style="grid-row:5; grid-column:3; z-index:995;"><span class="header-txt">out_relu</span>[_]</div>
+<div class="circ" style="grid-row:6; grid-column:2; z-index:994;">Return</div>
+</div>
+
+</body>
+</html>
 --- Backward ---
-// BEGIN Linear (fc)
-    mov             R0, RZ;
-    mov             R1, RZ;
-L_GEMM_fc:
-    ldg.e.f32       R2, [R2];
-    ldg.e.f32       R3, [R3];
-    ffma            R0, R2, R3, R0;
-    iadd3           R2, R2, 4, RZ;
-    iadd3           R3, R3, 4, RZ;
-    iadd3           R1, R1, 1, RZ;
-    isetp.lt.and    P0, PT, R1, 10, PT;
-    @P0 bra         L_GEMM_fc:;
-// END Linear (fc)
-// BEGIN ReLU (relu)
-    fmax            R4, R5, RZ;
-// END ReLU (relu)

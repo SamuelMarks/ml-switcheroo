@@ -48,8 +48,8 @@ def test_nvidia_sass_macros_conv2d_linear_bias_and_all_expanders() -> None:
   conv_nodes = expand_conv2d(_SassMacroAllocator(), "conv1", {"k": 3})
   assert [n.name for n in conv_nodes if isinstance(n, NvidiaSassLabel)] == ["L_KY_conv1", "L_KX_conv1"]
   conv_ops = [n.opcode for n in conv_nodes if isinstance(n, NvidiaSassInstruction)]
-  assert {"MOV", "IMAD", "IADD3", "LDG.E.F32", "FFMA", "ISETP.LT.AND", "BRA"} <= set(conv_ops)
-  assert conv_ops.count("LDG.E.F32") >= 2
+  assert {"MOV", "IMAD", "IADD3", "LDG.E", "FFMA", "ISETP.LT.AND", "BRA"} <= set(conv_ops)
+  assert conv_ops.count("LDG.E") >= 2
   branches = [n for n in conv_nodes if isinstance(n, NvidiaSassInstruction) and n.opcode == "BRA"]
   assert branches[0].predicate is not None
   assert branches[0].predicate.name == "P0"
@@ -65,7 +65,7 @@ def test_nvidia_sass_macros_conv2d_linear_bias_and_all_expanders() -> None:
   )
   assert [n.name for n in lin_bias if isinstance(n, NvidiaSassLabel)] == ["L_GEMM_fc1"]
   lin_bias_ops = [n.opcode for n in lin_bias if isinstance(n, NvidiaSassInstruction)]
-  assert {"LDG.E.F32", "FFMA", "IADD3", "FADD"} <= set(lin_bias_ops)
+  assert {"LDG.E", "FFMA", "IADD3", "FADD"} <= set(lin_bias_ops)
 
   lin_nobias_ops = [
     n.opcode

@@ -16,6 +16,7 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassImmediate,
   NvidiaSassInstruction,
   NvidiaSassLabel,
+  NvidiaSassLabelRef,
   NvidiaSassMemory,
   NvidiaSassModule,
   NvidiaSassNode,
@@ -41,6 +42,7 @@ from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.exceptions import SyntaxParseError
 
 TOKEN_REGEX: tuple[tuple[str, str], ...] = (
+  ("BLOCK_COMMENT", r"/\*[\s\S]*?\*/"),
   ("COMMENT", "//[^\x0a]*"),
   ("WS", "[\x20\x09\x0c\x0d\x0a]+"),
   ("HEX_NUMBER", r"-?0x[0-9a-fA-F]+"),
@@ -561,16 +563,16 @@ class NvidiaSassTransformer(
     """
     return self._parse_immediate(_tok_val(children[0]), leading=_get_trivia(children[0]))
 
-  def identifier(self, children: typing.Sequence[SassChild]) -> NvidiaSassLabel:
-    """Transform a branch/symbol identifier operand into ``NvidiaSassLabel``.
+  def identifier(self, children: typing.Sequence[SassChild]) -> NvidiaSassLabelRef:
+    """Transform a branch/symbol identifier operand into ``NvidiaSassLabelRef``.
 
     Args:
         children: Identifier token.
 
     Returns:
-        NvidiaSassLabel: Constructed label operand CST node.
+        NvidiaSassLabelRef: Constructed label reference operand CST node without trailing colon.
     """
-    return NvidiaSassLabel(name=_tok_val(children[0]), leading_trivia=_get_trivia(children[0]))
+    return NvidiaSassLabelRef(name=_tok_val(children[0]), leading_trivia=_get_trivia(children[0]))
 
 
 class NvidiaSassParser(IsaParser[NvidiaSassModule, NvidiaSassNode]):
@@ -629,6 +631,7 @@ __all__ = [
   "NvidiaSassImmediate",
   "NvidiaSassInstruction",
   "NvidiaSassLabel",
+  "NvidiaSassLabelRef",
   "NvidiaSassLexer",
   "NvidiaSassMemory",
   "NvidiaSassModule",

@@ -91,12 +91,12 @@ def test_unroll_inplace_ops_expr_node() -> None:
   pass_node = cst.Pass()
   assert unroll_inplace_ops(pass_node, ctx) is pass_node
 
-  # Expr with a method call
+  # Expr with an assignable method call promotes to cst.Assign (`x = x.relu()`)
   call_node = cst.Call(func=cst.Attribute(value=cst.Name("x"), attr=cst.Name("relu_")), args=[])
   expr_node = cst.Expr(value=call_node)
   result = unroll_inplace_ops(expr_node, ctx)
-  assert isinstance(result, cst.Expr)
-  assert cst.Module(body=[]).code_for_node(result.value) == "x.relu()"
+  assert isinstance(result, cst.Assign)
+  assert cst.Module(body=[cst.SimpleStatementLine(body=[result])]).code.strip() == "x = x.relu()"
 
   # Non-Attribute func fallback
   non_attr_call = cst.Call(func=cst.Name("relu_"), args=[cst.Arg(value=cst.Name("x")), cst.Arg(value=cst.Name("y"))])

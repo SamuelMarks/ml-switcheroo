@@ -158,11 +158,17 @@ def test_emitter_declarations_control_flow_and_expressions() -> None:
   assert "sw.call" in convert_code(_NL.join(["def apply_func(func, x):", "    return func(x)"]))
   assert "sw.call" in convert_code(_NL.join(["def chained(a):", "    return a().attr()"]))
   assert "sw.return" in convert_code(_NL.join(["def chained_attr(a):", "    return a().attr"]))
-  assert "%error" in convert_code(_NL.join(["def lam():", "    return lambda y: y"]))
+  lam_mlir = convert_code(_NL.join(["def lam():", "    return lambda y: y"]))
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in lam_mlir
+  assert "%untranslated0" in lam_mlir
 
   emitter = PythonToMlirEmitter()
-  assert emitter.convert(cst.parse_module(f"if True:{_NL}    pass")).body.operations == []
-  assert emitter.convert(cst.parse_module(f"while True:{_NL}    pass")).body.operations == []
+  if_ops = emitter.convert(cst.parse_module(f"if True:{_NL}    pass")).body.operations
+  assert len(if_ops) == 1
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in if_ops[0].to_text()
+  while_ops = emitter.convert(cst.parse_module(f"while True:{_NL}    pass")).body.operations
+  assert len(while_ops) == 1
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in while_ops[0].to_text()
   assert emitter._emit_statement(cst.SimpleStatementLine(body=[])) == []
   assert emitter._dispatch_small_stmt(cst.Pass()) == []
   assert emitter._flatten_attr(cst.Pass()) is None

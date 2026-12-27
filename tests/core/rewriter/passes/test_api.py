@@ -564,7 +564,7 @@ def test_normalize_arguments_types() -> None:
   op_details = {"std_args": [{"name": "a", "default": 1}, ("b", 2)]}
   call = cst.Call(func=cst.Name("func"))
   with patch.object(t, "_is_module_alias", return_value=False):
-    res = normalize_arguments(call, call, op_details, {}, "torch", t._is_module_alias)
+    res = normalize_arguments(call, call, op_details, {"inject_defaults": True}, "torch", t._is_module_alias)
   assert isinstance(res, list)
   assert len(res) == 1
   assert isinstance(res[0].value, cst.Integer)

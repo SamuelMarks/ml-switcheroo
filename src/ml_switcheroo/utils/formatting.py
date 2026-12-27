@@ -92,24 +92,48 @@ def escape_html(text: str | int | float | bool | None) -> str:
   return html.escape(str(text))
 
 
-def escape_latex(text: str | int | float | bool | None) -> str:
-  r"""Escape LaTeX content safely. Simple implementation.
+_MIDL_LATEX_ESCAPES: typing.Final[dict[str, str]] = {
+  "%": r"\%",
+  "&": r"\&",
+  "#": r"\#",
+  "$": r"\$",
+  "^": r"\textasciicircum{}",
+  "~": r"\textasciitilde{}",
+}
 
-  In actual LaTeX escaping, there are many characters (e.g. % $ # _ { } ~ ^ \\).
-  We will just do a basic one or pass through if it's considered safe in our DSL.
-  Let's escape only a few core ones if needed. For now, replace % with \\%.
+_STRICT_LATEX_ESCAPES: typing.Final[dict[str, str]] = {
+  "\\": r"\textbackslash{}",
+  "_": r"\_",
+  "%": r"\%",
+  "&": r"\&",
+  "#": r"\#",
+  "$": r"\$",
+  "{": r"\{",
+  "}": r"\}",
+  "^": r"\textasciicircum{}",
+  "~": r"\textasciitilde{}",
+}
+
+
+def escape_latex(text: str | int | float | bool | None, *, strict: bool = False) -> str:
+  r"""Escape LaTeX special characters safely for MIDL macro arguments or raw TikZ text.
+
+  When ``strict=False`` (MIDL macro arguments rendered with ``\detokenize``),
+  escapes TeX catcode hazards (``%``, ``&``, ``#``, ``$``, ``^``, ``~``) while
+  preserving ``_`` and brackets ``[_]``. When ``strict=True`` (raw TikZ/LaTeX
+  tabular text), escapes the full 10-character LaTeX special character set
+  (``\``, ``_``, ``%``, ``&``, ``#``, ``$``, ``{``, ``}``, ``^``, ``~``).
 
   Args:
       text: The raw text containing potential LaTeX special characters.
+      strict: Whether to escape ``\``, ``_``, ``{``, and ``}`` in addition to catcode hazards.
 
   Returns:
       The LaTeX-escaped string.
   """
-  # In actual LaTeX escaping, there are many characters (e.g. % $ # _ { } ~ ^ \).
-  # We will just do a basic one or pass through if it's considered safe in our DSL.
-  # Let's escape only a few core ones if needed. For now, replace % with \%.
+  table = _STRICT_LATEX_ESCAPES if strict else _MIDL_LATEX_ESCAPES
   text_str = str(text)
-  return text_str.replace("%", "\\%")
+  return "".join(table.get(ch, ch) for ch in text_str)
 
 
 MarkupNodeT = typing.TypeVar("MarkupNodeT")

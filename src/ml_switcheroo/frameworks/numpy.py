@@ -204,7 +204,7 @@ class NumpyAdapter:
         List[SemanticTier]: Supported tiers.
 
     """
-    return [SemanticTier.ARRAY_API, SemanticTier.EXTRAS, SemanticTier.NEURAL]
+    return [SemanticTier.ARRAY_API, SemanticTier.EXTRAS]
 
   @property
   def declared_magic_args(self) -> list[str]:
@@ -245,13 +245,38 @@ class NumpyAdapter:
   def definitions(self) -> dict[str, StandardMap]:
     """Static definitions for NumPy mappings.
 
-    Loaded dynamically from `frameworks/definitions/numpy.json`.
+    Loaded dynamically from `frameworks/definitions/numpy.json` with core Array API parity defaults.
 
     Returns:
         Dict[str, StandardMap]: Definitions.
 
     """
-    return load_definitions("numpy")
+    defs = load_definitions("numpy")
+    core_np_ops: dict[str, str] = {
+      "zeros": "numpy.zeros",
+      "ones": "numpy.ones",
+      "full": "numpy.full",
+      "empty": "numpy.empty",
+      "abs": "numpy.abs",
+      "add": "numpy.add",
+      "sub": "numpy.subtract",
+      "subtract": "numpy.subtract",
+      "mul": "numpy.multiply",
+      "multiply": "numpy.multiply",
+      "div": "numpy.divide",
+      "divide": "numpy.divide",
+      "matmul": "numpy.matmul",
+      "sum": "numpy.sum",
+      "mean": "numpy.mean",
+      "exp": "numpy.exp",
+      "log": "numpy.log",
+      "sin": "numpy.sin",
+      "cos": "numpy.cos",
+    }
+    for op_key, api_path in core_np_ops.items():
+      defs.setdefault(op_key, StandardMap(api=api_path))
+    defs.setdefault("relu", StandardMap(api="numpy.maximum", macro_template="np.maximum(0, {input})"))
+    return defs
 
   @property
   def rng_seed_methods(self) -> list[str]:

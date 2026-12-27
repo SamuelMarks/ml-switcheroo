@@ -65,12 +65,12 @@ def generate_bash_completion() -> str:
     f'    frameworks="{fws}"',
     "",
     '    case "$prev" in',
-    "        --source|--target|-s|-t)",
+    "        --source|--target|--source-flavour|--target-flavour|-s|-t)",
     '            COMPREPLY=( $(compgen -W "$frameworks" -- "$cur") )',
     "            return 0",
     "            ;;",
     "        --intermediate)",
-    '            COMPREPLY=( $(compgen -W "ir ml_switcheroo_ir mlir tikz" -- "$cur") )',
+    '            COMPREPLY=( $(compgen -W "ir ml_switcheroo_ir mlir python stablehlo" -- "$cur") )',
     "            return 0",
     "            ;;",
     "        completion)",
@@ -122,7 +122,15 @@ def generate_zsh_completion() -> str:
     "                    _arguments ",
     "                        '--source[Source framework]:framework:($frameworks)' ",
     "                        '--target[Target framework]:framework:($frameworks)' ",
-    "                        '--intermediate[Intermediate dialect]:dialect:(ir ml_switcheroo_ir mlir tikz)'",
+    "                        '--source-flavour[Source flavour]:framework:($frameworks)' ",
+    "                        '--target-flavour[Target flavour]:framework:($frameworks)' ",
+    "                        '--intermediate[Intermediate dialect]:dialect:(ir ml_switcheroo_ir mlir python stablehlo)'",
+    "                    ;;",
+    "                gen-weight-script)",
+    "                    _arguments ",
+    "                        '--source[Source framework]:framework:($frameworks)' ",
+    "                        '--target[Target framework]:framework:($frameworks)' ",
+    "                        '--out[Output script path]:file:_files'",
     "                    ;;",
     "                completion)",
     "                    _values 'shell' bash zsh fish",
@@ -157,6 +165,9 @@ def generate_fish_completion() -> str:
     lines.append(f"complete -c ml_switcheroo -l source -a '{fw}' -d '{fw} framework'")
     lines.append(f"complete -c ml_switcheroo -l target -a '{fw}' -d '{fw} framework'")
 
+  lines.append(
+    "complete -c ml_switcheroo -n '__fish_seen_subcommand_from gen-weight-script' -l out -r -d 'Output script path'"
+  )
   lines.append("complete -c ml_switcheroo -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'")
   lines.append("")
   return chr(10).join(lines)

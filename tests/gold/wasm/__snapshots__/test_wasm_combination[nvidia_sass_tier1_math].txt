@@ -1,12 +1,33 @@
 --- Forward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
-    v_abs_f32       v0;
-    v_add_f32       v1, v0;
+.amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.text
+.globl switcheroo_kernel
+switcheroo_kernel:
+    v_abs_f32       v0
+    v_add_f32       v1, v0
 ; BEGIN Reduction (mean)
-    v_mov_b32       v2, v3;
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'Reduction (mean)' -> target 'rdna'
+; Reason: Parallel axis reduction requires wave32 DPP butterfly reductions and LDS cross-wave aggregation.
+; Hint: Use row_shr / wave_shr DPP modifiers followed by LDS reduction and s_waitcnt lgkmcnt(0).
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; END Reduction (mean)
+    s_endpgm
+.amdhsa_kernel switcheroo_kernel
+    .amdhsa_next_free_vgpr 4
+    .amdhsa_next_free_sgpr 4
+.end_amdhsa_kernel
 
 --- Backward ---
-    fabs            R0;
-    fadd            R1, R0;
+// NVIDIA_SASS Code Generation (Arch: sm_80)
+.headerflags @"EF_CUDA_SM80"
+    FABS            R8;
+    FADD            R9, R8;
 // Unmapped Op: Reduction (mean)
+// <SWITCHEROO_FAILED_TO_TRANS>
+// Untranslated construct: 'Reduction (mean)' -> target 'nvidia_sass'
+// Reason: Operation 'Reduction' has no grounded hardware ISA lowering for 'nvidia_sass'.
+// Hint: Implement an explicit 'nvidia_sass' kernel loop or lower 'Reduction' into scalar/vector ALU ops.
+// </SWITCHEROO_FAILED_TO_TRANS>
+    EXIT;

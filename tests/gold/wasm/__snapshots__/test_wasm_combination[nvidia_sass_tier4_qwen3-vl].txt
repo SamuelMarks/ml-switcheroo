@@ -1,43 +1,86 @@
 --- Forward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
+.amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.text
+.globl switcheroo_kernel
+switcheroo_kernel:
 ; BEGIN Reshape (reshape)
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'Reshape (reshape)' -> target 'rdna'
+; Reason: Reshape requires contiguous layout verification or strided index remapping across wavefront lanes.
+; Hint: Fold the target shape strides into downstream v[lo:hi] global address calculations.
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; END Reshape (reshape)
 ; BEGIN Conv3d (proj)
-BB_proj_1:
-    v_fmac_f32      v0, v1, v1;
-    s_cbranch_vccnz BB_proj_1;
+    v_mov_b32       v1, 0
+    v_mov_b32       v6, v0
+    s_mov_b32       s2, 0
+L_KZ_proj:
+    s_mov_b32       s3, 0
+L_KY_proj:
+    s_mov_b32       s4, 0
+L_KX_proj:
+    s_mul_i32       s5, s2, 64
+    s_mul_i32       s6, s3, 32
+    s_lshl_b32      s7, s4, 2
+    s_add_u32       s6, s5, s6
+    s_add_u32       s7, s6, s7
+    v_mov_b32       v2, s7
+    v_add_u32       v10, v6, v2
+    v_add_u32       v12, v8, v2
+    global_load_dword v3, v[10:11], off
+    global_load_dword v4, v[12:13], off
+    s_waitcnt       vmcnt(0)
+    v_fmac_f32      v1, v3, v4
+    s_add_i32       s4, s4, 1
+    s_cmp_lt_i32    s4, 14
+    s_cbranch_scc1  L_KX_proj
+    s_add_i32       s3, s3, 1
+    s_cmp_lt_i32    s3, 14
+    s_cbranch_scc1  L_KY_proj
+    s_add_i32       s2, s2, 1
+    s_cmp_lt_i32    s2, 14
+    s_cbranch_scc1  L_KZ_proj
 ; END Conv3d (proj)
+    s_endpgm
+.amdhsa_kernel switcheroo_kernel
+    .amdhsa_next_free_vgpr 14
+    .amdhsa_next_free_sgpr 8
+.end_amdhsa_kernel
 
 --- Backward ---
+// NVIDIA_SASS Code Generation (Arch: sm_80)
+.headerflags @"EF_CUDA_SM80"
 // BEGIN Reshape (reshape)
-    mov             R0, R2;
+    MOV             R8, R0;
 // END Reshape (reshape)
 // BEGIN Conv3d (proj)
-    mov             R1, RZ;
-    mov             R2, RZ;
+    MOV             R9, RZ;
+    MOV             R10, RZ;
 L_KZ_proj:
-    mov             R3, RZ;
+    MOV             R11, RZ;
 L_KY_proj:
-    mov             R4, RZ;
+    MOV             R12, RZ;
 L_KX_proj:
 // Calc Address & Load Image Pixel
-    imad            R7, R2, 64, R3;
-    imad            R7, R3, 32, R7;
-    iadd3           R7, R7, R4, RZ;
-    ldg.e.f32       R5, [R7];
+    IMAD            R15, R10, 64, R8;
+    IMAD            R15, R11, 32, R15;
+    IMAD            R15, R12, 4, R15;
+    LDG.E           R13, [R15];
 // Calc Address & Load Weight
-    imad            R7, R2, 32, R4;
-    imad            R7, R3, 16, R7;
-    iadd3           R7, R7, R4, RZ;
-    ldg.e.f32       R6, [R7];
-    ffma            R1, R5, R6, R1;
-    iadd3           R4, R4, 1, RZ;
-    isetp.lt.and    P0, PT, R4, 3, PT;
-    @P0 bra         L_KX_proj:;
-    iadd3           R3, R3, 1, RZ;
-    isetp.lt.and    P0, PT, R3, 3, PT;
-    @P0 bra         L_KY_proj:;
-    iadd3           R2, R2, 1, RZ;
-    isetp.lt.and    P0, PT, R2, 3, PT;
-    @P0 bra         L_KZ_proj:;
+    IMAD            R15, R10, 784, R4;
+    IMAD            R15, R11, 56, R15;
+    IMAD            R15, R12, 4, R15;
+    LDG.E           R14, [R15];
+    FFMA            R9, R13, R14, R9;
+    IADD3           R12, R12, 1, RZ;
+    ISETP.LT.AND    P0, PT, R12, 14, PT;
+    @P0 BRA         L_KX_proj;
+    IADD3           R11, R11, 1, RZ;
+    ISETP.LT.AND    P0, PT, R11, 14, PT;
+    @P0 BRA         L_KY_proj;
+    IADD3           R10, R10, 1, RZ;
+    ISETP.LT.AND    P0, PT, R10, 14, PT;
+    @P0 BRA         L_KZ_proj;
 // END Conv3d (proj)
+    EXIT;

@@ -53,7 +53,7 @@ class MockBridgeSemantics(SemanticsManager):
       return {"api": f"Macro.{abstract_id}"}
     if target_fw == "rdna":
       return {"api": f"; Macro.{abstract_id}"}
-    if target_fw == "jax":
+    if target_fw in ("jax", "flax_nnx"):
       if abstract_id == "Conv2d":
         return {"api": "flax.nnx.Conv"}
       return {"api": f"jnp.{abstract_id.lower()}"}
@@ -118,11 +118,18 @@ def test_hardware_to_jax_lifting(hw_source: str) -> None:
     sass_statements = NvidiaSassParser(asm).parse().statements
     lifted_graph = NvidiaSassLifter().lift(sass_statements)
 
-  py_code = PythonBackend(
+  py_jax_core = PythonBackend(
     framework="jax",
     semantics=semantics,
   ).compile(lifted_graph)
-  parsed = ast.parse(py_code)
+  assert "nnx.Rngs" not in py_jax_core
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in py_jax_core
+
+  py_flax_nnx = PythonBackend(
+    framework="flax_nnx",
+    semantics=semantics,
+  ).compile(lifted_graph)
+  parsed = ast.parse(py_flax_nnx)
   assert any(isinstance(node, ast.ClassDef) for node in parsed.body)
-  assert "def __call__(self, x):" in py_code
-  assert "nnx.Rngs" in py_code
+  assert "def __call__(self, x):" in py_flax_nnx
+  assert "nnx.Rngs" in py_flax_nnx

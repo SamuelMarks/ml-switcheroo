@@ -136,7 +136,7 @@ stablehlo.broken_syntax ( ) [ ]
   assert isinstance(lpo_variants, dict)
   lpo_shlo = lpo_variants["stablehlo"]
   assert isinstance(lpo_shlo, dict)
-  assert lpo_shlo["api"] == "stablehlo.logplusone"
+  assert lpo_shlo["api"] == "stablehlo.log_plus_one"
 
   assert "BrokenSyntax" in res
   assert res["BrokenSyntax"]["std_args"] == ["input"]  # Fallback

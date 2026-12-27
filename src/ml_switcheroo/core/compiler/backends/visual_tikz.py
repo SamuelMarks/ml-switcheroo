@@ -23,6 +23,7 @@ from ml_switcheroo.core.tikz.nodes import (
   TikzTextNode,
   TriviaNode,
 )
+from ml_switcheroo.utils.formatting import escape_latex
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
@@ -89,7 +90,7 @@ class TikzBackend(CompilerBackend):
     return root.to_text()
 
   def _sanitize(self, text: str) -> str:
-    """Escape special LaTeX characters in a given string.
+    r"""Escape all special LaTeX characters (``\ _ % & # $ { } ^ ~``) in ``text``.
 
     Args:
         text: The raw string to be sanitized.
@@ -97,7 +98,7 @@ class TikzBackend(CompilerBackend):
     Returns:
         str: The sanitized string with special characters properly escaped.
     """
-    return str(text).replace("_", chr(92) + "_")
+    return escape_latex(str(text), strict=True)
 
   def _calculate_layout(self, graph: LogicalGraph) -> dict[str, tuple[float, float]]:
     """Determine X, Y coordinates for nodes based on topological rank.
@@ -200,7 +201,7 @@ class TikzBackend(CompilerBackend):
       if k in _INTERNAL_TRIVIA_KEYS:
         continue
       clean_k = self._sanitize(k)
-      clean_v = self._sanitize(str(v)[:20])
+      clean_v = self._sanitize(str(v))
       rows.append([f"{clean_k}: {clean_v}"])
 
     content_table = TikzTable(rows=rows, align="c")

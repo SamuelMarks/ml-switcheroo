@@ -935,4 +935,4 @@ def test_compiler_typeclasses_and_bridge_100pct_branches(monkeypatch: pytest.Mon
     mon_err = run_unit_compile_m(adapter.compile_proven_monadic(proven))
     assert isinstance(mon_err.outcome, Err)
     assert isinstance(mon_err.outcome.error, IrDomainFault)
-    assert "// ml-switcheroo-compiler webgpu Kernel" in cb_mod.compile_proven_graph_with_backend(proven, "webgpu")
+    assert "// <SWITCHEROO_FAILED_TO_TRANS>" in cb_mod.compile_proven_graph_with_backend(proven, "webgpu")

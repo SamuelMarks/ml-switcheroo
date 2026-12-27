@@ -7,7 +7,6 @@ without hardcoded target framework strings.
 
 import libcst as cst
 
-from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.plugins.utils import (
   create_dotted_name,
@@ -117,7 +116,11 @@ def transform_mlx_optimizer_step(
   new_call = cst.Call(func=new_func, args=args)
 
   reason = "Functional optimizers require explicit `update(model, grads)`. Variables inferred placeholders."
-  return EscapeHatch.mark_failure(new_call, reason)
+  ctx.report_failure(
+    reason,
+    hint="Use `optimizer.update(model, grads)` with explicit `loss, grads = nn.value_and_grad(model, loss_fn)(...)`.",
+  )
+  return new_call
 
 
 @register_hook("mlx_zero_grad")

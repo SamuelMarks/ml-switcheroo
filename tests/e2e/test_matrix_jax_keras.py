@@ -58,5 +58,5 @@ def ops_fn(x, y):
   parsed = ast.parse(converted)
   assert parsed is not None
   assert "def ops_fn(x, y):" in converted
-  assert "keras.ops.abs" in converted
+  assert "ops.abs" in converted
   assert "jnp." not in converted

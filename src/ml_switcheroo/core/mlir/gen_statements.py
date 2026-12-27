@@ -241,6 +241,11 @@ class MlirStatementGenerator:
               annotation = cst.Annotation(annotation=self.helpers.create_dotted_name(inner))
           params.append(cst.Param(name=cst.Name(py_name), annotation=annotation))
 
+        if not block0.arguments and op.operands:
+          for op_arg in op.operands:
+            py_name = self.host.ctx.register(op_arg.name, hint=op_arg.name)
+            params.append(cst.Param(name=cst.Name(py_name)))
+
         body_stmts = self.host._convert_block(block0)
 
       if not body_stmts:

@@ -10,6 +10,7 @@ import types
 import typing
 
 import libcst as cst
+from ml_switcheroo_ir import AttributeValue
 from pydantic import JsonValue
 
 from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
@@ -73,6 +74,28 @@ class IrJsonParser:
     return PartitionSpec(axes=tuple(axes))
 
   @classmethod
+  def _coerce_json_attr(cls, val: JsonValue) -> AttributeValue:
+    """Coerce a parsed JSON attribute value into a typed ``AttributeValue``.
+
+    Args:
+        val: Raw ``JsonValue`` extracted from node ``attributes`` / ``metadata``.
+
+    Returns:
+        Typed ``AttributeValue`` preserving booleans, integers, floats, strings, and homogeneous/scalar lists.
+    """
+    if isinstance(val, (bool, int, float, str)):
+      return val
+    if isinstance(val, list):
+      if all(isinstance(x, bool) for x in val):
+        return [bool(x) for x in val]
+      if all(isinstance(x, int) and not isinstance(x, bool) for x in val):
+        return [int(x) for x in val if isinstance(x, int)]
+      if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in val):
+        return [float(x) for x in val if isinstance(x, (int, float))]
+      return [str(x) for x in val]
+    return json.dumps(val, sort_keys=True) if isinstance(val, dict) else str(val)
+
+  @classmethod
   def _parse_node_entry(cls, node_data: JsonValue) -> tuple[LogicalNode, list[LogicalEdge]]:
     """Deserialize a single JSON node entry and its implicit ``inputs`` edges.
 
@@ -96,45 +119,66 @@ class IrJsonParser:
     if not kind or not isinstance(kind, str):
       raise IrParseError(f"Node '{node_id}' is missing mandatory 'kind' string field.")
 
-    raw_meta = node_data.get("metadata") or node_data.get("attributes", {})
-    meta_dict = {str(k): str(v) for k, v in raw_meta.items()} if isinstance(raw_meta, dict) else {}
+    raw_meta = node_data["attributes"] if isinstance(node_data.get("attributes"), dict) else node_data.get("metadata", {})
+    meta_dict: dict[str, AttributeValue] = (
+      {str(k): cls._coerce_json_attr(v) for k, v in raw_meta.items()} if isinstance(raw_meta, dict) else {}
+    )
     domain = str(node_data["domain"]) if "domain" in node_data else "ai.onnx"
     raw_version = node_data.get("version")
     version = int(raw_version) if isinstance(raw_version, (int, float, str)) else 1
 
+    raw_inputs = node_data.get("inputs")
+    ordered_inputs: list[str] = (
+      [inp_id for inp_id in raw_inputs if isinstance(inp_id, str)] if isinstance(raw_inputs, list) else []
+    )
     node = LogicalNode(
       id=node_id,
       op_type=kind,
+      inputs=list(ordered_inputs),
       attributes=meta_dict,
       sharding=cls._parse_sharding(node_data.get("sharding")),
       domain=domain,
       version=version,
     )
 
-    raw_inputs = node_data.get("inputs")
-    implicit_edges = (
-      [LogicalEdge(source=inp_id, target=node_id) for inp_id in raw_inputs if isinstance(inp_id, str)]
-      if isinstance(raw_inputs, list)
-      else []
-    )
+    implicit_edges = [
+      LogicalEdge(source=inp_id, target=node_id, target_idx=idx) for idx, inp_id in enumerate(ordered_inputs)
+    ]
     return node, implicit_edges
 
   @staticmethod
   def _merge_explicit_edges(edges: list[LogicalEdge], raw_edges: JsonValue) -> None:
-    """Append deduplicated explicit ``edges`` JSON entries into ``edges``.
+    """Append deduplicated explicit ``edges`` JSON entries into ``edges`` preserving ``target_idx``.
 
     Args:
         edges: Mutable list of ``LogicalEdge`` instances seeded from implicit ``inputs``.
         raw_edges: Raw ``edges`` JSON value from the root payload.
     """
-    existing_edges: set[tuple[str, str]] = {(e.source, e.target) for e in edges}
+    existing_pairs: set[tuple[str, str]] = {(e.source, e.target) for e in edges}
+    existing_triples: set[tuple[str, str, int]] = {(e.source, e.target, e.target_idx) for e in edges}
+    next_slot_by_target: dict[str, int] = {}
+    for existing in edges:
+      next_slot_by_target[existing.target] = max(
+        next_slot_by_target.get(existing.target, 0),
+        existing.target_idx + 1,
+      )
+
     edges_seq = raw_edges if isinstance(raw_edges, list) else []
     for edge_data in edges_seq:
       if isinstance(edge_data, dict) and "source" in edge_data and "target" in edge_data:
-        pair = (str(edge_data["source"]), str(edge_data["target"]))
-        if pair not in existing_edges:
-          edges.append(LogicalEdge(source=pair[0], target=pair[1]))
-          existing_edges.add(pair)
+        src = str(edge_data["source"])
+        tgt = str(edge_data["target"])
+        raw_tidx = edge_data.get("target_idx")
+        has_explicit_tidx = isinstance(raw_tidx, int) and not isinstance(raw_tidx, bool)
+        if not has_explicit_tidx and (src, tgt) in existing_pairs:
+          continue
+        tidx = int(raw_tidx) if has_explicit_tidx and isinstance(raw_tidx, int) else next_slot_by_target.get(tgt, 0)
+        triple = (src, tgt, tidx)
+        if triple not in existing_triples:
+          edges.append(LogicalEdge(source=src, target=tgt, target_idx=tidx))
+          existing_triples.add(triple)
+          existing_pairs.add((src, tgt))
+          next_slot_by_target[tgt] = max(next_slot_by_target.get(tgt, 0), tidx + 1)
 
   def parse(self, json_str: str) -> LogicalGraph:
     """Parse a JSON string into a LogicalGraph instance.
@@ -175,6 +219,13 @@ class IrJsonParser:
       edges.extend(implicit_edges)
 
     self._merge_explicit_edges(edges, data.get("edges", []))
+    edges = [
+      edge
+      for _, edge in sorted(
+        enumerate(edges),
+        key=lambda pair: (pair[1].target, pair[1].target_idx, pair[0]),
+      )
+    ]
 
     mesh: LogicalMesh | None = None
     raw_mesh = data.get("mesh")
@@ -435,11 +486,20 @@ class IrLifter:
         raise IrParseError(f"Dangling edge target '{edge.target}' not found in graph.")
       valid_edges.append(edge)
 
-    for node in graph.nodes.values():
-      node.inputs = []
-    for edge in valid_edges:
-      if edge.source not in graph.nodes[edge.target].inputs:
-        graph.nodes[edge.target].inputs.append(edge.source)
+    grouped_by_target: dict[str, list[tuple[int, int, str]]] = {nid: [] for nid in node_ids}
+    for edge_idx, edge in enumerate(valid_edges):
+      grouped_by_target[edge.target].append((edge.target_idx, edge_idx, edge.source))
+
+    for target_id, node in graph.nodes.items():
+      ordered_srcs: list[str] = []
+      seen_slots: set[tuple[str, int]] = set()
+      has_distinct_slots = any(tidx != 0 for tidx, _, _ in grouped_by_target.get(target_id, []))
+      for tidx, _, src in sorted(grouped_by_target.get(target_id, [])):
+        dedup_key = (src, tidx) if has_distinct_slots else (src, 0)
+        if dedup_key not in seen_slots:
+          ordered_srcs.append(src)
+          seen_slots.add(dedup_key)
+      node.inputs = ordered_srcs
 
     sorted_nodes = topological_sort(graph)
     graph.nodes.clear()

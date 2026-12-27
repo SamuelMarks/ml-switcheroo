@@ -46,7 +46,7 @@ def test_wasm_backend_compile() -> None:
 
 
 def test_wasm_backend_sub_and_custom() -> None:
-  """Verify WasmBackend emits f32.sub and custom function call instructions."""
+  """Verify WasmBackend emits f32.sub and structured WAT escape-hatch comments on unmapped ops."""
   nodes = {
     "n1": LogicalNode(id="n1", op_type="Sub"),
     "n2": LogicalNode(id="n2", op_type="MyCustomOp"),
@@ -58,7 +58,10 @@ def test_wasm_backend_sub_and_custom() -> None:
   wat = backend.compile(graph)
 
   assert "f32.sub" in wat
-  assert "call $MyCustomOp" in wat
+  assert ";; <SWITCHEROO_FAILED_TO_TRANS>" in wat
+  assert "MyCustomOp" in wat
+  assert "unreachable" in wat
+  assert "call $MyCustomOp" not in wat
   assert "(func $Model" in wat
 
 

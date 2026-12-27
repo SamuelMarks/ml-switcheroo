@@ -50,9 +50,11 @@ def test_stablehlo_backend() -> None:
   )
 
   code = backend.compile(graph)
-  assert "stablehlo.constant" in code
-  assert "return" in code
+  assert "func.func @main(%in1: tensor<f32>)" in code
+  assert "dense<0.0>" not in code
+  assert "return %known1" in code
   assert "stablehlo.custom_call" in code
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in code
   assert "call_target_name" in code
   assert "stablehlo.add" in code
 

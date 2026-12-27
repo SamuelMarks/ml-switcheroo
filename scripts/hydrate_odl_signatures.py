@@ -55,6 +55,8 @@ def clean_variant_args(
       continue
     if isinstance(fw_name, str) and "," in fw_name:
       continue
+    if valid_target_names and isinstance(fw_name, str) and fw_name not in valid_target_names:
+      continue
     cleaned[std_name] = fw_name
   return cleaned
 

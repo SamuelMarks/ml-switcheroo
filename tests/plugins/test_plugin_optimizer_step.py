@@ -66,16 +66,14 @@ def test_transform_optimizer_step() -> None:
 
 
 def test_strip_zero_grad() -> None:
-  """Verify `ensure_type` returns `0` for strip zero grad."""
+  """Verify `strip_zero_grad` returns `cst.Name('None')` instead of callable `None()`."""
   ctx: MagicMock = MagicMock(spec=HookContext)
 
   call_node: cst.Call = _parse_call("optimizer.zero_grad()")
 
   transformed = strip_zero_grad(call_node, ctx)
-  assert isinstance(transformed, cst.Call)
-  assert isinstance(transformed.func, cst.Name)
-  assert transformed.func.value == "None"
-  assert len(transformed.args) == 0
+  assert isinstance(transformed, cst.Name)
+  assert transformed.value == "None"
 
 
 def test_get_func_name() -> None:

@@ -65,6 +65,9 @@ class NvidiaSassBackend(CompilerBackend):
   def compile_proven(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Compile ``ProvenGraph[AcyclicSortedPhase]`` to NVIDIA_SASS Assembly string.
 
+    Emits a structured ``.headerflags`` kernel prologue and ``EXIT;`` terminator
+    whenever ``proven.ordered_nodes`` is non-empty.
+
     Args:
         proven: Phantom-typed acyclic graph proof witness.
 
@@ -72,7 +75,12 @@ class NvidiaSassBackend(CompilerBackend):
         str: The fully generated NVIDIA_SASS assembly code representing the input graph.
     """
     sass_nodes = self.synthesizer.from_proven_graph(proven)
-    return self.emitter.emit(sass_nodes)
+    body = self.emitter.emit(sass_nodes)
+    if not proven.ordered_nodes:
+      return body
+    header = '// NVIDIA_SASS Code Generation (Arch: sm_80)\n.headerflags @"EF_CUDA_SM80"\n'
+    epilogue = "    EXIT;\n" if not body.rstrip().endswith("EXIT;") else ""
+    return header + body + epilogue
 
   def validate_instruction(
     self,

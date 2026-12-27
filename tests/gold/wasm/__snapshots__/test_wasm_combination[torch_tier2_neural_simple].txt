@@ -8,7 +8,7 @@ class Net(nnx.Module):
 
     def __call__(self, x):
         x = self.fc(x)
-        return nnx.relu(x, inplace=False)
+        return nnx.relu(x)
 
 --- Backward ---
 import torch.nn.functional as F
@@ -22,4 +22,4 @@ class Net(nn.Module):
 
     def forward(self, x):
         x = self.fc(x)
-        return F.relu(x, inplace=False)
+        return F.relu(x)

@@ -42,9 +42,16 @@ from ml_switcheroo.core.compiler.ir import (
   SchemaValidationBatchError,
   Valid,
   Validation,
+  format_ir_domain_error,
   rehydrate_compiler_subgraphs,
 )
 from ml_switcheroo.core.compiler.proven_pipeline import validate_graph_schema
+from ml_switcheroo.core.escape_hatch import (
+  DIALECT_COMMENT_SYNTAX,
+  EscapeHatch,
+  EscapeHatchNotice,
+  LineCommentSyntax,
+)
 from ml_switcheroo.core.monad import CompileM
 from ml_switcheroo.core.tensor_core import (
   ON_DEVICE_CORE_EAGER_DICT,
@@ -304,33 +311,54 @@ def compile_proven_graph_result(
   return witness_res.value.emit_result()
 
 
-def _render_deterministic_fallback_kernel(
+_PYTHON_COMMENT_BRIDGED_TARGETS: frozenset[str] = frozenset(
+  {
+    "pure_python",
+    "cupy",
+    "dask",
+    "numba",
+    "dpnp",
+    "sparse",
+    "sparse_coo",
+    "awkward",
+    "pyarrow_compute",
+  }
+)
+
+
+def _render_compiler_escape_hatch(
   graph_name: str,
   reg_key: CompilerBackendKey,
   target: FrameworkId | str,
+  reason: str,
 ) -> str:
-  """Render deterministic WAT or WGSL fallback kernel when live emission fails.
+  """Render an honest dialect-comment `<SWITCHEROO_FAILED_TO_TRANS>` block when compiler emission fails.
 
   Args:
       graph_name: Logical graph name.
       reg_key: Resolved `CompilerBackendKey`.
-      target: Original target identifier.
+      target: Requested target identifier.
+      reason: Formatted `CompilerDomainError` or `IrDomainError` diagnostic message.
 
   Returns:
-      Deterministic WAT or WGSL kernel string.
+      Target-dialect comment block marking untranslated compilation failure.
   """
+  clean_target = str(target).strip().lower()
   if str(reg_key) in ("edge_wasm", "edge_wasm_simd"):
-    return f"""(module
-  ;; ml-switcheroo-compiler WASM SIMD Kernel ({graph_name})
-  (func (export "forward_pass") (param i32) (result f32) (f32.const 1.0))
-)"""
-  return f"""// ml-switcheroo-compiler {target} Kernel ({graph_name})
-@group(0) @binding(0) var<storage, read> input_0: array<f32>;
-@group(0) @binding(1) var<storage, read_write> output_0: array<f32>;
-@compute @workgroup_size(64)
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
-  output_0[gid.x] = input_0[gid.x];
-}}"""
+    syntax = DIALECT_COMMENT_SYNTAX["wat"]
+  elif clean_target in _PYTHON_COMMENT_BRIDGED_TARGETS:
+    syntax = DIALECT_COMMENT_SYNTAX["python"]
+  else:
+    syntax = LineCommentSyntax("//")
+
+  clean_reason = " ".join(part.strip() for part in reason.splitlines() if part.strip()) or "Compiler emission failed."
+  notice = EscapeHatchNotice(
+    source_construct=f"LogicalGraph({graph_name})",
+    target_dialect=str(target),
+    reason=clean_reason,
+    hint=f"Implement or register lowering for all operations in '{graph_name}' on backend '{reg_key}'.",
+  )
+  return EscapeHatch.render_dialect_block(notice, syntax)
 
 
 def compile_proven_graph_with_backend(
@@ -344,15 +372,19 @@ def compile_proven_graph_with_backend(
       target: Target backend identifier (defaults to web-native ``'webgpu'``).
 
   Returns:
-      Generated target code or deterministic shader/kernel fallback string.
+      Generated target code or honest dialect escape-hatch diagnostic block on failure.
   """
   schema_out = validate_graph_schema(proven)
   if isinstance(schema_out, Valid):
     res = compile_proven_graph_result(schema_out.value, target=target, offline_ir_mode=True)
     if isinstance(res, Ok):
       return res.value
+    err_reason = str(res.error)
+  else:
+    err_reason = format_ir_domain_error(SchemaValidationBatchError(diagnostics=schema_out.errors))
+
   reg_key = resolve_compiler_registry_key(target)
-  return _render_deterministic_fallback_kernel(proven.frozen_graph.name or "graph", reg_key, target)
+  return _render_compiler_escape_hatch(proven.frozen_graph.name or "graph", reg_key, target, err_reason)
 
 
 def compile_logical_graph_with_backend(

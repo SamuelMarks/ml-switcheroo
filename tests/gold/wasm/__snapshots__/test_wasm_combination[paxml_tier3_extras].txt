@@ -3,10 +3,15 @@ import praxis.layers as pl
 from praxis import pax_fiddle
 
 def get_model_config():
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: Cannot map neural network abstraction 'praxis.layers.Linear' directly to pure math backend 'numpy'. Use a framework like Flax or Keras.
+    # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'numpy' functions instead of stateful 'praxis.layers.Linear'.
     # Tier 3: HParams Configuration
     # Praxis often relies on fiddle/HParams for configuration
 
     p = pax_fiddle.Config(pl.Linear, name="my_linear")
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
     p.input_dims = 64
     p.output_dims = 10
 
@@ -17,10 +22,15 @@ import praxis.layers as pl
 from praxis import pax_fiddle
 
 def get_model_config():
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: Cannot map neural network abstraction 'praxis.layers.Linear' directly to pure math backend 'numpy'. Use a framework like Flax or Keras.
+    # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'numpy' functions instead of stateful 'praxis.layers.Linear'.
     # Tier 3: HParams Configuration
     # Praxis often relies on fiddle/HParams for configuration
 
     p = pax_fiddle.Config(pl.Linear, name="my_linear")
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
     p.input_dims = 64
     p.output_dims = 10
 

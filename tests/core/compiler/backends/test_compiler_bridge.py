@@ -87,21 +87,34 @@ def test_compile_logical_graph_with_backend_live_and_fallback(monkeypatch: pytes
       """
       return _StubGen
 
+  from ml_switcheroo.core.compiler.backend import coerce_to_acyclic_proven
+
+  _ = coerce_to_acyclic_proven(g)
   monkeypatch.setattr(stub_reg_mod, "BackendRegistry", _StubBackendRegistry, raising=False)
-  with mock.patch("importlib.import_module", return_value=stub_reg_mod):
+  with mock.patch(
+    "ml_switcheroo.core.compiler.backends.compiler_bridge.importlib.import_module", return_value=stub_reg_mod
+  ):
     for target in ("webgpu", "wasm_simd", "webgl", "cuda", "metal", "rocm", "llvm_cpp", "pure_python"):
       code = compile_logical_graph_with_backend(g, target=target)
       assert isinstance(code, str)
       assert len(code) > 0
 
-  # Test fallback when BackendRegistry import fails
-  with mock.patch("importlib.import_module", side_effect=ImportError("no compiler")):
+  # Test escape-hatch emission when BackendRegistry import fails
+  with mock.patch(
+    "ml_switcheroo.core.compiler.backends.compiler_bridge.importlib.import_module",
+    side_effect=ImportError("no compiler"),
+  ):
     wasm_fallback = compile_logical_graph_with_backend(g, target="wasm_simd")
-    assert "(module" in wasm_fallback
-    assert "forward_pass" in wasm_fallback
+    assert ";; <SWITCHEROO_FAILED_TO_TRANS>" in wasm_fallback
+    assert "no compiler" in wasm_fallback
 
     wgsl_fallback = compile_logical_graph_with_backend(g, target="webgpu")
-    assert "@compute @workgroup_size(64)" in wgsl_fallback
+    assert "// <SWITCHEROO_FAILED_TO_TRANS>" in wgsl_fallback
+    assert "no compiler" in wgsl_fallback
+
+    py_fallback = compile_logical_graph_with_backend(g, target="pure_python")
+    assert "# <SWITCHEROO_FAILED_TO_TRANS>" in py_fallback
+    assert "no compiler" in py_fallback
 
 
 def test_compiler_graph_backend_adapter_and_registry() -> None:

@@ -153,8 +153,8 @@ class FlaxNNXAdapter(JAXStackMixin):
 
     """
     return {
-      "flax.linen": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="nn"),
       "flax.nnx": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="nnx"),
+      "flax.linen": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="nn"),
     }
 
   @property
@@ -187,11 +187,16 @@ class FlaxNNXAdapter(JAXStackMixin):
     return textwrap.dedent(
       """
             def _make_flax_rngs(seed):
-                "Attempts to create a Flax NNX Rngs object."
+                "Creates a Flax NNX Rngs object or skips/raises when Flax is unavailable."
                 try:
                     return nnx.Rngs(seed)
-                except (ImportError, AttributeError):
-                    return "mock_flax_rngs"
+                except (ImportError, AttributeError, NameError) as exc:
+                    try:
+                        import pytest
+                        pytest.skip(f"Flax NNX Rngs unavailable: {exc}")
+                    except ImportError:
+                        pass
+                    raise RuntimeError(f"Flax NNX Rngs unavailable: {exc}") from exc
         """
     ).strip()
 

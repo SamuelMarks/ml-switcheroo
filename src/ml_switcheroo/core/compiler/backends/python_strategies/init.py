@@ -8,6 +8,7 @@ import pydantic
 from ml_switcheroo_ir import AttributeValue
 
 from ml_switcheroo.core.compiler.ir import LogicalNode
+from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.core.runtime_models import RuntimeTraceReport
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
@@ -165,9 +166,12 @@ def is_stateful_layer(node: LogicalNode) -> bool:
       True if the node represents a stateful layer requiring initialization, False otherwise.
   """
   op_type: str = str(node.op_type)
-  if op_type in ["Input", "Output"]:
+  if op_type in ("Input", "Output") or op_type.startswith("func_"):
     return False
-  return not ("." in op_type and not op_type.startswith("nn."))
+  if "." in op_type and not op_type.startswith("nn."):
+    return False
+  leaf = op_type.split(".")[-1]
+  return bool(leaf and leaf[0].isupper())
 
 
 def _extract_inferred_dim(
@@ -190,6 +194,55 @@ def _extract_inferred_dim(
     if isinstance(last_dim, int):
       return last_dim
   return None
+
+
+def _remap_layer_init_attrs(
+  raw_attrs: dict[str, AttributeValue],
+  arg_map: typing.Mapping[str, str | None],
+  std_arg_names: list[str],
+) -> dict[str, AttributeValue]:
+  """Remap ``LogicalNode`` initialization attributes through a target ODL ``args`` mapping.
+
+  Drops parameters mapped to ``None`` and promotes remaining positional ``arg_i`` attributes
+  to explicit target keywords when earlier standard parameters were dropped.
+
+  Args:
+      raw_attrs: Original ``LogicalNode`` attributes dictionary.
+      arg_map: Target variant ``args`` mapping (``std_name -> target_kw | None``).
+      std_arg_names: Ordered standard parameter names from the operation definition.
+
+  Returns:
+      Remapped attribute dictionary ready for ``format_args_from_metadata``.
+  """
+  if not arg_map or not raw_attrs:
+    return raw_attrs
+  remapped: dict[str, AttributeValue] = {}
+  dropped_earlier_pos = False
+  for key in sorted(raw_attrs.keys()):
+    val = raw_attrs[key]
+    if key in _INTERNAL_TRIVIA_KEYS:
+      remapped[key] = val
+      continue
+    if key.startswith("arg_") and key[4:].isdigit():
+      idx = int(key[4:])
+      if idx < len(std_arg_names):
+        std_key = std_arg_names[idx]
+        if std_key in arg_map:
+          tgt_kw = arg_map[std_key]
+          if tgt_kw is None:
+            dropped_earlier_pos = True
+            continue
+          if dropped_earlier_pos or tgt_kw != std_key:
+            remapped[tgt_kw] = val
+            continue
+    if key in arg_map:
+      tgt_kw = arg_map[key]
+      if tgt_kw is None:
+        continue
+      remapped[tgt_kw] = val
+      continue
+    remapped[key] = val
+  return remapped
 
 
 def generate_layer_init(
@@ -218,6 +271,8 @@ def generate_layer_init(
     leaf_op = leaf_op.removeprefix("Lazy")
     kind = leaf_op
 
+  variant_arg_map: dict[str, str | None] = {}
+  std_arg_names: list[str] = []
   if semantics is not None:
     definition = semantics.resolve_variant(kind, framework)
     if definition and "api" in definition:
@@ -225,6 +280,15 @@ def generate_layer_init(
       skip_token = resolved_traits.functional_namespace_skip
       if not (skip_token and skip_token in resolved_api):
         kind = resolved_api
+      raw_vargs = definition.get("args")
+      if isinstance(raw_vargs, dict):
+        variant_arg_map = {str(k): (str(v) if v is not None else None) for k, v in raw_vargs.items()}
+      from ml_switcheroo.core.dsl import ParameterDef
+      from ml_switcheroo.semantics.resolution import query_resolve_operation
+
+      op_lookup = query_resolve_operation(semantics, leaf_op)
+      if op_lookup is not None:
+        std_arg_names = [p.name if isinstance(p, ParameterDef) else str(p) for p in op_lookup[1].std_args]
 
   alias_strip = resolved_traits.module_alias_strip
   if alias_strip and kind.startswith(alias_strip[0]):
@@ -236,6 +300,8 @@ def generate_layer_init(
     kind = f"{prefix}.{rewritten_leaf}" if prefix else rewritten_leaf
 
   effective_attrs: dict[str, AttributeValue] = dict(node.attributes) if node.attributes else {}
+  if variant_arg_map:
+    effective_attrs = _remap_layer_init_attrs(effective_attrs, variant_arg_map, std_arg_names)
   dim_kw = resolved_traits.lazy_layer_dim_arg_map.get(leaf_op)
   if dim_kw:
     inferred_dim = _extract_inferred_dim(node, runtime_trace)
@@ -252,7 +318,26 @@ def generate_layer_init(
   reg_method = resolved_traits.child_registration_method
   code = f"self.{reg_method}('{node.id}', {kind}({args_str}))" if reg_method else f"self.{node.id} = {kind}({args_str})"
   stmt = cst.ensure_type(cst.parse_statement(code), cst.SimpleStatementLine)
-  return apply_node_trivia_to_stmt(stmt, node, include_runtime_comment=False)
+  decorated = apply_node_trivia_to_stmt(stmt, node, include_runtime_comment=False)
+  if resolved_traits.module_base is None and resolved_traits.fallback_module_base is None:
+    hatch_lines = [
+      cst.EmptyLine(comment=cst.Comment(EscapeHatch.START_MARKER), newline=cst.Newline()),
+      cst.EmptyLine(
+        comment=cst.Comment(
+          f"# Reason: Stateful layer '{leaf_op}' cannot be instantiated on stateless target '{framework}'."
+        ),
+        newline=cst.Newline(),
+      ),
+      cst.EmptyLine(
+        comment=cst.Comment(
+          f"# Hint: Pass explicit parameter arrays/PyTrees to pure '{framework}' functions instead of 'self.{node.id}'."
+        ),
+        newline=cst.Newline(),
+      ),
+      cst.EmptyLine(comment=cst.Comment(EscapeHatch.END_MARKER), newline=cst.Newline()),
+    ]
+    return decorated.with_changes(leading_lines=[*hatch_lines, *decorated.leading_lines])
+  return decorated
 
 
 def build_init(
@@ -286,12 +371,14 @@ def build_init(
 
   params = [cst.Param(name=cst.Name("self"))]
   if resolved_traits.requires_rng_in_init:
-    params.append(
-      cst.Param(
-        name=cst.Name("rngs"),
-        annotation=cst.Annotation(cst.parse_expression("nnx.Rngs")),
-      )
+    magic_pair = (
+      resolved_traits.inject_magic_args[0]
+      if resolved_traits.inject_magic_args
+      else resolved_traits.fallback_magic_injection
     )
+    rng_name = magic_pair[0] if magic_pair is not None else "rngs"
+    rng_ann = cst.Annotation(cst.parse_expression(magic_pair[1])) if (magic_pair is not None and magic_pair[1]) else None
+    params.append(cst.Param(name=cst.Name(rng_name), annotation=rng_ann))
 
   init_name = resolved_traits.init_method_name if resolved_traits.init_method_name else "__init__"
   return cst.FunctionDef(

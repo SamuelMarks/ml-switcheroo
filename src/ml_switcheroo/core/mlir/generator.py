@@ -106,6 +106,17 @@ class MlirToPythonGenerator:
         Reconstructed LibCST ``Module``.
     """
     self._analyze_module_usage(node)
+    has_top_func = any(op.name.strip('"') in ("func.func", "sw.func", "module") for op in node.body.operations)
+    if node.body.arguments and not has_top_func:
+      params = [cst.Param(name=cst.Name(self.ctx.register(val.name, hint=val.name))) for val, _typ in node.body.arguments]
+      stmt_body = self._convert_block(node.body) or [cst.SimpleStatementLine(body=[cst.Pass()])]
+      fn_def = cst.FunctionDef(
+        name=cst.Name("main"),
+        params=cst.Parameters(params=params),
+        body=cst.IndentedBlock(body=stmt_body),
+      )
+      return cst.Module(body=[fn_def])
+
     stmt_body = self._convert_block(node.body)
     return cst.Module(body=stmt_body)
 

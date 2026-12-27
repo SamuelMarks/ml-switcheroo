@@ -120,7 +120,7 @@ def test_torch_to_keras_structural() -> None:
 
   assert "class MyModel(keras.Layer):" in code or "class MyModel(keras.Model):" in code
   assert "super().__init__()" in code
-  assert "self.fc = layers.Dense(in_features, out_features)" in code
+  assert "self.fc = layers.Dense(units=out_features)" in code
   assert "def call(self, x):" in code
   assert "def forward" not in code
 
@@ -147,7 +147,7 @@ def test_flax_nnx_to_keras_structural() -> None:
   assert "class MyModel(keras.Layer):" in code or "class MyModel(keras.Model):" in code
   assert "rngs: nnx.Rngs" not in code
   assert "super().__init__()" in code
-  assert "self.fc = layers.Dense(in_features, out_features)" in code
+  assert "self.fc = layers.Dense(units=out_features)" in code
   assert "def call(self, x):" in code
   assert "def __call__" not in code
 
@@ -200,7 +200,7 @@ def test_mlx_to_keras_structural() -> None:
 
   assert "class MyModel(keras.Layer):" in code or "class MyModel(keras.Model):" in code
   assert "super().__init__()" in code
-  assert "self.fc = layers.Dense(in_features, out_features)" in code
+  assert "self.fc = layers.Dense(units=out_features)" in code
   assert "def call(self, x):" in code
 
 

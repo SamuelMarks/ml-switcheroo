@@ -45,9 +45,9 @@ _UNARY_TENSOR_METHODS: dict[str, typing.Callable[[OnDeviceTraceTensor], OnDevice
 
 _UNARY_FUNC_OPS: dict[str, typing.Callable[[OnDeviceTraceTensor], OnDeviceTraceTensor]] = {
   "relu": lambda t: t.relu(),
-  "gelu": lambda t: t.relu(),
-  "silu": lambda t: t.relu(),
-  "elu": lambda t: t.relu(),
+  "gelu": lambda t: t * 0.5 * ((t * 0.7978845608028654 * (t * t * 0.044715 + 1.0)).tanh() + 1.0),
+  "silu": lambda t: t * t.sigmoid(),
+  "elu": lambda t: t.relu() + ((t - t.relu()).exp() - 1.0),
   "sigmoid": lambda t: t.sigmoid(),
   "tanh": lambda t: t.tanh(),
   "exp": lambda t: t.exp(),
@@ -179,7 +179,7 @@ class _ForwardSymbolicExecutor(cst.CSTVisitor):
         var_name = self._target_name(small.target)
         lhs = self.env.get(var_name, self.output_tensor)
         rhs, op_label = self._eval_expr(small.value)
-        val = lhs + rhs
+        val = self._apply_aug_assign(small.operator, lhs, rhs)
         self.env[var_name] = val
         self.output_tensor = val
         self._record_telemetry(var_name, f"AugAssign({op_label})", lineno, [list(lhs.shape)], val)
@@ -330,6 +330,32 @@ class _ForwardSymbolicExecutor(cst.CSTVisitor):
         return max(0, (stop_val - start_val + (step_val - (1 if step_val > 0 else -1))) // step_val)
     return 1
 
+  @staticmethod
+  def _apply_aug_assign(
+    operator_node: cst.BaseAugOp,
+    lhs: OnDeviceTraceTensor,
+    rhs: OnDeviceTraceTensor,
+  ) -> OnDeviceTraceTensor:
+    """Evaluate an augmented assignment operator (``+=``, ``-=``, ``*=``, ``/=``, ``@=``) on tensors.
+
+    Args:
+        operator_node: LibCST augmented assignment operator node.
+        lhs: Current left-hand tensor value.
+        rhs: Right-hand operand tensor value.
+
+    Returns:
+        Updated ``OnDeviceTraceTensor``.
+    """
+    if isinstance(operator_node, cst.SubtractAssign):
+      return lhs - rhs
+    if isinstance(operator_node, cst.MultiplyAssign):
+      return lhs * rhs
+    if isinstance(operator_node, cst.DivideAssign):
+      return lhs / rhs
+    if isinstance(operator_node, cst.MatrixMultiplyAssign):
+      return _matmul_2d(lhs, rhs)
+    return lhs + rhs
+
   def _eval_binary_op(self, expr: cst.BinaryOperation) -> tuple[OnDeviceTraceTensor, str]:
     """Evaluate a ``cst.BinaryOperation`` node on traced tensors.
 
@@ -365,14 +391,27 @@ class _ForwardSymbolicExecutor(cst.CSTVisitor):
     lhs, _ = self._eval_expr(expr.left)
     comp = expr.comparisons[0]
     rhs, _ = self._eval_expr(comp.comparator)
-    if isinstance(comp.operator, (cst.GreaterThan, cst.GreaterThanEqual)):
+    if isinstance(comp.operator, cst.GreaterThan):
       return lhs > rhs, "Greater"
-    if isinstance(comp.operator, (cst.LessThan, cst.LessThanEqual)):
+    if isinstance(comp.operator, cst.LessThan):
       return lhs < rhs, "Less"
+    rhs_vals = rhs.data if len(rhs.data) == len(lhs.data) else [rhs.item()] * len(lhs.data)
+    if isinstance(comp.operator, cst.GreaterThanEqual):
+      mask = [1.0 if a >= b else 0.0 for a, b in zip(lhs.data, rhs_vals, strict=False)]
+      return OnDeviceTraceTensor(shape=lhs.shape, data=mask, dtype="bool", requires_grad=False), "GreaterEqual"
+    if isinstance(comp.operator, cst.LessThanEqual):
+      mask = [1.0 if a <= b else 0.0 for a, b in zip(lhs.data, rhs_vals, strict=False)]
+      return OnDeviceTraceTensor(shape=lhs.shape, data=mask, dtype="bool", requires_grad=False), "LessEqual"
+    if isinstance(comp.operator, cst.Equal):
+      mask = [1.0 if a == b else 0.0 for a, b in zip(lhs.data, rhs_vals, strict=False)]
+      return OnDeviceTraceTensor(shape=lhs.shape, data=mask, dtype="bool", requires_grad=False), "Equal"
+    if isinstance(comp.operator, cst.NotEqual):
+      mask = [1.0 if a != b else 0.0 for a, b in zip(lhs.data, rhs_vals, strict=False)]
+      return OnDeviceTraceTensor(shape=lhs.shape, data=mask, dtype="bool", requires_grad=False), "NotEqual"
     return lhs > 0.0, "Compare"
 
   def _eval_subscript_expr(self, expr: cst.Subscript) -> tuple[OnDeviceTraceTensor, str]:
-    """Evaluate ``x.shape[idx]``, boolean mask indexing, or slice indexing on ``expr``.
+    """Evaluate ``x.shape[idx]``, boolean mask indexing, integer indexing, or slice indexing on ``expr``.
 
     Args:
         expr: Subscript CST node.
@@ -398,6 +437,46 @@ class _ForwardSymbolicExecutor(cst.CSTVisitor):
       idx_val, _ = self._eval_expr(first_slice.value)
       if idx_val.dtype == "bool":
         return base[idx_val], "BooleanMaskIndex"
+      int_idx = _extract_int_from_expr(first_slice.value)
+      if int_idx is not None and base.shape and -base.shape[0] <= int_idx < base.shape[0]:
+        norm_i = int_idx if int_idx >= 0 else base.shape[0] + int_idx
+        sub_shape = base.shape[1:]
+        stride = 1
+        for d in sub_shape:
+          stride *= d
+        start = norm_i * stride
+        return (
+          OnDeviceTraceTensor(
+            shape=sub_shape,
+            data=base.data[start : start + stride],
+            dtype=base.dtype,
+            requires_grad=base.requires_grad,
+          ),
+          "Index",
+        )
+    elif isinstance(first_slice, cst.Slice) and base.shape:
+      dim0 = base.shape[0]
+      lo_raw = _extract_int_from_expr(first_slice.lower) if first_slice.lower is not None else None
+      hi_raw = _extract_int_from_expr(first_slice.upper) if first_slice.upper is not None else None
+      step_raw = _extract_int_from_expr(first_slice.step) if first_slice.step is not None else None
+      indices = list(range(dim0))[slice(lo_raw, hi_raw, step_raw)]
+      sub_shape = base.shape[1:]
+      stride = 1
+      for d in sub_shape:
+        stride *= d
+      sliced_data: list[float] = []
+      for r_idx in indices:
+        offset = r_idx * stride
+        sliced_data.extend(base.data[offset : offset + stride])
+      return (
+        OnDeviceTraceTensor(
+          shape=(len(indices), *sub_shape),
+          data=sliced_data,
+          dtype=base.dtype,
+          requires_grad=base.requires_grad,
+        ),
+        "Slice",
+      )
     return base, "Slice"
 
   def _eval_expr(self, expr: cst.BaseExpression) -> tuple[OnDeviceTraceTensor, str]:

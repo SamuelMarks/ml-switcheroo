@@ -11,8 +11,66 @@ This plugin:
 """
 
 import libcst as cst
+from typing_extensions import TypeIs
 
-from ml_switcheroo.core.hooks import HookContext, register_hook
+from ml_switcheroo.core.hooks import HookContext, PluginMetadataValue, register_hook
+from ml_switcheroo.plugins.utils import create_dotted_name
+
+_INPLACE_PENDING_KEY = "_inplace_unroll_target"
+
+
+def _safe_metadata(ctx: HookContext) -> dict[str, PluginMetadataValue] | None:
+  """Return ``ctx._metadata`` when initialized as a ``dict``, else ``None`` for bare mocks.
+
+  Args:
+      ctx: Active ``HookContext`` or mock object.
+
+  Returns:
+      Mutable plugin metadata dictionary or ``None``.
+  """
+  raw_meta = ctx._metadata
+  return raw_meta if isinstance(raw_meta, dict) else None
+
+
+def _is_assignable_receiver(expr: cst.BaseExpression) -> TypeIs[cst.Name | cst.Attribute | cst.Subscript]:
+  """Return whether ``expr`` can appear as the LHS target of a Python assignment.
+
+  Args:
+      expr: Candidate receiver expression from an in-place method call.
+
+  Returns:
+      ``True`` for ``Name``, ``Attribute``, and ``Subscript`` expressions.
+  """
+  return isinstance(expr, (cst.Name, cst.Attribute, cst.Subscript))
+
+
+def _resolve_zeros_like_api(ctx: HookContext) -> str:
+  """Resolve the ``zeros_like`` API path for ``ctx.target_framework``.
+
+  Args:
+      ctx: Active ``HookContext``.
+
+  Returns:
+      Target ``zeros_like`` dotted API path.
+  """
+  looked_up = ctx.lookup_api("zeros_like") or ctx.lookup_api("ZerosLike")
+  if isinstance(looked_up, str) and looked_up:
+    return looked_up
+  fw = str(ctx.target_framework or "").lower()
+  from ml_switcheroo_ir.schema.ghost import SemanticTier
+
+  from ml_switcheroo.frameworks.base import ImportConfig, get_adapter, resolve_dialect_capabilities
+
+  adapter = get_adapter(fw) if fw else None
+  py_imp = resolve_dialect_capabilities(adapter).python_imports if adapter is not None else None
+  if py_imp is not None:
+    pkg, alias = py_imp.import_alias
+    if alias and alias != pkg:
+      return f"{alias}.zeros_like"
+    for ns_path, ns_cfg in py_imp.import_namespaces.items():
+      if isinstance(ns_cfg, ImportConfig) and ns_cfg.tier == SemanticTier.ARRAY_API:
+        return f"{ns_path}.zeros_like"
+  return "jnp.zeros_like"
 
 
 def _get_receiver_name(node: cst.Call) -> cst.BaseExpression | None:
@@ -126,17 +184,28 @@ def unroll_inplace_ops(
   }
 
   res: cst.Call | cst.BinaryOperation
-  if clean_name in infix_map and len(target_call.args) == 1:
+  if clean_name == "zero" and len(target_call.args) == 0:
+    res = cst.Call(func=create_dotted_name(_resolve_zeros_like_api(ctx)), args=[cst.Arg(value=receiver)])
+  elif clean_name in infix_map and len(target_call.args) == 1:
     # x.add_(y) -> x + y
-    # Ensure arg is clean (remove comma if present)
     right_operand = target_call.args[0].value
     res = cst.BinaryOperation(left=receiver, operator=infix_map[clean_name], right=right_operand)
   else:
     # 5. Strategy B: Construct Functional Method Call (Fallback)
-    # x.unknown_(y) -> x.unknown(y)
     new_func = target_call.func.with_changes(attr=cst.Name(clean_name))
     res = target_call.with_changes(func=new_func)
 
+  meta = _safe_metadata(ctx)
+  if meta is not None:
+    pending_pair: dict[str, cst.BaseExpression] = {"receiver": receiver, "result": res}
+    meta[_INPLACE_PENDING_KEY] = pending_pair
+
   if isinstance(node, cst.Expr):
-    return node.with_changes(value=res)
+    if _is_assignable_receiver(receiver):
+      return cst.Assign(targets=[cst.AssignTarget(target=receiver)], value=res)
+    ctx.report_failure(
+      "Cannot unroll in-place mutation on non-assignable receiver expression.",
+      hint="Bind receiver to a variable first: `tmp = ...; tmp = ...`.",
+    )
+    return node
   return res

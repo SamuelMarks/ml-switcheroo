@@ -141,7 +141,7 @@ def test_graph_to_sass_linear_flow(mock_semantics: MagicMock) -> None:
   assert inst.opcode == "FADD"
   op0, op1, op2 = inst.operands[0], inst.operands[1], inst.operands[2]
   assert isinstance(op0, NvidiaSassRegister)
-  assert op0.name == "R2"
+  assert op0.name == "R8"
   assert isinstance(op1, NvidiaSassRegister)
   assert op1.name == "R0"
   assert isinstance(op2, NvidiaSassRegister)
@@ -149,7 +149,7 @@ def test_graph_to_sass_linear_flow(mock_semantics: MagicMock) -> None:
 
 
 def test_graph_to_sass_unmapped_op(mock_semantics: MagicMock) -> None:
-  """Verify `NvidiaSassSynthesizer` returns `1` for graph to SASS unmapped operation.
+  """Verify `NvidiaSassSynthesizer` emits `Unmapped Op` plus `EscapeHatch` lines for unmapped ops.
 
   Args:
       mock_semantics: Input `mock_semantics` parameter value (`MagicMock`).
@@ -157,9 +157,10 @@ def test_graph_to_sass_unmapped_op(mock_semantics: MagicMock) -> None:
   synth = NvidiaSassSynthesizer(mock_semantics)
   g = LogicalGraph(nodes={"n1": LogicalNode(id="n1", op_type="UnknownOp")})
   nodes: list[NvidiaSassNode] = synth.from_graph(g)
-  assert len(nodes) == 1
+  assert len(nodes) >= 5
   assert isinstance(nodes[0], NvidiaSassComment)
   assert "Unmapped Op: UnknownOp" in str(nodes[0])
+  assert any("<SWITCHEROO_FAILED_TO_TRANS>" in str(n) for n in nodes)
 
 
 def test_graph_to_sass_macro_expansion(mock_semantics: MagicMock) -> None:

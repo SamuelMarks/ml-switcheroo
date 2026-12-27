@@ -417,18 +417,17 @@ class ResolutionEngine:
     if res:
       return res
 
-    lower_name = api_name.lower()
-    cap_name = api_name.capitalize()
-    for candidate in [api_name, lower_name, cap_name]:
+    candidates = (api_name,) if "." not in api_name else (api_name, api_name.lower(), api_name.capitalize())
+    for candidate in candidates:
       if candidate in manager.data and manager.data[candidate].get("variants"):
         return (candidate, manager.data[candidate])
 
-    for candidate in [api_name, lower_name, cap_name]:
+    for candidate in candidates:
       if candidate in manager.data:
         return (candidate, manager.data[candidate])
 
     if isinstance(mgr_cand, _OperationsAttrProtocol):
-      for candidate in (api_name, lower_name, cap_name):
+      for candidate in candidates:
         if candidate in mgr_cand.operations:
           projected = mgr_cand.operations[candidate].model_dump(by_alias=True, exclude_none=True)
           manager.data[candidate] = projected
@@ -677,11 +676,12 @@ class ResolutionEngine:
     if rev is not None:
       return rev
 
-    for candidate in (api_name, api_name.lower(), api_name.capitalize()):
+    candidates = (api_name,) if "." not in api_name else (api_name, api_name.lower(), api_name.capitalize())
+    for candidate in candidates:
       cand_op = cls._get_synced_op(manager, candidate, ops, typed_vcache)
       if cand_op is not None and cand_op.variants:
         return (candidate, cand_op)
-    for candidate in (api_name, api_name.lower(), api_name.capitalize()):
+    for candidate in candidates:
       cand_op = cls._get_synced_op(manager, candidate, ops, typed_vcache)
       if cand_op is not None:
         return (candidate, cand_op)

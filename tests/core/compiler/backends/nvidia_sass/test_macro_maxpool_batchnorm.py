@@ -28,7 +28,7 @@ def test_nvidia_sass_macro_maxpool2d() -> None:
 
   opcodes = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
   assert "FMAX" in opcodes
-  assert "LDG.E.F32" in opcodes
+  assert "LDG.E" in opcodes
 
 
 def test_nvidia_sass_macro_batchnorm2d() -> None:
@@ -46,5 +46,5 @@ def test_nvidia_sass_macro_batchnorm2d() -> None:
   assert f"END BatchNorm2d ({node_id})" in comments
 
   opcodes = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
-  assert "MUFU" in opcodes
+  assert "MUFU.RSQ" in opcodes
   assert "FFMA" in opcodes

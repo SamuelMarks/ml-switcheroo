@@ -178,7 +178,7 @@ class IsaLexer(Lexer, typing.Generic[TokenT]):
       val = mo.group()
       if kind == "MISMATCH":
         raise SyntaxParseError(f"Unexpected '{val}'")
-      if kind == "WS":
+      if kind in ("WS", "BLOCK_COMMENT"):
         leading.append(Trivia(val))
       elif kind == "COMMENT":
         tok = self._make_token("COMMENT", val, leading)
@@ -622,9 +622,17 @@ class IsaParser(typing.Generic[ModT, NodeT]):
       return mod
 
     statements: list[NodeT] = []
+    pending_block = ""
     for line in self.code.splitlines(keepends=True):
-      if not line.strip():
+      combined = pending_block + line
+      if combined.count("/*") > combined.count("*/"):
+        pending_block = combined
         continue
-      _, chunk_stmts = self._parse_chunk(line)
+      pending_block = ""
+      if not combined.strip():
+        continue
+      _, chunk_stmts = self._parse_chunk(combined)
       statements.extend(chunk_stmts)
+    if pending_block.strip():
+      statements.extend(self._parse_chunk(pending_block)[1])
     return self._empty_module(statements)

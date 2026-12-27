@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import types
 import typing
@@ -147,9 +148,15 @@ def test_compiler_parsers_and_topological_sort_domain_exceptions() -> None:
   ):
     topological_sort(cyclic)
 
-  with mock.patch("importlib.import_module", return_value=types.ModuleType("empty_reg")):
+  _real_import_mod = importlib.import_module
+  with mock.patch(
+    "importlib.import_module",
+    side_effect=lambda name, *a, **kw: (
+      types.ModuleType("empty_reg") if name.startswith("ml_switcheroo_compiler") else _real_import_mod(name, *a, **kw)
+    ),
+  ):
     out = compile_logical_graph_with_backend(LogicalGraph(name="g"), "edge_wasm")
-    assert "(module" in out
+    assert "<SWITCHEROO_FAILED_TO_TRANS>" in out
 
   cpp_p = CppParser("int x = 1;")
   with (
@@ -348,7 +355,7 @@ def test_engine_ghost_ingestion_and_ir_bridge_edges() -> None:
     ingest_code("x", "custom", "jax", BadCustomAdapter(), TraceLogger())
 
   with pytest.raises(GraphExtractionError, match="Unsupported proxy AST expression"):
-    _eval_proxy_ast_expr(ast.Constant(value=1), {})
+    _eval_proxy_ast_expr(ast.List(elts=[]), {})
 
   class IncompleteTracingModule(types.ModuleType):
     """Stub module exposing ``global_tracing_state = None`` and ``ProxyTensor = None``.
@@ -626,7 +633,13 @@ def test_rewriter_dispatch_strategy_patcher_and_tracer_guards() -> None:
 
   empty_comp_mod = types.ModuleType("incomplete_comp")
   trace_src = f"def f(x):{_NL}  return x + 1{_NL}"
-  with mock.patch("importlib.import_module", return_value=empty_comp_mod):
+  _real_imp2 = importlib.import_module
+  with mock.patch(
+    "importlib.import_module",
+    side_effect=lambda name, *a, **kw: (
+      empty_comp_mod if name.startswith("ml_switcheroo_compiler") else _real_imp2(name, *a, **kw)
+    ),
+  ):
     rep = run_on_device_trace(trace_src, "torch", "jax")
     assert rep.executed is True
 

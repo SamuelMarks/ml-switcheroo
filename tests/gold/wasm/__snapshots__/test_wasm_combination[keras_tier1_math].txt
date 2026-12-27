@@ -1,19 +1,20 @@
 --- Forward ---
 import tensorflow as tf
-import keras
+import tensorflow.keras.layers as layers
 
 def math_ops(x, y):
   # Tier 1: Keras Core Operations
   a = tf.abs(x)
   b = tf.add(a, y)
-  return keras.ops.mean(b)
+  return tf.reduce_mean(b)
 
 --- Backward ---
-import numpy as np
 import keras
+import keras.ops as ops
+import keras.layers as layers
 
 def math_ops(x, y):
   # Tier 1: Keras Core Operations
-  a = keras.ops.abs(x)
-  b = keras.ops.add(a, y)
-  return keras.ops.mean(b)
+  a = ops.abs(x)
+  b = ops.add(a, y)
+  return ops.mean(b)

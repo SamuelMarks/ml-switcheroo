@@ -6,12 +6,13 @@
       "target": "func_abs"
     },
     {
-      "source": "Input_y",
+      "source": "func_abs",
       "target": "func_add"
     },
     {
-      "source": "func_abs",
-      "target": "func_add"
+      "source": "Input_y",
+      "target": "func_add",
+      "target_idx": 1
     },
     {
       "source": "func_add",
@@ -80,8 +81,8 @@
       "domain": "ai.onnx",
       "id": "func_add",
       "inputs": [
-        "Input_y",
-        "func_abs"
+        "func_abs",
+        "Input_y"
       ],
       "kind": "mx.add",
       "metadata": {
@@ -133,7 +134,7 @@ class GeneratedNet(mlx.nn.Module):
         super().__init__()
 
     def __call__(self, x):
-        x = mlx.core.abs(x, x)
+        x = mlx.core.abs(x)
         x = mlx.core.add(x, a, y)
         x = mlx.core.mean(x, b, axis=0)
         return x

@@ -234,8 +234,8 @@ variants:
     api: "keras.ops.abs" # Keras 3 backend-agnostic ops
   tensorflow:
     api: "tf.abs"
-  NumPy:
-    api: "NumPy.abs"
+  numpy:
+    api: "numpy.abs"
   mlx:
     api: "mlx.core.abs"
 ```

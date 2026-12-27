@@ -12,9 +12,110 @@ Decoupling Update:
 Checks `traits.requires_functional_state` instead of hardcoding target frameworks.
 """
 
+import typing
+
 import libcst as cst
 
+from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.hooks import HookContext, register_hook
+
+
+@typing.runtime_checkable
+class _RuntimeConfigBearingContext(typing.Protocol):
+  """Protocol for hook contexts exposing ``_runtime_config``.
+
+  Attributes:
+      _runtime_config: Optional ``RuntimeConfig`` instance.
+  """
+
+  _runtime_config: RuntimeConfig | None
+
+
+@typing.runtime_checkable
+class _HookContextStubProtocol(typing.Protocol):
+  """Marker protocol satisfied by minimal hook context test doubles."""
+
+
+def _is_strict_mode(ctx: HookContext | _RuntimeConfigBearingContext | _HookContextStubProtocol) -> bool:
+  """Return whether ``strict_mode`` is enabled on ``ctx`` safely.
+
+  Args:
+      ctx: Active ``HookContext`` or mock context.
+
+  Returns:
+      ``True`` if ``ctx._runtime_config.strict_mode`` is truthy.
+  """
+  if isinstance(ctx, _RuntimeConfigBearingContext):
+    cfg = ctx._runtime_config
+    return isinstance(cfg, RuntimeConfig) and bool(cfg.strict_mode)
+  return False
+
+
+def _extract_numeric_literal(expr: cst.BaseExpression) -> float | None:
+  """Parse a non-negative or negated numeric CST literal into a ``float``.
+
+  Args:
+      expr: Candidate CST expression.
+
+  Returns:
+      Parsed ``float`` if ``expr`` is a numeric literal, otherwise ``None``.
+  """
+  if isinstance(expr, (cst.Float, cst.Integer)):
+    return float(expr.value)
+  if (
+    isinstance(expr, cst.UnaryOperation)
+    and isinstance(expr.operator, cst.Minus)
+    and isinstance(expr.expression, (cst.Float, cst.Integer))
+  ):
+    return -float(expr.expression.value)
+  return None
+
+
+@register_hook("batch_norm_init")
+def transform_batch_norm_init(node: cst.Call, ctx: HookContext) -> cst.Call:
+  """Convert PyTorch ``momentum`` (`0.1`) to decay ``1.0 - momentum`` (`0.9`) on BatchNorm constructors.
+
+  Reports an escape-hatch failure via ``ctx.report_failure`` when ``momentum`` is a dynamic
+  non-literal expression and ``strict_mode`` is enabled.
+
+  Args:
+      node: Original BatchNorm constructor ``cst.Call`` node.
+      ctx: Active ``HookContext``.
+
+  Returns:
+      Updated ``cst.Call`` with converted ``momentum`` decay parameter.
+  """
+  target_api = ctx.lookup_api(ctx.current_op_id) if ctx.current_op_id else None
+  from ml_switcheroo.plugins.utils import create_dotted_name
+
+  new_func = create_dotted_name(target_api) if target_api else node.func
+  new_args: list[cst.Arg] = []
+
+  for arg in node.args:
+    if arg.keyword is not None and arg.keyword.value == "momentum":
+      lit_val = _extract_numeric_literal(arg.value)
+      if lit_val is not None:
+        decay = round(1.0 - lit_val, 6)
+        new_args.append(arg.with_changes(value=cst.Float(str(decay))))
+      else:
+        if _is_strict_mode(ctx):
+          ctx.report_failure(
+            "Dynamic BatchNorm 'momentum' expression cannot be verified statically as decay `1.0 - momentum`.",
+            hint="Pass a literal momentum or compute `1.0 - momentum` explicitly.",
+          )
+        complement = cst.BinaryOperation(
+          left=cst.Float("1.0"),
+          operator=cst.Subtract(
+            whitespace_before=cst.SimpleWhitespace(" "),
+            whitespace_after=cst.SimpleWhitespace(" "),
+          ),
+          right=arg.value,
+        )
+        new_args.append(arg.with_changes(value=complement))
+      continue
+    new_args.append(arg)
+
+  return node.with_changes(func=new_func, args=new_args)
 
 
 @register_hook("batch_norm_unwrap")

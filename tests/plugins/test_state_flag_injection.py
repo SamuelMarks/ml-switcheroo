@@ -29,9 +29,8 @@ def test_capture_eval_state_eval() -> None:
   node: cst.Call = cst.Call(func=cst.Attribute(value=cst.Name("model"), attr=cst.Name("eval")))
   ctx: HookContext = HookContext(semantics=MagicMock(), config=MagicMock())
   res: cst.CSTNode | cst.SimpleString | cst.Name | cst.Call = capture_eval_state(node, ctx)
-  assert isinstance(res, cst.Call)
-  assert isinstance(res.func, cst.Name)
-  assert res.func.value == "None"
+  assert isinstance(res, cst.Name)
+  assert res.value == "None"
   store = ctx.metadata["state_flag_injection"]
   assert isinstance(store, dict)
   assert "model" in store
@@ -47,9 +46,8 @@ def test_capture_eval_state_train() -> None:
   node: cst.Call = cst.Call(func=cst.Attribute(value=cst.Name("model"), attr=cst.Name("train")))
   ctx: HookContext = HookContext(semantics=MagicMock(), config=MagicMock())
   res: cst.CSTNode | cst.SimpleString | cst.Name | cst.Call = capture_eval_state(node, ctx)
-  assert isinstance(res, cst.Call)
-  assert isinstance(res.func, cst.Name)
-  assert res.func.value == "None"
+  assert isinstance(res, cst.Name)
+  assert res.value == "None"
   store = ctx.metadata["state_flag_injection"]
   assert isinstance(store, dict)
   assert "model" in store
@@ -207,9 +205,8 @@ def test_capture_eval_state_unknown_method() -> None:
   node: cst.Call = cst.Call(func=cst.Attribute(value=cst.Name("model"), attr=cst.Name("unknown")))
   ctx: HookContext = HookContext(semantics=MagicMock(), config=MagicMock())
   res: cst.CSTNode | cst.SimpleString | cst.Name | cst.Call = capture_eval_state(node, ctx)
-  assert isinstance(res, cst.Call)
-  assert isinstance(res.func, cst.Name)
-  assert res.func.value == "None"
+  assert isinstance(res, cst.Name)
+  assert res.value == "None"
 
 
 def test_capture_eval_state_already_in_store() -> None:

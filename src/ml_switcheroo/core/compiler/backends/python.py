@@ -10,6 +10,7 @@ from ml_switcheroo.core.compiler.backends.python_strategies.forward import build
 from ml_switcheroo.core.compiler.backends.python_strategies.imports import generate_imports
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _resolve_traits, build_init
 from ml_switcheroo.core.compiler.ir import AcyclicSortedPhase, LogicalGraph, LogicalNode, ProvenGraph
+from ml_switcheroo.core.escape_hatch import EscapeHatch
 from ml_switcheroo.frameworks.base import get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
 
@@ -203,10 +204,12 @@ class PythonBackend(CompilerBackend):
     """
     ordered_nodes = list(proven.ordered_nodes)
     resolved_traits = _resolve_traits(self.framework, self.traits)
-    init_func = build_init(ordered_nodes, self.framework, self.semantics, resolved_traits)
-    forward_func = build_forward(ordered_nodes, self.framework, self.semantics, resolved_traits, self)
+    raw_base = resolved_traits.module_base or resolved_traits.fallback_module_base
+    has_stateful = any(self._is_stateful_layer(n) for n in ordered_nodes)
 
     if original_tree:
+      init_func = build_init(ordered_nodes, self.framework, self.semantics, resolved_traits)
+      forward_func = build_forward(ordered_nodes, self.framework, self.semantics, resolved_traits, self)
       replacer = ClassBodyReplacer(class_name, init_func, forward_func)
       new_tree = original_tree.visit(replacer)
       if replacer.found:
@@ -215,32 +218,66 @@ class PythonBackend(CompilerBackend):
     body: list[cst.SimpleStatementLine | cst.BaseCompoundStatement] = []
     body.extend(generate_imports(self.framework))
 
-    base_class = resolved_traits.module_base or resolved_traits.fallback_module_base or "nn.Module"
-    short_pref_rule = resolved_traits.module_base_short_prefix
-    if short_pref_rule and base_class.startswith(short_pref_rule[0]):
-      base_class = short_pref_rule[1] + base_class[len(short_pref_rule[0]) :]
+    if raw_base is None and not has_stateful:
+      pure_forward = build_forward(
+        ordered_nodes,
+        self.framework,
+        self.semantics,
+        resolved_traits,
+        self,
+        stateless_function=True,
+      )
+      body.append(pure_forward.with_changes(leading_lines=[cst.EmptyLine(indent=False, newline=cst.Newline())]))
+      return cst.Module(body=body).code
 
-    override_rule = resolved_traits.model_base_override
-    if override_rule and base_class == override_rule[0]:
-      base_class = override_rule[1]
+    init_func = build_init(ordered_nodes, self.framework, self.semantics, resolved_traits)
+    forward_func = build_forward(ordered_nodes, self.framework, self.semantics, resolved_traits, self)
 
-    # To add spacing without appending invalid EmptyLine tokens to the body list,
-    # we attach leading_lines to the class definition.
+    if raw_base is None:
+      class_leading = [
+        cst.EmptyLine(indent=False, newline=cst.Newline()),
+        cst.EmptyLine(comment=cst.Comment(EscapeHatch.START_MARKER), newline=cst.Newline()),
+        cst.EmptyLine(
+          comment=cst.Comment(
+            f"# Reason: Target framework '{self.framework}' has no stateful Module base class for '{class_name}'."
+          ),
+          newline=cst.Newline(),
+        ),
+        cst.EmptyLine(
+          comment=cst.Comment(
+            f"# Hint: Refactor stateful attributes into explicit '{self.framework}' parameter arrays/PyTrees."
+          ),
+          newline=cst.Newline(),
+        ),
+        cst.EmptyLine(comment=cst.Comment(EscapeHatch.END_MARKER), newline=cst.Newline()),
+      ]
+      class_bases: list[cst.Arg] = []
+    else:
+      base_class = raw_base
+      short_pref_rule = resolved_traits.module_base_short_prefix
+      if short_pref_rule and base_class.startswith(short_pref_rule[0]):
+        base_class = short_pref_rule[1] + base_class[len(short_pref_rule[0]) :]
+
+      override_rule = resolved_traits.model_base_override
+      if override_rule and base_class in (override_rule[0], "keras.Layer"):
+        base_class = override_rule[1]
+
+      class_leading = [cst.EmptyLine(indent=False, newline=cst.Newline())]
+      class_bases = [cst.Arg(value=cst.parse_expression(base_class))]
+
     class_def = cst.ClassDef(
       name=cst.Name(class_name),
-      bases=[cst.Arg(value=cst.parse_expression(base_class))],
-      leading_lines=[cst.EmptyLine(indent=False, newline=cst.Newline())],
+      bases=class_bases,
+      lpar=cst.MaybeSentinel.DEFAULT,
+      rpar=cst.MaybeSentinel.DEFAULT,
+      leading_lines=class_leading,
       body=cst.IndentedBlock(
         body=[
           init_func,
-          # Attach empty line to forward_func for separation inside class
           forward_func.with_changes(leading_lines=[cst.EmptyLine(indent=False, newline=cst.Newline())]),
         ]
       ),
     )
 
     body.append(class_def)
-
-    # LibCST module expects sequence of statements
-    module = cst.Module(body=body)
-    return module.code
+    return cst.Module(body=body).code

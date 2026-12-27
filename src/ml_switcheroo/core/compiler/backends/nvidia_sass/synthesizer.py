@@ -6,6 +6,7 @@ This module provides the "Middle-End" logic for the NVIDIA_SASS compiler pipelin
 import typing
 
 import libcst as cst
+from ml_switcheroo_ir import AttributeValue
 from typing_extensions import override
 
 import ml_switcheroo.core.compiler.backends.nvidia_sass.macros as sass_macros
@@ -32,6 +33,8 @@ if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
 
 MAX_REGISTERS = 255
+SASS_RESERVED_ABI_IDS: frozenset[int] = frozenset(range(8))
+SASS_ABI_INPUT_IDS: tuple[int, ...] = (0, 1, 2, 3)
 
 
 class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
@@ -87,7 +90,12 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       """
       return NvidiaSassRegister(name=f"R{idx}")
 
-    allocator = GenericRegisterAllocator(MAX_REGISTERS, reg_factory)
+    allocator = GenericRegisterAllocator(
+      MAX_REGISTERS,
+      reg_factory,
+      reserved_ids=SASS_RESERVED_ABI_IDS,
+      abi_input_ids=SASS_ABI_INPUT_IDS,
+    )
 
     super().__init__(
       semantics=semantics,
@@ -97,6 +105,46 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       macro_module=sass_macros,
       manifest_name="nvidia_sass_macros",
     )
+
+  @override
+  def _handle_custom_opcode(
+    self,
+    opcode: str,
+    node_id: str,
+    node_attrs: typing.Mapping[str, AttributeValue],
+    input_regs: typing.Sequence[NvidiaSassRegister] = (),
+  ) -> list[NvidiaSassNode] | None:
+    """Handle ``Macro.<Name>`` directives and comment-prefixed SASS opcodes.
+
+    Args:
+        opcode: Resolved SASS opcode string.
+        node_id: Logical node identifier.
+        node_attrs: Logical node attributes dictionary.
+        input_regs: Resolved incoming source register operands.
+
+    Returns:
+        List of emitted ``NvidiaSassNode`` instances if handled, or ``None`` for standard ALU emission.
+    """
+    clean_macro: str | None = None
+    if opcode.startswith("// Macro."):
+      clean_macro = opcode[len("// Macro.") :].strip()
+    elif opcode.startswith("Macro."):
+      clean_macro = opcode[len("Macro.") :].strip()
+
+    if clean_macro:
+      expander = self.macro_registry.get(clean_macro) or self.macro_registry.get(clean_macro.lower())
+      if expander is not None:
+        return self._invoke_macro_expander(expander, node_id, node_attrs, input_regs)
+      out: list[NvidiaSassNode] = []
+      self._emit_unmapped_escape_hatch(out, clean_macro, node_id)
+      return out
+
+    if opcode.startswith("//"):
+      out_cmt: list[NvidiaSassNode] = []
+      self._emit_unmapped_escape_hatch(out_cmt, opcode, node_id)
+      return out_cmt
+
+    return None
 
   @override
   def _convert_instruction_to_py(self, inst: IsaInstruction) -> cst.SimpleStatementLine:

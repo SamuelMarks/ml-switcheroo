@@ -79,7 +79,7 @@ def test_math_operations(backend: StableHloBackend, logical_op: str, expected_ml
   assert expected_mlir_op in mlir_code
 
   # 2. Input/Output structure
-  assert "stablehlo.constant" in mlir_code
+  assert "func.func @main(%in_node: tensor<f32>)" in mlir_code
   assert "return" in mlir_code
   assert "%op_node =" in mlir_code
 

@@ -21,6 +21,7 @@ from ml_switcheroo.core.rewriter.context import RewriterContext
 from ml_switcheroo.core.rewriter.interface import RewriterPass
 from ml_switcheroo.core.rewriter.passes.structure_helpers import StructuralTransformerHelpersMixin
 from ml_switcheroo.core.rewriter.types import SignatureContext
+from ml_switcheroo.core.scanners import SimpleNameScanner
 from ml_switcheroo.frameworks.base import StructuralTraitsBearing, get_adapter
 from ml_switcheroo.semantics.schema import StructuralTraits
 from ml_switcheroo.types import PartialProtocol
@@ -583,17 +584,13 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     popped_env = self.context.pop_lexical_env()
 
     if popped_env.in_module_class:
-      if class_errors:
-        msg = "\n".join(class_errors)
-        return EscapeHatch.mark_failure(original_node, msg)
-
       tgt_adapter = get_adapter(self.context.target_framework)
       adapter_fallback_base = (
         tgt_adapter.structural_traits.fallback_module_base if isinstance(tgt_adapter, StructuralTraitsBearing) else None
       )
       target_base = self.target_traits.module_base or self.target_traits.fallback_module_base or adapter_fallback_base
 
-      new_bases = []
+      new_bases: list[cst.Arg] = []
       for base in updated_node.bases:
         name = self._get_qualified_name(base.value)
         if not name:
@@ -601,11 +598,30 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         if name and self._is_framework_base(name):
           if target_base:
             new_bases.append(cst.Arg(value=self._create_dotted_name(target_base)))
-          else:
+          elif not class_errors:
             new_bases.append(base)
         else:
           new_bases.append(base)
-      updated_node = updated_node.with_changes(bases=new_bases)
+
+      if new_bases and new_bases[-1].comma != cst.MaybeSentinel.DEFAULT:
+        new_bases[-1] = new_bases[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+
+      if new_bases:
+        updated_node = updated_node.with_changes(bases=new_bases)
+      else:
+        updated_node = updated_node.with_changes(
+          bases=[],
+          lpar=cst.MaybeSentinel.DEFAULT,
+          rpar=cst.MaybeSentinel.DEFAULT,
+        )
+
+      if class_errors:
+        msg = "\n".join(class_errors)
+        hint = (
+          f"Pure '{self.context.target_framework}' has no stateful Module class hierarchy; "
+          "refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions."
+        )
+        return EscapeHatch.mark_failure(updated_node, msg, hint=hint)
 
     return updated_node
 
@@ -671,6 +687,20 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
       updated_node = updated_node.with_changes(name=cst.Name(traits.init_method_name))
     return updated_node
 
+  @staticmethod
+  def _clear_param_annotation(func_node: cst.FunctionDef, param_name: str) -> cst.FunctionDef:
+    """Clear any framework-specific type annotation from ``param_name`` while keeping the parameter.
+
+    Args:
+        func_node: Function definition node to update.
+        param_name: Parameter name whose annotation should be cleared.
+
+    Returns:
+        Updated ``cst.FunctionDef`` with ``param_name``'s annotation removed.
+    """
+    new_params = [p.with_changes(annotation=None) if p.name.value == param_name else p for p in func_node.params.params]
+    return func_node.with_changes(params=func_node.params.with_changes(params=new_params))
+
   def _reconcile_init_magic_and_super(
     self,
     updated_node: cst.FunctionDef,
@@ -692,6 +722,14 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     adapter_fallback_inj = (
       tgt_adapter.structural_traits.fallback_magic_injection if isinstance(tgt_adapter, StructuralTraitsBearing) else None
     )
+    adapter_fallback_base = (
+      tgt_adapter.structural_traits.fallback_module_base if isinstance(tgt_adapter, StructuralTraitsBearing) else None
+    )
+    target_base = traits.module_base or traits.fallback_module_base or adapter_fallback_base
+    supported_tiers = self._get_target_tiers()
+    target_is_stateless = target_base is None and (
+      SemanticTier.NEURAL.value not in supported_tiers and "neural" not in supported_tiers
+    )
     fallback_inj = traits.fallback_magic_injection or adapter_fallback_inj
     if not injections and fallback_inj:
       injections.append(fallback_inj)
@@ -706,6 +744,12 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
       args_to_strip -= {a[0] for a in injections}
 
     for arg_name in args_to_strip:
+      if target_is_stateless:
+        body_scanner = SimpleNameScanner(arg_name)
+        updated_node.body.visit(body_scanner)
+        if body_scanner.found:
+          updated_node = self._clear_param_annotation(updated_node, arg_name)
+          continue
       updated_node = self._strip_argument_from_signature(updated_node, arg_name)
       updated_node = self._strip_docstring_arg(updated_node, arg_name)
 

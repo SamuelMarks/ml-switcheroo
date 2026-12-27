@@ -9,7 +9,7 @@ import typing
 
 import libcst as cst
 
-from ml_switcheroo.analysis.symbol_types import resolve_tensor_framework
+from ml_switcheroo.analysis.symbol_types import ModuleSymbolType, resolve_tensor_framework
 from ml_switcheroo.core.dsl import PluginHookRewrite
 from ml_switcheroo.core.hooks import get_hook
 from ml_switcheroo.core.rewriter.calls.utils import is_functional_apply, log_diff, rewrite_stateful_call
@@ -18,6 +18,18 @@ from ml_switcheroo.semantics.resolution import query_resolve_operation
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.core.rewriter.interface import RewriterHost
+
+_MODULE_CONTAINER_METHODS: frozenset[str] = frozenset(
+  {
+    "register_buffer",
+    "register_parameter",
+    "state_dict",
+    "load_state_dict",
+    "parameters",
+  }
+)
+_OPTIMIZER_METHODS: frozenset[str] = frozenset({"step", "zero_grad"})
+IMPLICIT_RECEIVER_METHOD_OPS: frozenset[str] = _MODULE_CONTAINER_METHODS | _OPTIMIZER_METHODS
 
 
 def _has_verified_target_mapping(rewriter: "RewriterHost", candidate_api: str) -> bool:
@@ -99,8 +111,13 @@ def handle_pre_checks(
   plugin_claim, is_inplace = _resolve_plugin_and_inplace_flags(rewriter, func_name)
 
   # 2b. Heuristic: In-Place Unrolling
+  leaf_attr = (
+    original.func.attr.value
+    if isinstance(original.func, cst.Attribute) and isinstance(original.func.attr, cst.Name)
+    else (func_name or "")
+  )
   should_unroll = is_inplace or (
-    not plugin_claim and func_name is not None and func_name.endswith("_") and not func_name.startswith("__")
+    not plugin_claim and leaf_attr.endswith("_") and leaf_attr != "_" and not leaf_attr.startswith("__")
   )
   if should_unroll:
     hook = get_hook("unroll_inplace_ops")
@@ -140,6 +157,21 @@ def handle_pre_checks(
   return False, updated
 
 
+def _is_resolvable_candidate(rewriter: "RewriterHost", candidate_api: str) -> bool:
+  """Check whether ``candidate_api`` has a target mapping or resolves to a known abstract operation.
+
+  Args:
+      rewriter: Active ``RewriterHost`` instance.
+      candidate_api: Candidate qualified API string or canonical operation identifier.
+
+  Returns:
+      ``True`` if ``candidate_api`` resolves on ``rewriter``.
+  """
+  return _has_verified_target_mapping(rewriter, candidate_api) or (
+    query_resolve_operation(rewriter.semantics, candidate_api) is not None
+  )
+
+
 def resolve_implicit_method(
   rewriter: "RewriterHost",
   original: cst.Call,
@@ -162,6 +194,14 @@ def resolve_implicit_method(
     is_self = isinstance(receiver, cst.Name) and receiver.value == "self"
     is_module = rewriter._is_module_alias(receiver)
 
+    if is_self:
+      in_mod = bool(
+        rewriter.context.in_module_class
+        or (rewriter.context.signature_stack and rewriter.context.signature_stack[-1].is_module_method)
+      )
+      if in_mod and leaf_method in _MODULE_CONTAINER_METHODS:
+        return leaf_method
+
     if not is_self and not is_module:
       # 1. Symbol Table Inference
       sym_table = rewriter.context.symbol_table
@@ -171,10 +211,16 @@ def resolve_implicit_method(
           fw = resolve_tensor_framework(sym_type)
           if fw is not None and fw != "unknown":
             candidate_api = f"{fw}.Tensor.{leaf_method}"
+          elif isinstance(sym_type, ModuleSymbolType):
+            candidate_api = (
+              leaf_method
+              if str(sym_type.path).endswith(".optim.Optimizer") and leaf_method in _OPTIMIZER_METHODS
+              else f"{sym_type.path}.{leaf_method}"
+            )
           else:
             candidate_api = f"{sym_type.name}.{leaf_method}"
 
-          if _has_verified_target_mapping(rewriter, candidate_api):
+          if _is_resolvable_candidate(rewriter, candidate_api):
             return candidate_api
 
       # 2. Implicit Method Roots Fallback

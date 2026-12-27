@@ -9,7 +9,7 @@ import typing
 
 from ml_switcheroo_compiler.contracts.iso import CheckedIso
 from ml_switcheroo_compiler.core.errors import BackendEmitFault, CompilerDomainError, FrontendLiftFault
-from ml_switcheroo_ir import Err, Ok, Result
+from ml_switcheroo_ir import AttributeValue, Err, Ok, Result
 from pydantic import JsonValue
 from typing_extensions import override
 
@@ -126,6 +126,24 @@ class IrBackend(CompilerBackend):
     proven = coerce_to_acyclic_proven(graph, allow_cycle_fallback=True)
     return self.compile_proven_to_json(proven)
 
+  @classmethod
+  def _serialize_attr_json(cls, value: AttributeValue) -> JsonValue:
+    """Convert an ``AttributeValue`` into a lossless JSON-compatible ``JsonValue``.
+
+    Args:
+        value: Attribute value from ``LogicalNode.attributes``.
+
+    Returns:
+        JSON-compatible scalar, list, or dictionary value.
+    """
+    if value is None or isinstance(value, (bool, int, float, str)):
+      return value
+    if isinstance(value, (list, tuple)):
+      return [cls._serialize_attr_json(item) for item in value]
+    if isinstance(value, dict):
+      return {str(k): cls._serialize_attr_json(v) for k, v in sorted(value.items())}
+    return str(value)
+
   def compile_proven_to_json(self, proven: ProvenGraph[AcyclicSortedPhase]) -> str:
     """Serialize a ``ProvenGraph[AcyclicSortedPhase]`` into canonical, deterministic JSON.
 
@@ -138,20 +156,30 @@ class IrBackend(CompilerBackend):
     graph = proven.graph
     sorted_nodes = list(proven.ordered_nodes)
 
-    # Build node-level inputs map from edges
-    inputs_map: dict[str, list[str]] = {n.id: [] for n in sorted_nodes}
-    for edge in graph.edges:
-      inputs_map[edge.target].append(edge.source)
+    # Build node-level inputs map from edges preserving exact positional (target_idx, order)
+    incoming_by_target: dict[str, list[tuple[int, int, str]]] = {n.id: [] for n in sorted_nodes}
+    for edge_idx, edge in enumerate(graph.edges):
+      incoming_by_target.setdefault(edge.target, []).append((edge.target_idx, edge_idx, edge.source))
+    inputs_map: dict[str, list[str]] = {
+      target_id: [src for _, _, src in sorted(entries)] for target_id, entries in incoming_by_target.items()
+    }
 
     nodes_payload: list[dict[str, JsonValue]] = []
     for node in sorted_nodes:
       op_type = str(node.op_type)
       node_attrs = node.attributes
       sorted_attrs: dict[str, JsonValue] = {
-        str(k): str(v) if not isinstance(v, (int, float, bool)) else v
-        for k, v in sorted(node_attrs.items())
-        if k not in _INTERNAL_TRIVIA_KEYS
+        str(k): self._serialize_attr_json(v) for k, v in sorted(node_attrs.items()) if k not in _INTERNAL_TRIVIA_KEYS
       }
+      edge_inputs = list(inputs_map.get(node.id, []))
+      ordered_node_inputs: list[JsonValue] = [
+        str(inp)
+        for inp in (
+          list(node.inputs)
+          if node.inputs and len(node.inputs) == len(edge_inputs) and set(node.inputs) == set(edge_inputs)
+          else edge_inputs
+        )
+      ]
       node_dict: dict[str, JsonValue] = {
         "id": node.id,
         "kind": op_type,
@@ -160,7 +188,7 @@ class IrBackend(CompilerBackend):
         "version": int(node.version),
         "metadata": sorted_attrs,
         "attributes": sorted_attrs,
-        "inputs": list(sorted(inputs_map.get(node.id, []))),
+        "inputs": ordered_node_inputs,
       }
       sharding_spec = extract_partition_spec(node.sharding)
       if sharding_spec is not None:
@@ -171,7 +199,15 @@ class IrBackend(CompilerBackend):
       nodes_payload.append(node_dict)
 
     edges_payload: list[JsonValue] = [
-      {"source": edge.source, "target": edge.target} for edge in sorted(graph.edges, key=lambda e: (e.source, e.target))
+      (
+        {"source": edge.source, "target": edge.target, "target_idx": edge.target_idx}
+        if edge.target_idx != 0
+        else {"source": edge.source, "target": edge.target}
+      )
+      for _, edge in sorted(
+        enumerate(graph.edges),
+        key=lambda pair: (pair[1].target, pair[1].target_idx, pair[0], pair[1].source),
+      )
     ]
 
     payload: dict[str, JsonValue] = {
@@ -252,8 +288,15 @@ class IrBackend(CompilerBackend):
 
     lines.append("    edges = [")
     lines.extend(
-      f"        sw_ir.LogicalEdge(source={edge.source!r}, target={edge.target!r}),"
-      for edge in sorted(graph.edges, key=lambda e: (e.source, e.target))
+      (
+        f"        sw_ir.LogicalEdge(source={edge.source!r}, target={edge.target!r}, target_idx={edge.target_idx}),"
+        if edge.target_idx != 0
+        else f"        sw_ir.LogicalEdge(source={edge.source!r}, target={edge.target!r}),"
+      )
+      for _, edge in sorted(
+        enumerate(graph.edges),
+        key=lambda pair: (pair[1].target, pair[1].target_idx, pair[0], pair[1].source),
+      )
     )
     lines.append("    ]")
 

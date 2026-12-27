@@ -2,8 +2,13 @@
 import mlx.core as mx
 
 def data_pipeline(tensors, batch_size=32):
+  # <SWITCHEROO_FAILED_TO_TRANS>
+  # Reason: No mapping available for 'tensorflow.data.Dataset.from_tensor_slices' -> 'mlx'
+  # Hint: Replace 'tensorflow.data.Dataset.from_tensor_slices' with an explicit 'mlx' implementation.
   # Tier 3: tf.data Input Pipeline
   dataset = tf.data.Dataset.from_tensor_slices(tensors)
+  # </SWITCHEROO_FAILED_TO_TRANS>
+  ...
   loader = dataset.shuffle(1024).batch(batch_size)
   return loader
 
@@ -11,7 +16,12 @@ def data_pipeline(tensors, batch_size=32):
 import tensorflow as tf
 
 def data_pipeline(tensors, batch_size=32):
+  # <SWITCHEROO_FAILED_TO_TRANS>
+  # Reason: No mapping available for 'tensorflow.data.Dataset.from_tensor_slices' -> 'mlx'
+  # Hint: Replace 'tensorflow.data.Dataset.from_tensor_slices' with an explicit 'mlx' implementation.
   # Tier 3: tf.data Input Pipeline
   dataset = tf.data.Dataset.from_tensor_slices(tensors)
+  # </SWITCHEROO_FAILED_TO_TRANS>
+  ...
   loader = dataset.shuffle(1024).batch(batch_size)
   return loader

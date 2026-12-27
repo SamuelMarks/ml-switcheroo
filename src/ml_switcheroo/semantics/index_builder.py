@@ -199,9 +199,20 @@ class IndexBuilder:
     """
     score = priority_scores.get(abs_id, 0) + (_TIER_SCORE_OFFSETS.get(tier, 0) if tier is not None else 0)
     if isinstance(details, OperationDef):
+      has_init_api = any(
+        v is not None and isinstance(v.api, str) and ".initializers." in v.api for v in details.variants.values()
+      )
+      if has_init_api and tier != SemanticTier.ARRAY_API.value:
+        score -= 250
       return int(score + len(details.variants))
     raw_vars_val = details.get("variants")
     raw_vars = raw_vars_val if isinstance(raw_vars_val, dict) else {}
+    has_raw_init = any(
+      isinstance(v, dict) and isinstance(v.get("api"), str) and ".initializers." in str(v.get("api"))
+      for v in raw_vars.values()
+    )
+    if has_raw_init and tier != SemanticTier.ARRAY_API.value:
+      score -= 250
     return int(score + len(raw_vars))
 
   @staticmethod

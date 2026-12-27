@@ -169,18 +169,28 @@ class WatInstr(WatNode):
   opcode: WasmOpcode
   args: list[WasmArgument] = pydantic.Field(default_factory=list)
 
-  def __init__(self, opcode: WasmOpcode, args: list[WasmArgument] | None = None) -> None:
+  def __init__(
+    self,
+    opcode: WasmOpcode,
+    args: list[WasmArgument] | None = None,
+    leading_trivia: TriviaInput = None,
+  ) -> None:
     """Initialize WatInstr.
 
     Args:
         opcode: The instruction operation code.
         args: List of WebAssembly arguments for the instruction.
+        leading_trivia: Optional leading comment or whitespace trivia lines.
     """
-    super().__init__(opcode=opcode, args=args if args is not None else [])
+    super().__init__(
+      leading_trivia=leading_trivia,
+      opcode=opcode,
+      args=args if args is not None else [],
+    )
 
   @override
   def to_text(self, indent: int = 0) -> str:
-    """Render the instruction.
+    """Render the instruction including any leading comment trivia.
 
     Args:
         indent: Indentation level.
@@ -189,10 +199,11 @@ class WatInstr(WatNode):
         The rendered instruction string.
     """
     sp = "  " * indent
+    lead = "".join(f"{sp}{t.text}\n" for t in self.leading_trivia if t.text)
     args_str = " ".join(self.args)
     if args_str:
-      return f"{sp}{self.opcode} {args_str}"
-    return f"{sp}{self.opcode}"
+      return f"{lead}{sp}{self.opcode} {args_str}"
+    return f"{lead}{sp}{self.opcode}"
 
 
 class WatFunc(WatNode):

@@ -28,10 +28,10 @@ class LinearModel(nn.Module):
     def forward(self, x):
         return self.fc(x)
 """,
-  "jax": """from flax import nnx
+  "flax_nnx": """from flax import nnx
 import jax.numpy as jnp
 
-class LinearModel(nn.Module):
+class LinearModel(nnx.Module):
     def __init__(self, rngs: nnx.Rngs):
         self.fc = nnx.Linear(16, 32, rngs=rngs)
 
@@ -75,10 +75,10 @@ class ConvNet(nn.Module):
     def forward(self, x):
         return self.conv(x)
 """,
-  "jax": """from flax import nnx
+  "flax_nnx": """from flax import nnx
 import jax.numpy as jnp
 
-class ConvNet(nn.Module):
+class ConvNet(nnx.Module):
     def __init__(self, rngs: nnx.Rngs):
         self.conv = nnx.Conv(3, 16, 3, rngs=rngs)
 
@@ -122,7 +122,7 @@ FADD R1, R0, R0;
 // END Conv2d (conv)
 """
 
-FRAMEWORKS = ["torch", "jax", "mlx", "keras"]
+FRAMEWORKS = ["torch", "flax_nnx", "mlx", "keras"]
 ISAS = ["rdna", "nvidia_sass"]
 
 
@@ -152,7 +152,7 @@ def test_high_level_matrix_e2e(source: str, target: str) -> None:
   if target == "torch":
     assert "nn.Module" in converted
     assert "def forward(self" in converted
-  elif target == "jax":
+  elif target == "flax_nnx":
     assert "def __call__(self" in converted
   elif target == "mlx":
     assert "mlx.nn.Module" in converted or "nn.Module" in converted
@@ -186,7 +186,7 @@ def test_convnet_matrix_e2e(source: str, target: str) -> None:
   if target == "torch":
     assert "nn.Module" in converted
     assert "def forward(self" in converted
-  elif target == "jax":
+  elif target == "flax_nnx":
     assert "def __call__(self" in converted
   elif target == "mlx":
     assert "mlx.nn.Module" in converted or "nn.Module" in converted
@@ -235,7 +235,7 @@ def test_hardware_isa_to_high_level_e2e(source: str, target: str) -> None:
   if target == "torch":
     assert "nn.Module" in converted
     assert "def forward(self" in converted
-  elif target == "jax":
+  elif target == "flax_nnx":
     assert "def __call__(self" in converted
   elif target == "mlx":
     assert "mlx.nn.Module" in converted

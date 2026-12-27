@@ -25,7 +25,7 @@ def test_nvidia_sass_macro_rnn() -> None:
 
   opcodes: list[str] = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
   assert "FFMA" in opcodes
-  assert "MUFU" in opcodes
+  assert "MUFU.TANH" in opcodes
 
 
 def test_nvidia_sass_macro_lstm() -> None:

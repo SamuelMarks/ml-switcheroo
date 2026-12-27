@@ -59,11 +59,9 @@ def test_capture_eval_state() -> None:
   ctx.metadata = {}
 
   node: cst.Call = cst.ensure_type(cst.parse_expression("model.eval()"), cst.Call)
-  new_node: cst.BaseExpression = cst.ensure_type(capture_eval_state(node, ctx), cst.Call)
+  new_node: cst.BaseExpression = cst.ensure_type(capture_eval_state(node, ctx), cst.Name)
   code: str = cst.Module(body=[cst.SimpleStatementLine(body=[cst.Expr(value=new_node)])]).code
-  assert code.strip() == "None()"  # Because with_changes(func=Name("None"), args=[]) makes it None()
-  # Actually wait: The hook says `return node.with_changes(func=cst.Name("None"), args=[])`
-  # So `model.eval()` becomes `None()` not `None`. We just assert logic.
+  assert code.strip() == "None"
 
   assert ctx.metadata[_PLUGIN_KEY]["model"]["training"].value == "False"
 

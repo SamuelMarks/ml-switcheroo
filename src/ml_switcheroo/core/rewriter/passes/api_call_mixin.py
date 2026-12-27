@@ -14,7 +14,11 @@ import libcst as cst
 
 from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
 from ml_switcheroo.core.rewriter.calls.post import handle_post_processing
-from ml_switcheroo.core.rewriter.calls.pre import handle_pre_checks, resolve_implicit_method
+from ml_switcheroo.core.rewriter.calls.pre import (
+  IMPLICIT_RECEIVER_METHOD_OPS,
+  handle_pre_checks,
+  resolve_implicit_method,
+)
 from ml_switcheroo.core.rewriter.calls.strategy import execute_strategy
 from ml_switcheroo.core.rewriter.calls.utils import (
   is_builtin,
@@ -80,29 +84,38 @@ class CallRewriteHandler:
     self.host: RewriterHost = host
 
   def _report_strict_unmapped_call(self, func_name: str | None) -> None:
-    """Emit strict-mode diagnostics when ``func_name`` failed mapping resolution.
+    """Emit diagnostics when ``func_name`` failed mapping resolution and was not yet reported.
 
     Args:
         func_name: Resolved qualified source function name, if available.
     """
-    if not (self.host.strict_mode and func_name and func_name.startswith(f"{self.host.source_framework}.")):
+    if not func_name:
       return
     sem_obj = self.host.semantics
     abstract_id = (
       sem_obj.resolve_op_id(self.host.source_framework, func_name) if isinstance(sem_obj, _ResolveOpIdProtocol) else None
     )
+    is_source_prefixed = func_name.startswith(f"{self.host.source_framework}.")
+    if abstract_id is None and not (self.host.strict_mode and is_source_prefixed):
+      return
     sem_cand: SemanticsManager | PartialProtocol = sem_obj
     origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsProtocol) else {}
     lookup_id = abstract_id if abstract_id else func_name.split(".")[-1]
     tier = origins.get(lookup_id)
 
     if is_neural_on_math_backend(tier, self.host.target_framework):
-      self.host._report_failure(
+      msg = (
         f"Cannot map neural network abstraction '{func_name}' directly to pure math backend "
         f"'{self.host.target_framework}'. Use a framework like Flax or Keras."
       )
+    elif abstract_id is not None:
+      msg = f"No mapping available for '{func_name}' -> '{self.host.target_framework}'"
     else:
-      self.host._report_failure(f"API '{func_name}' not found in semantics.")
+      msg = f"API '{func_name}' not found in semantics."
+
+    if msg in self.host.context.current_stmt_errors:
+      return
+    self.host._report_failure(msg)
 
   def _resolve_call_target(
     self,
@@ -126,12 +139,15 @@ class CallRewriteHandler:
     Returns:
         Tuple of ``(effective_func_name, resolved_triple_or_none)``.
     """
+    if isinstance(original_node.func, cst.Name) and func_name in IMPLICIT_RECEIVER_METHOD_OPS:
+      return func_name, None
     if isinstance(self.host, TypedMappingLookupHost) and isinstance(self.host._get_mapping, types.MethodType):
       typed_hit = self.host._resolve_typed_mapping(func_name) if func_name else None
       if typed_hit is None:
         guessed_name = resolve_implicit_method(self.host, original_node, func_name)
         if guessed_name:
-          typed_hit = self.host._resolve_typed_mapping(guessed_name, silent=True)
+          is_known_op = query_resolve_operation(self.host.semantics, guessed_name) is not None
+          typed_hit = self.host._resolve_typed_mapping(guessed_name, silent=not is_known_op)
           func_name = guessed_name
       return func_name, typed_hit
 

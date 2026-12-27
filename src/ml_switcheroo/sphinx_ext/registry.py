@@ -152,12 +152,42 @@ def _extract_adapter_tiers(adapter: "FrameworkAdapter | RegisteredAdapterObject"
   return [t.value for t in supp_tiers] if supp_tiers else ["array", "neural", "extras"]
 
 
+def _framework_supports_neural(
+  fw_key: str,
+  final_hierarchy: HierarchyMap,
+  tier_metadata: typing.Mapping[str, list[str]] | None,
+) -> bool:
+  """Return whether ``fw_key`` or one of its child flavours supports ``'neural'``.
+
+  Args:
+      fw_key: Candidate root framework key.
+      final_hierarchy: Parent-to-children framework hierarchy.
+      tier_metadata: Optional mapping of framework/flavour keys to supported tier lists.
+
+  Returns:
+      ``True`` when ``fw_key`` or at least one child flavour supports ``'neural'``.
+  """
+  if tier_metadata is None:
+    return True
+  direct_tiers = tier_metadata.get(fw_key)
+  if direct_tiers is not None and "neural" in direct_tiers:
+    return True
+  for child in final_hierarchy.get(fw_key, []):
+    ckey = child.get("key", "")
+    if ckey and "neural" in tier_metadata.get(ckey, []):
+      return True
+  return direct_tiers is None
+
+
 def _resolve_default_target(
   src_fw: str,
   parent_key: str | None,
   src_flavour: str | None,
   priorities: list[str],
   final_hierarchy: HierarchyMap,
+  *,
+  required_tier: str = "array",
+  tier_metadata: typing.Mapping[str, list[str]] | None = None,
 ) -> tuple[str, str | None]:
   """Select the default target framework and optional flavour for an example starting from ``src_fw``.
 
@@ -167,6 +197,8 @@ def _resolve_default_target(
       src_flavour: Optional source flavour key.
       priorities: Ordered framework priority list.
       final_hierarchy: Sorted parent-to-children framework hierarchy.
+      required_tier: Semantic tier required by the example (``'array'``, ``'neural'``, ``'extras'``).
+      tier_metadata: Optional mapping of framework/flavour keys to supported tier lists.
 
   Returns:
       Tuple of ``(target_framework_key, optional_target_flavour_key)``.
@@ -177,13 +209,36 @@ def _resolve_default_target(
     try:
       curr_idx = priorities.index(src_fw)
       rotated = priorities[curr_idx + 1 :] + priorities[:curr_idx]
-      tgt_fw = next((c for c in rotated if c in candidates), None)
+      valid_ordered = [c for c in rotated if c in candidates]
+      if required_tier == "neural":
+        tgt_fw = next(
+          (c for c in valid_ordered if _framework_supports_neural(c, final_hierarchy, tier_metadata)),
+          None,
+        )
+      if tgt_fw is None and valid_ordered:
+        tgt_fw = valid_ordered[0]
     except ValueError:
-      tgt_fw = candidates[0]
+      if required_tier == "neural":
+        tgt_fw = next(
+          (c for c in candidates if _framework_supports_neural(c, final_hierarchy, tier_metadata)),
+          None,
+        )
+      if tgt_fw is None:
+        tgt_fw = candidates[0]
 
   resolved_tgt = tgt_fw or "target_placeholder"
-  tgt_flavour = final_hierarchy[resolved_tgt][0]["key"] if final_hierarchy.get(resolved_tgt) else None
-  return resolved_tgt, tgt_flavour
+  children = final_hierarchy.get(resolved_tgt, [])
+  if not children:
+    return resolved_tgt, None
+  if resolved_tgt == "jax" and required_tier != "neural":
+    return resolved_tgt, None
+  if required_tier == "neural":
+    for child in children:
+      ckey = child.get("key", "")
+      if ckey and (tier_metadata is None or "neural" in tier_metadata.get(ckey, ["neural"])):
+        return resolved_tgt, ckey
+  first_key = children[0].get("key", "")
+  return resolved_tgt, (first_key if first_key else None)
 
 
 def _collect_adapter_examples(
@@ -191,6 +246,7 @@ def _collect_adapter_examples(
   adapter: "FrameworkAdapter",
   priorities: list[str],
   final_hierarchy: HierarchyMap,
+  tier_metadata: typing.Mapping[str, list[str]] | None = None,
 ) -> dict[str, dict[str, str | bool | None]]:
   """Build interactive demo example records from ``adapter.get_tiered_examples()``.
 
@@ -199,6 +255,7 @@ def _collect_adapter_examples(
       adapter: Registered framework adapter instance.
       priorities: Ordered framework priority list.
       final_hierarchy: Sorted parent-to-children framework hierarchy.
+      tier_metadata: Optional mapping of framework/flavour keys to supported tier lists.
 
   Returns:
       Dictionary of example entries keyed by ``<key>_<tier_name>``.
@@ -208,10 +265,18 @@ def _collect_adapter_examples(
   src_fw = parent_key if parent_key else key
   src_flavour = key if parent_key else None
   display_fw = str(adapter.display_name) if adapter.display_name else key.title()
-  tgt_fw, tgt_flavour = _resolve_default_target(src_fw, parent_key, src_flavour, priorities, final_hierarchy)
 
   for tier_name, code in adapter.get_tiered_examples().items():
     req_tier = "array" if "math" in tier_name else ("neural" if "neural" in tier_name else "extras")
+    tgt_fw, tgt_flavour = _resolve_default_target(
+      src_fw,
+      parent_key,
+      src_flavour,
+      priorities,
+      final_hierarchy,
+      required_tier=req_tier,
+      tier_metadata=tier_metadata,
+    )
     clean_tier_name = tier_name.replace("tier", "")
     clean_label = clean_tier_name.split("_")[-1].capitalize() if "_" in clean_tier_name else clean_tier_name.capitalize()
     collected[f"{key}_{tier_name}"] = {
@@ -263,7 +328,7 @@ def scan_registry() -> tuple[HierarchyMap, str, str]:
   for key in fws:
     adapter = get_adapter(key)
     if adapter is not None:
-      examples.update(_collect_adapter_examples(key, adapter, priorities, final_hierarchy))
+      examples.update(_collect_adapter_examples(key, adapter, priorities, final_hierarchy, tier_metadata))
 
   examples.update(
     {

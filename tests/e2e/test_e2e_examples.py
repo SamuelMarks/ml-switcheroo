@@ -62,13 +62,13 @@ class E2ESemantics(SemanticsManager):
     self._add_op("mean", ["x"], torch="torch.mean", jax="jax.numpy.mean", keras="keras.ops.mean")
     self._add_op("sub", ["x", "y"], torch="torch.sub", jax="jax.numpy.subtract")
     self._add_op(
-      "Module", [], torch="torch.nn.Module", jax="flax.nnx.Module", keras="keras.Model", tier=SemanticTier.NEURAL
+      "Module", [], torch="torch.nn.Module", flax_nnx="flax.nnx.Module", keras="keras.Model", tier=SemanticTier.NEURAL
     )
     self._add_op(
       "Linear",
       ["in_features", "out_features"],
       torch="torch.nn.Linear",
-      jax="flax.nnx.Linear",
+      flax_nnx="flax.nnx.Linear",
       keras="keras.layers.Dense",
       tier=SemanticTier.NEURAL,
     )

@@ -117,7 +117,7 @@ class IrAdapter(
     nl = chr(10)
     return {
       "import": f"import ml_switcheroo_ir as sw_ir{nl}import numpy as np",
-      "convert_input": "sw_ir.LogicalNode(id='input', kind='Input', metadata={'value': str({np_var})})",
+      "convert_input": "sw_ir.LogicalNode(id='input', op_type='Input', attributes={'value': str({np_var})})",
       "to_numpy": "np.asarray({res_var})",
     }
 

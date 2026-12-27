@@ -230,13 +230,15 @@ class _MutableHelperState(ApiPassState):
     return self._strict_flag
 
   @override
-  def report_failure(self, msg: str) -> None:
-    """Record ``msg`` into ``self.failures``.
+  def report_failure(self, reason: str, *, hint: str | None = None) -> None:
+    """Record ``reason`` into ``self.failures``.
 
     Args:
-        msg: Failure message string.
+        reason: Failure message string.
+        hint: Optional completion hint string.
     """
-    self.failures.append(msg)
+    _ = hint
+    self.failures.append(reason)
 
 
 class MockHelper:

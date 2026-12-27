@@ -228,7 +228,6 @@ GRAMMAR = r"""
 
     results: VAL_ID (COMMA VAL_ID)*
     op_name: IDENTIFIER | STRING | SYM_ID
-    bare_id_list: IDENTIFIER (COMMA IDENTIFIER)*
 
     operands: LPAREN [operand_list] RPAREN
             | LPAREN DOT DOT DOT RPAREN
@@ -260,48 +259,21 @@ GRAMMAR = r"""
                 | LPAREN [TYPE (COMMA TYPE)*] RPAREN ARROW TYPE
                 | LPAREN [TYPE (COMMA TYPE)*] RPAREN ARROW LPAREN [TYPE (COMMA TYPE)*] RPAREN
 
-    // Missing grammar rules from LangRef
-    dialect_type: "!" (opaque_dialect_type | pretty_dialect_type)
-    dialect_type_body: LANGLE dialect_type_contents+ RANGLE
-    dialect_type_contents: dialect_type_body | IDENTIFIER
+    // Generic operation, property, location, and type alias productions
     dictionary_properties: LANGLE dictionary_attribute RANGLE
-    entry_block: operation+
     function_type: (TYPE | type_list_parens) ARROW (TYPE | type_list_parens)
     generic_operation: STRING [LPAREN [value_use_list] RPAREN] [successor_list] [region_list] [dictionary_properties] [dictionary_attribute] [COLON function_type]
     op_result: VAL_ID [COLON NUMBER]
     op_result_list: op_result (COMMA op_result)* EQ
-    opaque_dialect_attribute: dialect_namespace dialect_attribute_body
-    opaque_dialect_type: dialect_namespace dialect_type_body
-    pretty_dialect_attribute: dialect_namespace DOT pretty_dialect_attribute_lead_ident
-    pretty_dialect_attribute_lead_ident: IDENTIFIER
-    pretty_dialect_type: dialect_namespace DOT pretty_dialect_type_lead_ident
-    pretty_dialect_type_lead_ident: IDENTIFIER
     region_list: LPAREN region (COMMA region)* RPAREN
-    ssa_use: value_use
-    ssa_use_and_type: ssa_use COLON TYPE
-    ssa_use_and_type_list: ssa_use_and_type (COMMA ssa_use_and_type)*
     successor: CARET_ID [COLON block_arg_list]
     successor_list: LBRACK successor (COMMA successor)* RBRACK
     trailing_location: IDENTIFIER LPAREN STRING RPAREN
     type_alias: TYPE
     type_alias_def: type_alias EQ TYPE
-    type_list_no_parens: TYPE (COMMA TYPE)*
     type_list_parens: LPAREN [TYPE (COMMA TYPE)*] RPAREN
-    value_id_and_type: VAL_ID COLON TYPE
-    value_id_and_type_list: value_id_and_type (COMMA value_id_and_type)*
-    value_id_list: VAL_ID (COMMA VAL_ID)*
     value_use: VAL_ID [ATTR_ALIAS_ID]
     value_use_list: value_use (COMMA value_use)*
-    dialect_namespace: IDENTIFIER
-    dialect_attribute_body: LANGLE dialect_attribute_contents+ RANGLE
-    dialect_attribute_contents: dialect_attribute_body | IDENTIFIER
-
-    digit: /[0-9]/
-    hex_digit: /[0-9a-fA-F]/
-    hexadecimal_literal: /0x[0-9a-fA-F]+/
-    id_punct: /[$._-]/
-    letter: /[a-zA-Z]/
-    suffix_id: /[0-9]+|([a-zA-Z$._-][a-zA-Z0-9$._-]*)/
 
     EQ: "="
     COMMA: ","

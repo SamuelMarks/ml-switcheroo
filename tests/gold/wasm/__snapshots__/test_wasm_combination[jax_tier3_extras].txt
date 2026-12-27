@@ -1,8 +1,18 @@
 --- Forward ---
 # Use Optax for optimization:
 import optax
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: No mapping available for 'optax.adam' -> 'numpy'
+# Hint: Replace 'optax.adam' with an explicit 'numpy' implementation.
 optimizer = optax.adam(learning_rate=0.01)
+# </SWITCHEROO_FAILED_TO_TRANS>
+...
 --- Backward ---
 # Use Optax for optimization:
 import optax
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: No mapping available for 'optax.adam' -> 'numpy'
+# Hint: Replace 'optax.adam' with an explicit 'numpy' implementation.
 optimizer = optax.adam(learning_rate=0.01)
+# </SWITCHEROO_FAILED_TO_TRANS>
+...

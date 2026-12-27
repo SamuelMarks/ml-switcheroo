@@ -1,17 +1,50 @@
 --- Forward ---
 import jax.numpy as jnp
-import flax.nnx as nnx
+import torch.nn as nn
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: Target framework 'jax' does not support Neural Network classes.
+# Hint: Pure 'jax' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class QwenBlock(nnx.Module):
-    def __init__(self, rngs: nnx.Rngs):
+class QwenBlock:
+    def __init__(self):
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         # Standard HF-style separate projections
-        self.q_proj = nnx.Linear(1024, 1024, rngs=rngs)
-        self.k_proj = nnx.Linear(1024, 1024, rngs=rngs)
-        self.v_proj = nnx.Linear(1024, 1024, rngs=rngs)
+        self.q_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
+        self.k_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
+        self.v_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
 
-        self.gate_proj = nnx.Linear(1024, 4096, rngs=rngs)
-        self.up_proj = nnx.Linear(1024, 4096, rngs=rngs)
-        self.down_proj = nnx.Linear(4096, 1024, rngs=rngs)
+        self.gate_proj = nn.Linear(1024, 4096)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
+        self.up_proj = nn.Linear(1024, 4096)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
+        self.down_proj = nn.Linear(4096, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
     def __call__(self, x):
         # Attention
@@ -26,24 +59,58 @@ class QwenBlock(nnx.Module):
         mlp_out = self.down_proj(gate * up)
 
         return q, mlp_out
+# </SWITCHEROO_FAILED_TO_TRANS>
+...
 
 --- Backward ---
 import torch
 import torch.nn as nn
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: Target framework 'jax' does not support Neural Network classes.
+# Hint: Pure 'jax' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class QwenBlock(nn.Module):
+class QwenBlock:
     def __init__(self):
-        super().__init__()
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         # Standard HF-style separate projections
         self.q_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         self.k_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         self.v_proj = nn.Linear(1024, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
 
         self.gate_proj = nn.Linear(1024, 4096)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         self.up_proj = nn.Linear(1024, 4096)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Linear' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Linear'.
         self.down_proj = nn.Linear(4096, 1024)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
-    def forward(self, x):
+    def __call__(self, x):
         # Attention
         q = self.q_proj(x)
         k = self.k_proj(x)
@@ -56,3 +123,5 @@ class QwenBlock(nn.Module):
         mlp_out = self.down_proj(gate * up)
 
         return q, mlp_out
+# </SWITCHEROO_FAILED_TO_TRANS>
+...

@@ -107,7 +107,7 @@ class StableHloSpecImporter:
             if current_op and current_def:
               self._finalize_op(semantics, current_op, current_def)
             current_op = self._normalize_op_name(raw_name)
-            current_def = {"description": [], "raw_syntax": "", "std_args": []}
+            current_def = {"description": [], "raw_syntax": "", "std_args": [], "raw_name": raw_name}
       elif current_op:
         if token.type == "paragraph_open" and i + 1 < len(tokens) and tokens[i + 1].type == "inline":
           desc_list = current_def.get("description")
@@ -156,17 +156,21 @@ class StableHloSpecImporter:
     if not args:
       args = ["input"]
 
-    stablehlo_api_suffix = name.lower()
-    if name == "Add":
-      stablehlo_api_suffix = "add"
-    elif name == "Sub":
-      stablehlo_api_suffix = "subtract"
-    elif name == "Mul":
-      stablehlo_api_suffix = "multiply"
-    elif name == "Div":
-      stablehlo_api_suffix = "divide"
-    elif name == "Pow":
-      stablehlo_api_suffix = "power"
+    raw_mnemonic = details.get("raw_name")
+    if isinstance(raw_mnemonic, str) and raw_mnemonic:
+      stablehlo_api_suffix = raw_mnemonic
+    else:
+      stablehlo_api_suffix = name.lower()
+      if name == "Add":
+        stablehlo_api_suffix = "add"
+      elif name == "Sub":
+        stablehlo_api_suffix = "subtract"
+      elif name == "Mul":
+        stablehlo_api_suffix = "multiply"
+      elif name == "Div":
+        stablehlo_api_suffix = "divide"
+      elif name == "Pow":
+        stablehlo_api_suffix = "power"
 
     semantics[name] = {
       "description": desc,

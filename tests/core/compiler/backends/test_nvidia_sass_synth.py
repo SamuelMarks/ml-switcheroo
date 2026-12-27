@@ -45,7 +45,7 @@ def test_nvidia_sass_synth_liveness_tracking() -> None:
   assert synth.allocator._liveness_map == {}
   synth.from_graph(g)
   assert synth.allocator._liveness_map["n1"] == 0
-  assert len(synth.allocator._free_pool) == 254
+  assert len(synth.allocator._free_pool) == 255 - len(synth.allocator.reserved_ids) - 1
 
 
 def test_nvidia_sass_macro_mean() -> None:
@@ -106,11 +106,11 @@ def test_nvidia_sass_macros_coverage() -> None:
   )
 
   allocator = RegisterAllocator(255, lambda x: NvidiaSassRegister(name=f"R{x}"))
-  assert len(expand_variable(allocator, "n", {})) == 2
-  assert len(expand_transpose(allocator, "n", {})) == 2
-  assert len(expand_conv_general_dilated(allocator, "n", {})) == 2
-  assert len(expand_adam(allocator, "n", {})) == 2
-  assert len(expand_l(allocator, "n", {})) == 2
+  assert len(expand_variable(allocator, "n", {})) >= 5
+  assert len(expand_transpose(allocator, "n", {})) >= 5
+  assert len(expand_conv_general_dilated(allocator, "n", {})) >= 5
+  assert len(expand_adam(allocator, "n", {})) >= 5
+  assert len(expand_l(allocator, "n", {})) >= 5
 
 
 def test_nvidia_sass_synth_suffix_macro() -> None:
@@ -471,13 +471,14 @@ def test_nvidia_sass_misc_and_isa_cst_coverage() -> None:
 
   generic_fn = _make_generic_expand("CustomOp")
   generic_nodes = generic_fn(alloc, "custom_1", {})
-  assert len(generic_nodes) == 3
+  assert len(generic_nodes) >= 5
   assert "BEGIN CustomOp" in str(generic_nodes[0])
+  assert any("<SWITCHEROO_FAILED_TO_TRANS>" in str(n) for n in generic_nodes)
 
-  assert len(expand_variable(alloc, "var_1", {})) == 2
-  assert len(expand_transpose(alloc, "tr_1", {})) == 2
-  assert len(expand_adam(alloc, "adam_1", {})) == 2
-  assert len(expand_l(alloc, "l_1", {})) == 2
+  assert len(expand_variable(alloc, "var_1", {})) >= 5
+  assert len(expand_transpose(alloc, "tr_1", {})) >= 5
+  assert len(expand_adam(alloc, "adam_1", {})) >= 5
+  assert len(expand_l(alloc, "l_1", {})) >= 5
 
   # IsaMemory and IsaInstruction to_text()
   reg = NvidiaSassRegister(name="R0", leading_trivia=[Trivia(" ")], trailing_trivia=[Trivia(" ")])

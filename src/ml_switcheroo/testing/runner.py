@@ -247,6 +247,7 @@ class EquivalenceRunner:
 
     # State to track failure messages from inside the hypothesis loop
     failure_msg: list[str] = []
+    observed_result_counts: list[int] = []
 
     def run_check(inputs: dict[str, LiveRuntimeValue]) -> None:
       """Execute a single property-based test iteration using generated inputs.
@@ -294,6 +295,8 @@ class EquivalenceRunner:
         except (TypeError, ValueError, AttributeError, RuntimeError, KeyError, IndexError, ZeroDivisionError) as e:
           failure_msg.append(f"Crash in {fw}: {e}")
 
+      observed_result_counts.append(len(results))
+
       # Post-Execution Shape Check
       if shape_calc and "x" in inputs:
         try:
@@ -318,6 +321,8 @@ class EquivalenceRunner:
       if failure_msg:
         # Return the LAST failure (often most relevant)
         return False, f"Failures Detected: {failure_msg[-1]}"
+      if not any(count > 0 for count in observed_result_counts):
+        return True, "⚠️ Skipped (no installed frameworks executed)"
       return True, "✅ Verified"
     except (AssertionError, VerificationExecutionError, TypeError, ValueError, RuntimeError) as e:
       # Hypothesis raises explicit errors when assertions fail

@@ -26,7 +26,8 @@ def test_nvidia_sass_macro_sigmoid() -> None:
   assert f"BEGIN Sigmoid ({node_id})" in comments
 
   opcodes: list[str] = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
-  assert "MUFU" in opcodes
+  assert "MUFU.EX2" in opcodes
+  assert "MUFU.RCP" in opcodes
   assert "FADD" in opcodes
 
 
@@ -56,7 +57,8 @@ def test_nvidia_sass_macro_gelu() -> None:
   assert f"BEGIN GELU ({node_id})" in comments
 
   opcodes: list[str] = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
-  assert "MUFU" in opcodes
+  assert "MUFU.EX2" in opcodes
+  assert "MUFU.RCP" in opcodes
   assert "FMUL" in opcodes
 
 

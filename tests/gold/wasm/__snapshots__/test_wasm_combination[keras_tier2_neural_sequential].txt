@@ -1,25 +1,24 @@
 --- Forward ---
 import tensorflow as tf
-import keras
-from keras import layers
+import tensorflow.keras.layers as layers
 
 def build_model(input_shape):
   # Tier 2: Keras Sequential
   model = keras.Sequential([
-      tf.keras.layers.Dense(64, activation='relu', input_shape=input_shape),
-      tf.keras.layers.Dense(10, activation='softmax')
+      tf.keras.layers.Dense(activation='relu', input_shape=input_shape),
+      tf.keras.layers.Dense(activation='softmax')
   ])
   return model
 
 --- Backward ---
-import numpy as np
 import keras
-from keras import layers
+import keras.ops as ops
+import keras.layers as layers
 
 def build_model(input_shape):
   # Tier 2: Keras Sequential
   model = keras.Sequential([
-      layers.Dense(64, activation='relu', input_shape=input_shape),
-      layers.Dense(10, activation='softmax')
+      layers.Dense(activation='relu', input_shape=input_shape),
+      layers.Dense(activation='softmax')
   ])
   return model

@@ -1,23 +1,25 @@
 --- Forward ---
-from flax import nnx
-import numpy as np
+import keras
+import keras.layers as layers
+import keras.ops as ops
 
-class Net(nnx.Module):
+class Net(keras.Layer):
     def __init__(self):
-        self.linear = nnx.Linear(10, 10, rngs=rngs)
+        super().__init__()
+        self.linear = layers.Dense(units=10)
 
-    def __call__(self, x):
+    def call(self, x):
         x = self.linear(x)
-        return nnx.relu(x)
+        return ops.relu(x)
 
 --- Backward ---
-from flax import nnx
+import flax.nnx as nnx
 import jax.numpy as jnp
 
 class Net(nnx.Module):
     def __init__(self, rngs: nnx.Rngs):
-        self.linear = nnx.Linear(10, 10, rngs=rngs)
+        self.linear = nnx.Linear(out_features=10, rngs=rngs)
 
     def __call__(self, x):
         x = self.linear(x)
-        return nnx.relu(x, inplace=False)
+        return nnx.relu(x)

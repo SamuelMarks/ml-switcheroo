@@ -40,7 +40,7 @@ def test_convnet_macro_expansion(sass_engine: ASTEngine) -> None:
   assert "Unmapped Op" in code or "//" in code
   assert "BEGIN Linear (fc)" in code
   assert "L_GEMM_fc:" in code
-  assert code.count("ldg.e.f32") >= 4 or code.count("ldg") >= 1
+  assert code.lower().count("ldg.e") >= 3
   assert "iadd3" in code.lower() or "add" in code.lower()
   assert "R0" in code
   assert "RZ" in code

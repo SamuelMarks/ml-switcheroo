@@ -1,5 +1,5 @@
 --- Forward ---
-import numpy as np
+import keras.ops as ops
 
 # Tier 2: Neural Networks (Out of Scope for NumPy)
 # NumPy does not offer a built-in neural layer API.
@@ -7,6 +7,7 @@ import numpy as np
 # supported by the ml-switcheroo transpiler out-of-the-box.
 
 --- Backward ---
+import numpy as np
 
 # Tier 2: Neural Networks (Out of Scope for NumPy)
 # NumPy does not offer a built-in neural layer API.

@@ -51,6 +51,8 @@ T = typing.TypeVar("T", bound=BaseModel)
 
 ArgInjectorType = typing.Callable[[str, str | None], None]
 PreambleInjectorType = typing.Callable[[str], None]
+FailureReporterType = typing.Callable[[str, str | None], None]
+WarningReporterType = typing.Callable[[str], None]
 PluginMetadataValue: typing.TypeAlias = (
   JsonValue
   | cst.CSTNode
@@ -81,6 +83,8 @@ class HookContext:
   current_op_id: str | None = None
   source_framework: str = ""
   target_framework: str = ""
+  _runtime_config: RuntimeConfigType | None = None
+  _metadata: dict[str, PluginMetadataValue] | None = None
 
   def __init__(
     self,
@@ -105,14 +109,36 @@ class HookContext:
     self._runtime_config = config
     self._arg_injector = arg_injector
     self._preamble_injector = preamble_injector
+    self._failure_reporter: FailureReporterType | None = None
+    self._warning_reporter: WarningReporterType | None = None
     self._symbol_table = symbol_table
     self.hook_registry: HookRegistry = hook_registry if hook_registry is not None else get_default_hook_registry()
 
     self.source_framework = config.effective_source
     self.target_framework = config.effective_target
 
-    self.metadata: dict[str, PluginMetadataValue] = {}
+    self._metadata = {}
     self.current_op_id: str | None = None
+
+  @property
+  def metadata(self) -> dict[str, PluginMetadataValue]:
+    """Return per-conversion mutable plugin state dictionary.
+
+    Returns:
+        Mutable plugin metadata dictionary.
+    """
+    if self._metadata is None:
+      self._metadata = {}
+    return self._metadata
+
+  @metadata.setter
+  def metadata(self, value: dict[str, PluginMetadataValue]) -> None:
+    """Replace the per-conversion mutable plugin metadata dictionary.
+
+    Args:
+        value: New metadata dictionary.
+    """
+    self._metadata = value
 
   def resolve_type(self, node: cst.CSTNode) -> str | None:
     """Query the Symbol Table for the inferred type of a node.
@@ -175,6 +201,44 @@ class HookContext:
 
     return query_variant(self.semantics, self.current_op_id, self.target_framework)
 
+  def bind_diagnostic_reporters(
+    self,
+    *,
+    failure_reporter: FailureReporterType | None = None,
+    warning_reporter: WarningReporterType | None = None,
+  ) -> "HookContext":
+    """Bind statement-scoped failure and warning callbacks onto this ``HookContext``.
+
+    Args:
+        failure_reporter: Callback ``(reason, hint) -> None`` recording an untranslatable failure.
+        warning_reporter: Callback ``(message) -> None`` recording a statement warning.
+
+    Returns:
+        This ``HookContext`` instance with diagnostic reporters bound.
+    """
+    self._failure_reporter = failure_reporter
+    self._warning_reporter = warning_reporter
+    return self
+
+  def report_failure(self, reason: str, *, hint: str | None = None) -> None:
+    """Bubble an expression-level translation failure up to the enclosing statement escape hatch.
+
+    Args:
+        reason: Deterministic explanation of why the construct could not be translated.
+        hint: Optional actionable remediation hint for a human developer or LLM.
+    """
+    if self._failure_reporter is not None:
+      self._failure_reporter(reason, hint)
+
+  def report_warning(self, message: str) -> None:
+    """Record a statement-scoped translation warning from a plugin hook.
+
+    Args:
+        message: Human-readable warning text.
+    """
+    if self._warning_reporter is not None:
+      self._warning_reporter(message)
+
   def inject_signature_arg(self, name: str, annotation: str | None = None) -> None:
     """Request injection of an argument into the current function signature.
 
@@ -204,7 +268,8 @@ class HookContext:
     Returns:
         The configuration value.
     """
-    return self._runtime_config.plugin_settings.get(key, default)
+    settings = self._runtime_config.plugin_settings if self._runtime_config is not None else {}
+    return settings.get(key, default)
 
   def validate_settings(self, model: type[T]) -> T:
     """Validate global plugin settings against a plugin-specific Pydantic schema.
@@ -216,7 +281,8 @@ class HookContext:
         Validated configuration object.
     """
     relevant = model.model_fields.keys()
-    subset = {k: v for k, v in self._runtime_config.plugin_settings.items() if k in relevant}
+    settings = self._runtime_config.plugin_settings if self._runtime_config is not None else {}
+    subset = {k: v for k, v in settings.items() if k in relevant}
     return model.model_validate(subset)
 
   def lookup_api(self, op_name: str) -> str | None:
@@ -273,6 +339,7 @@ class HookContext:
 
 __all__ = [
   "AutoWireSpec",
+  "FailureReporterType",
   "FrameworkVariant",
   "HookCallable",
   "HookContext",
@@ -280,6 +347,7 @@ __all__ = [
   "HookRegistry",
   "PluginMetadataValue",
   "PluginTraits",
+  "WarningReporterType",
   "bind_hook_registry",
   "clear_hooks",
   "get_all_hook_metadata",

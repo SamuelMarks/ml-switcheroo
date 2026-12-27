@@ -106,8 +106,9 @@ def test_emit_names_calls_binops_and_constants() -> None:
   assert len(ops_f) == 1
 
   nested_call = cst.Call(func=cst.Call(func=cst.Name("foo"), args=[]), args=[])
-  val_nc, _ = host._emit_expression(nested_call)
-  assert val_nc.name == "%error"
+  val_nc, ops_nc = host._emit_expression(nested_call)
+  assert val_nc.name.startswith("%untranslated")
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in ops_nc[0].to_text()
 
 
 def test_emit_fallback_annotations_and_null_telemetry() -> None:
@@ -138,8 +139,9 @@ def test_emit_fallback_annotations_and_null_telemetry() -> None:
           default_semi: Whether to emit a trailing semicolon.
       """
 
-  val, _ = host._emit_expression(UnsupportedExpr())
-  assert val.name == "%error"
+  val, ops_u = host._emit_expression(UnsupportedExpr())
+  assert val.name.startswith("%untranslated")
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in ops_u[0].to_text()
 
   full_emitter = PythonToMlirEmitter()
   assert full_emitter._match_stmt_telemetry("x") is None

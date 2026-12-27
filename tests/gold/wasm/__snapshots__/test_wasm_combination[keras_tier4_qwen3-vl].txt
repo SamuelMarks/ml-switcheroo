@@ -1,6 +1,6 @@
 --- Forward ---
 import tensorflow as tf
-import keras
+import tensorflow.keras.layers as layers
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
@@ -8,7 +8,7 @@ class Qwen3VLVisionConfig:
     temporal_patch_size: int = 2
     patch_size: int = 14
 
-class Qwen3VLPatchEmbed(keras.Layer):
+class Qwen3VLPatchEmbed(tf.keras.layers.Layer):
     '''3D Convolutional patch embedding for vision input.'''
     def __init__(self, config: Qwen3VLVisionConfig):
         super().__init__()
@@ -19,21 +19,41 @@ class Qwen3VLPatchEmbed(keras.Layer):
 
     def call(self, hidden_states):
         cfg = self.config
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.shape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.shape' with an explicit 'tensorflow' implementation.
         seq_len = keras.ops.shape(hidden_states)[0]
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.reshape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.reshape' with an explicit 'tensorflow' implementation.
 
         hidden_states = keras.ops.reshape(
             hidden_states,
             [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size]
         )
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.transpose' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.transpose' with an explicit 'tensorflow' implementation.
         hidden_states = keras.ops.transpose(hidden_states, axes=[0, 2, 3, 4, 1])
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
         out = self.proj(hidden_states)
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.reshape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.reshape' with an explicit 'tensorflow' implementation.
         return keras.ops.reshape(out, [seq_len, cfg.hidden_size])
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
 --- Backward ---
-import keras.layers as layers
-import numpy as np
 import keras
+import keras.ops as ops
+import keras.layers as layers
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
@@ -41,7 +61,7 @@ class Qwen3VLVisionConfig:
     temporal_patch_size: int = 2
     patch_size: int = 14
 
-class Qwen3VLPatchEmbed(keras.Layer):
+class Qwen3VLPatchEmbed(tf.keras.layers.Layer):
     '''3D Convolutional patch embedding for vision input.'''
     def __init__(self, config: Qwen3VLVisionConfig):
         super().__init__()
@@ -52,12 +72,32 @@ class Qwen3VLPatchEmbed(keras.Layer):
 
     def call(self, hidden_states):
         cfg = self.config
-        seq_len = keras.ops.shape(hidden_states)[0]
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.shape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.shape' with an explicit 'tensorflow' implementation.
+        seq_len = ops.shape(hidden_states)[0]
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.reshape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.reshape' with an explicit 'tensorflow' implementation.
 
-        hidden_states = keras.ops.reshape(
+        hidden_states = ops.reshape(
             hidden_states, [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size]
         )
-        hidden_states = keras.ops.transpose(hidden_states, axes=[0, 2, 3, 4, 1])
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.transpose' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.transpose' with an explicit 'tensorflow' implementation.
+        hidden_states = ops.transpose(hidden_states, axes=[0, 2, 3, 4, 1])
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
         out = self.proj(hidden_states)
-        return keras.ops.reshape(out, [seq_len, cfg.hidden_size])
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.ops.reshape' -> 'tensorflow'
+        # Hint: Replace 'keras.ops.reshape' with an explicit 'tensorflow' implementation.
+        return ops.reshape(out, [seq_len, cfg.hidden_size])
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...

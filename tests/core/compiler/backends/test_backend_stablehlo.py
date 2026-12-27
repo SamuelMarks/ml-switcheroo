@@ -59,9 +59,10 @@ def test_stablehlo_backend_compile() -> None:
   code: str = backend.compile(graph)
 
   assert "Graph -> StableHLO compilation output" in code
-  assert "stablehlo.constant" in code
+  assert "func.func @main(%in1: tensor<f32>, %in2: tensor<f32>)" in code
   assert "stablehlo.add" in code
   assert "stablehlo.custom_call" in code
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in code
   assert '"@mul"' in code
   assert "return" in code
 

@@ -68,6 +68,10 @@ class MlirBackend(CompilerBackend):
     Returns:
         str: Generated MLIR code.
     """
+    incoming_by_target: dict[str, list[tuple[int, int, str]]] = {}
+    for edge_idx, edge in enumerate(proven.graph.edges):
+      incoming_by_target.setdefault(edge.target, []).append((edge.target_idx, edge_idx, edge.source))
+
     operations: list[OperationNode] = []
 
     for node in proven.ordered_nodes:
@@ -79,6 +83,8 @@ class MlirBackend(CompilerBackend):
         format_mlir_tensor_type(shape_meta, dtype_str) if isinstance(shape_meta, tuple) and shape_meta else "!sw.unknown"
       )
       leading_triv = extract_mlir_node_trivia(node_attrs)
+      incoming_srcs = [src for _, _, src in sorted(incoming_by_target.get(node.id, []))]
+      incoming_vals = [ValueNode(name=f"%{src}") for src in incoming_srcs]
 
       if op_type == "Input":
         val = node_attrs.get("value", "1")
@@ -99,9 +105,11 @@ class MlirBackend(CompilerBackend):
             leading_trivia=leading_triv,
           )
       elif op_type == "Output":
+        ret_sig = f"({', '.join(['!sw.unknown'] * len(incoming_vals))}) -> ()" if incoming_vals else "()"
         op = OperationNode(
           name='"sw.return"',
-          result_types=[TypeNode(body="()")],
+          operands=incoming_vals,
+          result_types=[TypeNode(body=ret_sig)],
           leading_trivia=leading_triv,
         )
       else:
@@ -112,11 +120,15 @@ class MlirBackend(CompilerBackend):
           val_str = v.decode("utf-8", errors="replace") if isinstance(v, bytes) else str(v)
           attrs.append(AttributeNode(name=k, value=f'"{val_str}"'))
 
+        op_sig = (
+          f"({', '.join(['!sw.unknown'] * len(incoming_vals))}) -> {res_type_body}" if incoming_vals else res_type_body
+        )
         op = OperationNode(
           name='"sw.op"',
           results=[ValueNode(name=f"%{node.id}")],
+          operands=incoming_vals,
           attributes=attrs,
-          result_types=[TypeNode(body=res_type_body)],
+          result_types=[TypeNode(body=op_sig)],
           leading_trivia=leading_triv,
         )
       operations.append(op)

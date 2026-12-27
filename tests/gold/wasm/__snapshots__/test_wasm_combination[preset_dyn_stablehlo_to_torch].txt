@@ -7,11 +7,21 @@ class GeneratedNet(nn.Module):
         super().__init__()
 
     def forward(self, x):
-        # StableHLO elementwise + custom_call lifted on-device
-        x = torch.abs(x, _x)
         x = stablehlo.op(x)
+        # StableHLO elementwise + custom_call lifted on-device
+        x = torch.abs(x)
         return x
 
 --- Backward ---
-module {sym_name = "GeneratedNet"} {func.func {sym_name = "__init__", function_type = (tensor<*xf32>) -> ()} {^entry(%self0: tensor<*xf32>):%1 = sw.op {type = "super"}%2 = sw.getattr (%1) {name = "__init__"}%3 = sw.call (%2)}func.func {sym_name = "forward", function_type = (tensor<*xf32>, tensor<*xf32>) -> tensor<*xf32>} : tensor<*xf32> {^entry(%self4: tensor<*xf32>, %x5: tensor<*xf32>):// StableHLO elementwise + custom_call lifted on-device
-%6 = stablehlo.abs (%x5, @_x) : tensor<*xf32>%7 = sw.op (%6) {type = "stablehlo.op"}func.return (%7)}}
+module {sym_name = "GeneratedNet"} {func.func @__init__ {sym_name = "__init__", function_type = (tensor<*xf32>) -> ()} {^entry(%self0: tensor<*xf32>):// <SWITCHEROO_FAILED_TO_TRANS>
+// Untranslated construct: 'super' -> target 'stablehlo'
+// Reason: Operation 'super' has no grounded StableHLO dialect mapping.
+// Hint: Register a 'stablehlo' variant for 'super' or lower into primitive StableHLO tensor ops.
+// </SWITCHEROO_FAILED_TO_TRANS>
+%1 = sw.op {type = "super"}%2 = sw.getattr (%1) {name = "__init__"}%3 = sw.call (%2)}func.func @forward {sym_name = "forward", function_type = (tensor<*xf32>, tensor<*xf32>) -> tensor<*xf32>}: tensor<*xf32> {^entry(%self4: tensor<*xf32>, %x5: tensor<*xf32>):// <SWITCHEROO_FAILED_TO_TRANS>
+// Untranslated construct: 'stablehlo.op' -> target 'stablehlo'
+// Reason: Operation 'stablehlo.op' has no grounded StableHLO dialect mapping.
+// Hint: Register a 'stablehlo' variant for 'stablehlo.op' or lower into primitive StableHLO tensor ops.
+// </SWITCHEROO_FAILED_TO_TRANS>
+%6 = sw.op (%x5) {type = "stablehlo.op"}// StableHLO elementwise + custom_call lifted on-device
+%7 = stablehlo.abs %6 : tensor<*xf32>func.return %7}}

@@ -38,7 +38,7 @@ def test_tensorflow_adapter_metadata_traits_syntax_and_wiring(monkeypatch: pytes
   assert "set_seed" in adapter.rng_seed_methods
 
   s_traits = adapter.structural_traits
-  assert s_traits.module_base == "keras.Layer"
+  assert s_traits.module_base == "tf.keras.layers.Layer"
   assert s_traits.forward_method == "call"
 
   p_traits = adapter.plugin_traits

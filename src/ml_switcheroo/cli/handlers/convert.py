@@ -37,6 +37,8 @@ class CliConvertOptions(BaseModel):
       output_path: Optional destination file or directory path.
       source: Optional source framework override (e.g. ``'torch'``).
       target: Optional target framework override (e.g. ``'jax'``).
+      source_flavour: Optional source child flavour override (e.g. ``'flax_nnx'``).
+      target_flavour: Optional target child flavour override (e.g. ``'flax_nnx'``).
       verify: Whether to generate and execute a verification harness test immediately.
       strict: Optional strict mode override on the Engine.
       intermediate: Optional intermediate representation format (e.g. ``'mlir'``).
@@ -55,6 +57,8 @@ class CliConvertOptions(BaseModel):
   output_path: Path | None = None
   source: str | None = None
   target: str | None = None
+  source_flavour: str | None = None
+  target_flavour: str | None = None
   verify: bool = False
   strict: bool | None = None
   intermediate: str | bool | None = None
@@ -98,6 +102,8 @@ def convert_monadic(options: CliConvertOptions) -> CompileM[None, int, Switchero
     RuntimeConfigOverrides(
       source=source,
       target=options.target,
+      source_flavour=options.source_flavour,
+      target_flavour=options.target_flavour,
       strict_mode=options.strict,
       intermediate=options.intermediate if isinstance(options.intermediate, str) else None,
       enable_sharding=options.enable_sharding,

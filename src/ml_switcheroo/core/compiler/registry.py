@@ -50,6 +50,7 @@ from ml_switcheroo.core.compiler.frontends.python import PythonFrontend
 from ml_switcheroo.core.compiler.frontends.rdna import RdnaLifter, RdnaParser
 from ml_switcheroo.core.compiler.ir import LogicalGraph
 from ml_switcheroo.core.cst.base import CSTNode
+from ml_switcheroo.core.escape_hatch import BlockCommentSyntax, DialectCommentSyntax, LineCommentSyntax
 from ml_switcheroo.core.mlir.generator import MlirToPythonGenerator
 from ml_switcheroo.core.mlir.stablehlo_parser import StableHloParser
 from ml_switcheroo.core.tensor_core import OnDeviceTraceTensor
@@ -527,6 +528,41 @@ def is_isa_source(source: str) -> bool:
   return source in _FRONTENDS and source != "python"
 
 
+_REGISTERED_DIALECT_COMMENTS: dict[str, DialectCommentSyntax] = {
+  "torch": LineCommentSyntax("#"),
+  "jax": LineCommentSyntax("#"),
+  "flax": LineCommentSyntax("#"),
+  "flax_nnx": LineCommentSyntax("#"),
+  "numpy": LineCommentSyntax("#"),
+  "keras": LineCommentSyntax("#"),
+  "tensorflow": LineCommentSyntax("#"),
+  "mlx": LineCommentSyntax("#"),
+  "paxml": LineCommentSyntax("#"),
+  "cpp": LineCommentSyntax("//"),
+  "nvidia_sass": LineCommentSyntax("//"),
+  "mlir": LineCommentSyntax("//"),
+  "stablehlo": LineCommentSyntax("//"),
+  "ir": LineCommentSyntax("//"),
+  "rdna": LineCommentSyntax(";"),
+  "wasm": LineCommentSyntax(";;"),
+  "latex_dsl": LineCommentSyntax("%"),
+  "tikz": LineCommentSyntax("%"),
+  "html": BlockCommentSyntax("<!--", "-->"),
+}
+
+
+def get_registered_dialect_comment_syntax(dialect: str) -> DialectCommentSyntax | None:
+  """Look up the registered :data:`DialectCommentSyntax` for a framework or compiler dialect.
+
+  Args:
+      dialect: Lowercased dialect or framework identifier.
+
+  Returns:
+      Matching ``DialectCommentSyntax`` if registered, otherwise ``None``.
+  """
+  return _REGISTERED_DIALECT_COMMENTS.get(dialect)
+
+
 def is_mlir_text_source(source: str) -> bool:
   """Determine whether `source` is registered as an MLIR/StableHLO textual frontend.
 
@@ -557,6 +593,7 @@ __all__ = [
   "PythonBackend",
   "get_backend_class",
   "get_backend_witness",
+  "get_registered_dialect_comment_syntax",
   "instantiate_backend",
   "is_isa_source",
   "is_isa_target",

@@ -1,15 +1,26 @@
 --- Forward ---
-import keras
+import tensorflow.keras.layers as layers
 
 def generate_noise(shape):
+  # <SWITCHEROO_FAILED_TO_TRANS>
+  # Reason: No mapping available for 'keras.random.SeedGenerator' -> 'tensorflow'
+  # Hint: Replace 'keras.random.SeedGenerator' with an explicit 'tensorflow' implementation.
   # Tier 3: Random Number Generation
   seed = keras.random.SeedGenerator(42)
+  # </SWITCHEROO_FAILED_TO_TRANS>
+  ...
   return keras.random.normal(shape, seed=seed)
 
 --- Backward ---
 import keras
+import keras.layers as layers
 
 def generate_noise(shape):
+  # <SWITCHEROO_FAILED_TO_TRANS>
+  # Reason: No mapping available for 'keras.random.SeedGenerator' -> 'tensorflow'
+  # Hint: Replace 'keras.random.SeedGenerator' with an explicit 'tensorflow' implementation.
   # Tier 3: Random Number Generation
   seed = keras.random.SeedGenerator(42)
+  # </SWITCHEROO_FAILED_TO_TRANS>
+  ...
   return keras.random.normal(shape, seed=seed)

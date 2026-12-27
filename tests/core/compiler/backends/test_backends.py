@@ -89,7 +89,8 @@ def test_python_snippet_emitter() -> None:
   assert "pass" in cst.Module(body=[stmt3]).code
   node_bad = LogicalNode("bad", "1bad_name")
   expr = emitter.emit_expression(node_bad, [])
-  assert cst.Module(body=[cst.SimpleStatementLine(body=[cst.Expr(value=expr)])]).code.strip() == "None"
+  assert cst.Module(body=[cst.SimpleStatementLine(body=[cst.Expr(value=expr)])]).code.strip() == "..."
+  assert len(emitter.diagnostics) == 1
   assert not emitter._is_stateful_layer(LogicalNode("func_1", "func_x"))
   assert not emitter._is_stateful_layer(LogicalNode("f", "functional.relu"))
   assert not emitter._is_stateful_layer(LogicalNode("o", "ops.add"))
@@ -98,7 +99,7 @@ def test_python_snippet_emitter() -> None:
   assert emitter._resolve_api_name("func_relu") == "torch.relu"
   assert emitter._resolve_api_name("nn.Module") == "nn.Module"
   emitter_jax = PythonSnippetEmitter(framework="jax")
-  assert emitter_jax._resolve_api_name("Linear") == "nnx.Linear"
+  assert emitter_jax._resolve_api_name("Linear") == "Linear"
   assert emitter_jax._resolve_api_name("relu") == "jnp.relu"
   emitter_keras = PythonSnippetEmitter(framework="keras")
   assert emitter_keras._resolve_api_name("Linear") == "keras.layers.Linear"
@@ -210,12 +211,18 @@ def test_python_backend_keras_layer_kind() -> None:
   call_torch = cst.ensure_type(assign_torch.value, cst.Call)
   func_torch = cst.ensure_type(call_torch.func, cst.Attribute)
   assert cst.ensure_type(func_torch.value, cst.Name).value == "nn"
+  backend_flax = PythonBackend(framework="flax_nnx")
+  init_stmt_flax = backend_flax._generate_layer_init(node)
+  assign_flax = cst.ensure_type(init_stmt_flax.body[0], cst.Assign)
+  call_flax = cst.ensure_type(assign_flax.value, cst.Call)
+  func_flax = cst.ensure_type(call_flax.func, cst.Attribute)
+  assert cst.ensure_type(func_flax.value, cst.Name).value == "nnx"
   backend_jax = PythonBackend(framework="jax")
   init_stmt_jax = backend_jax._generate_layer_init(node)
   assign_jax = cst.ensure_type(init_stmt_jax.body[0], cst.Assign)
   call_jax = cst.ensure_type(assign_jax.value, cst.Call)
-  func_jax = cst.ensure_type(call_jax.func, cst.Attribute)
-  assert cst.ensure_type(func_jax.value, cst.Name).value == "nnx"
+  assert cst.ensure_type(call_jax.func, cst.Name).value == "Dense"
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in cst.Module([init_stmt_jax]).code
   backend_mlx = PythonBackend(framework="mlx")
   init_stmt_mlx = backend_mlx._generate_layer_init(node)
   assign_mlx = cst.ensure_type(init_stmt_mlx.body[0], cst.Assign)

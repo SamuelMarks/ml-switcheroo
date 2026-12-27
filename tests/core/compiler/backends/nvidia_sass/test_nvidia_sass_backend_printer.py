@@ -49,5 +49,5 @@ def test_nvidia_sass_printer_emit() -> None:
   result: str = printer.emit(nodes)
 
   assert "L1:" in result
-  assert "mov" in result
+  assert "MOV" in result
   assert ".version" in result

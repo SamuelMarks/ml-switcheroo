@@ -5,12 +5,24 @@
 % Ensure 'midl.sty' is in your LaTeX path.
 % ------------------------------------------------------------------
 \documentclass[tikz, border=10pt, landscape]{standalone}
-\usepackage{midl}
+\IfFileExists{midl.sty}{\usepackage{midl}}{%
+  \newenvironment{DefModel}[1]{\begin{tikzpicture}\node[align=left,draw,rounded corners]\bgroup\textbf{\detokenize{#1}}\\[4pt]}{\egroup;\end{tikzpicture}}
+  \providecommand{\Attribute}[3]{\texttt{attr \detokenize{#1}: \detokenize{#2}(\detokenize{#3})}\\}
+  \providecommand{\Input}[2]{\texttt{input \detokenize{#1}: \detokenize{#2}}\\}
+  \providecommand{\Op}[4]{\texttt{\detokenize{#1} = \detokenize{#2}(\detokenize{#3}) -> \detokenize{#4}}\\}
+  \providecommand{\StateOp}[4]{\texttt{\detokenize{#1} = self.\detokenize{#2}(\detokenize{#3}) -> \detokenize{#4}}\\}
+  \providecommand{\Return}[1]{\texttt{return \detokenize{#1}}}
+}
 \begin{document}
 \begin{DefModel}{GeneratedNet}
   \Input{input}{[_]}
 \end{DefModel}
 \end{document}
 --- Backward ---
-module {sym_name = "GeneratedNet"} {func.func {sym_name = "__init__", function_type = (tensor<*xf32>) -> ()} {^entry(%self0: tensor<*xf32>):%1 = sw.op {type = "super"}%2 = sw.getattr (%1) {name = "__init__"}%3 = sw.call (%2)}func.func {sym_name = "forward", function_type = (tensor<*xf32>, tensor<*xf32>) -> ()} {^entry(%self4: tensor<*xf32>, %input5: tensor<*xf32>):
+module {sym_name = "GeneratedNet"} {func.func @__init__ {sym_name = "__init__", function_type = (tensor<*xf32>) -> ()} {^entry(%self0: tensor<*xf32>):// <SWITCHEROO_FAILED_TO_TRANS>
+// Untranslated construct: 'super' -> target 'stablehlo'
+// Reason: Operation 'super' has no grounded StableHLO dialect mapping.
+// Hint: Register a 'stablehlo' variant for 'super' or lower into primitive StableHLO tensor ops.
+// </SWITCHEROO_FAILED_TO_TRANS>
+%1 = sw.op {type = "super"}%2 = sw.getattr (%1) {name = "__init__"}%3 = sw.call (%2)}func.func @forward {sym_name = "forward", function_type = (tensor<*xf32>, tensor<*xf32>) -> ()} {^entry(%self4: tensor<*xf32>, %input5: tensor<*xf32>):
 }}

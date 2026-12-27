@@ -112,8 +112,7 @@ import mlx.nn as nn
 class MLP(mlx.nn.Module):
     def __init__(self):
         super().__init__()
-        self.func_l = nn.l(x)
 
     def __call__(self, model):
-        model = self.func_l(model)
+        model = l(model, x)
         return model

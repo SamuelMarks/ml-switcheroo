@@ -49,8 +49,13 @@ class MlirPrinter:
 
     if not has_module_op:
       out.append("module {\n")
-      # Optional: In MLIR backend tests we wrap in a function if it's raw
-      out.append("  func.func @main() {\n")
+      args_sig = ", ".join(f"{val.to_text()}: {typ.to_text()}" for val, typ in module.body.arguments)
+      out.append(f"  func.func @main({args_sig}) {{\n")
+
+      for tr in module.body.leading_trivia:
+        tr_txt = tr.text.rstrip("\n")
+        if tr_txt:
+          out.append(f"    {tr_txt}\n")
 
       # We process the operations directly to add indentation
       for op in module.body.operations:

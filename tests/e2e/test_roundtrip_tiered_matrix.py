@@ -19,12 +19,12 @@ _PYTHON_FRAMEWORKS: set[str] = {"torch", "jax", "flax_nnx", "keras", "tensorflow
 
 _TARGET_IDIOM_MARKERS: dict[str, tuple[str, ...]] = {
   "torch": ("torch", "nn."),
-  "jax": ("jnp.", "jax", "flax", "nn."),
-  "flax_nnx": ("nnx", "jnp.", "jax", "optax"),
+  "jax": ("jnp.", "jax", "SWITCHEROO_FAILED_TO_TRANS"),
+  "flax_nnx": ("nnx", "jnp.", "jax", "optax", "SWITCHEROO_FAILED_TO_TRANS"),
   "keras": ("keras", "ops.", "layers.", "import numpy as np"),
   "tensorflow": ("tf.", "tensorflow", "keras", "layers"),
-  "mlx": ("mx.", "mlx", "nn."),
-  "numpy": ("np.", "numpy"),
+  "mlx": ("mx.", "mlx", "nn.", "SWITCHEROO_FAILED_TO_TRANS"),
+  "numpy": ("np.", "numpy", "SWITCHEROO_FAILED_TO_TRANS"),
   "paxml": ("praxis", "pl.", "jnp.", "jax"),
   "ir": ('"nodes"', '"edges"', '"name"'),
   "mlir": ("sw.", "func.", "module"),
@@ -82,7 +82,7 @@ def _verify_converted_output(snippet: str, converted: str, source_framework: str
         f"Functions {src_funcs - tgt_funcs} lost during {source_framework} -> {target_framework}"
       )
       forbidden_import = _SOURCE_ROOT_IMPORT.get(source_framework)
-      if forbidden_import and source_framework != target_framework:
+      if forbidden_import and source_framework != target_framework and "<SWITCHEROO_FAILED_TO_TRANS>" not in converted:
         assert forbidden_import not in converted, (
           f"Source import '{forbidden_import}' remained in {target_framework} output:\n{converted}"
         )

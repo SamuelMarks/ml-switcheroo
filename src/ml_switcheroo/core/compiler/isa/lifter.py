@@ -250,6 +250,18 @@ def extract_on_device_kv_pairs(text: str) -> dict[str, str | int | float]:
   return extracted
 
 
+def _is_kernel_terminator_opcode(opcode: str) -> bool:
+  """Check whether ``opcode`` is a hardware kernel exit terminator (``EXIT`` or ``s_endpgm``).
+
+  Args:
+      opcode: Assembly instruction mnemonic.
+
+  Returns:
+      bool: ``True`` if ``opcode`` terminates the kernel program.
+  """
+  return opcode.upper() in ("EXIT", "S_ENDPGM")
+
+
 def _is_trivia_comment(text: str) -> bool:
   """Determine whether a non-marker comment should be preserved as leading trivia.
 
@@ -261,8 +273,19 @@ def _is_trivia_comment(text: str) -> bool:
   """
   return (
     bool(text)
-    and not text.startswith("RDNA Code Generation Initialized")
-    and not text.startswith("NVIDIA_SASS Code Generation")
+    and not text.startswith(
+      (
+        "RDNA Code Generation Initialized",
+        "NVIDIA_SASS Code Generation",
+        "NVIDIA_SASS Kernel",
+        "<SWITCHEROO_FAILED_TO_TRANS>",
+        "</SWITCHEROO_FAILED_TO_TRANS>",
+        "Untranslated construct:",
+        "Target: ",
+        "Reason: ",
+        "Hint: ",
+      )
+    )
     and text not in _INTERNAL_BOILERPLATE_COMMENTS
   )
 
@@ -572,6 +595,8 @@ class AnnotatedIsaRoundtripLifter(typing.Generic[NodeT, InstructionT, CommentT])
       elif current_block_id is not None and self._is_instruction(node):
         current_instructions.append(node)
       elif self._is_instruction(node):
+        if _is_kernel_terminator_opcode(node.opcode) and state.graph.nodes:
+          continue
         self._lift_orphan_annotated_instruction(state, node, instruction_counter)
         instruction_counter += 1
 
@@ -874,6 +899,9 @@ class RawIsaDataflowLifter(typing.Generic[NodeT, InstructionT, CommentT]):
         if _is_trivia_comment(text):
           pending_trivia.append(text)
       elif self._is_instruction(node):
+        if _is_kernel_terminator_opcode(node.opcode) and graph.nodes:
+          idx += 1
+          continue
         last_node_id = self._lift_raw_instruction(
           graph, node, instruction_counter, reg_defs, pending_trivia, last_node_id
         )

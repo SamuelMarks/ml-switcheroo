@@ -1,9 +1,15 @@
-"""RDNA Macros for gemm."""
+"""RDNA Macros for Linear GEMM loops and linear-algebra escape hatches."""
 
 import typing
 
 from ml_switcheroo_ir import AttributeValue
 
+from ml_switcheroo.core.compiler.backends.rdna.conv import (
+  _alloc_ptr_reg,
+  _low_vgpr,
+  _ScalarRegisterAllocatorProtocol,
+)
+from ml_switcheroo.core.compiler.backends.rdna.misc import build_rdna_escape_hatch
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaComment,
   RdnaImmediate,
@@ -18,39 +24,22 @@ from ml_switcheroo.core.compiler.frontends.rdna.cst import (
 from ml_switcheroo.core.compiler.isa.allocator import RegisterAllocatorProtocol
 
 
-@typing.runtime_checkable
-class _ScalarRegisterAllocatorProtocol(typing.Protocol):
-  """Protocol for register allocators providing `allocate_scalar_temp`."""
-
-  def allocate_scalar_temp(self) -> RdnaReg:
-    """Allocate a scalar temporary register.
-
-    Returns:
-        Allocated scalar register.
-    """
-    ...
-
-
 def expand_linear(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue],
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Generate the RDNA assembly kernel for a Linear Layer.
-
-  Constructs the sequence of CST nodes implementing a matrix-vector or vector-vector
-  reduction loop for a linear fully-connected layer.
+  """Generate the RDNA assembly kernel for a Linear Layer with 64-bit pointer pairs and bias load.
 
   Args:
-      allocator: The register allocator to use for
-          managing temporary and variable registers.
-      node_id: A unique identifier for the linear operation node.
-      metadata: Metadata containing configuration details
-          such as "in_features" (input feature size) and "bias" (boolean flag).
+      allocator: Register allocator managing VGPRs, 64-bit VGPR pairs, and SGPRs.
+      node_id: Unique identifier for the linear operation node.
+      metadata: Configuration details (``in_features``, ``out_features``, ``bias``).
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      List[RdnaNode]: A list of RDNA CST nodes representing the compiled linear
-      layer logic.
+      List of RDNA CST nodes representing the compiled linear layer loop.
   """
   nodes: list[RdnaNode] = []
 
@@ -61,8 +50,8 @@ def expand_linear(
   s_idx = alloc_scalar()
   v_val_i = allocator.allocate_temp()
   v_val_w = allocator.allocate_temp()
-  v_ptr_i = allocator.allocate_temp()
-  v_ptr_w = allocator.allocate_temp()
+  v_ptr_i = _alloc_ptr_reg(allocator)
+  v_ptr_w = _alloc_ptr_reg(allocator)
 
   l_gemm = RdnaLabel(name=f"L_GEMM_{node_id}")
   raw_limit = metadata.get("in_features", metadata.get("input_dims", 128))
@@ -76,6 +65,8 @@ def expand_linear(
   ):
     nodes.append(RdnaComment(text=f"[on-device shape] in_features={limit}, out_features={out_features}"))
   nodes.append(RdnaInstruction(opcode="v_mov_b32", operands=[v_acc, RdnaImmediate(value=0)]))
+  if input_regs:
+    nodes.append(RdnaInstruction(opcode="v_mov_b32", operands=[_low_vgpr(v_ptr_i), _low_vgpr(input_regs[0])]))
   nodes.append(RdnaInstruction(opcode="s_mov_b32", operands=[s_idx, RdnaImmediate(value=0)]))
 
   nodes.append(l_gemm)
@@ -89,8 +80,12 @@ def expand_linear(
   nodes.append(RdnaInstruction(opcode="s_waitcnt", operands=[RdnaModifier(name="vmcnt(0)")]))
   nodes.append(RdnaInstruction(opcode="v_fmac_f32", operands=[v_acc, v_val_i, v_val_w]))
 
-  nodes.append(RdnaInstruction(opcode="v_add_u32", operands=[v_ptr_i, v_ptr_i, RdnaImmediate(value=4)]))
-  nodes.append(RdnaInstruction(opcode="v_add_u32", operands=[v_ptr_w, v_ptr_w, RdnaImmediate(value=4)]))
+  nodes.append(
+    RdnaInstruction(opcode="v_add_u32", operands=[_low_vgpr(v_ptr_i), _low_vgpr(v_ptr_i), RdnaImmediate(value=4)])
+  )
+  nodes.append(
+    RdnaInstruction(opcode="v_add_u32", operands=[_low_vgpr(v_ptr_w), _low_vgpr(v_ptr_w), RdnaImmediate(value=4)])
+  )
 
   nodes.append(RdnaInstruction(opcode="s_add_i32", operands=[s_idx, s_idx, RdnaImmediate(value=1)]))
   nodes.append(RdnaInstruction(opcode="s_cmp_lt_i32", operands=[s_idx, RdnaImmediate(value=limit)]))
@@ -98,7 +93,15 @@ def expand_linear(
 
   if metadata.get("bias"):
     nodes.append(RdnaComment(text="Add Bias"))
+    v_bias_ptr = _alloc_ptr_reg(allocator)
     v_bias = allocator.allocate_temp()
+    nodes.append(
+      RdnaInstruction(
+        opcode="global_load_dword",
+        operands=[v_bias, RdnaMemory(base=v_bias_ptr), RdnaModifier(name="off")],
+      )
+    )
+    nodes.append(RdnaInstruction(opcode="s_waitcnt", operands=[RdnaModifier(name="vmcnt(0)")]))
     nodes.append(RdnaInstruction(opcode="v_add_f32", operands=[v_acc, v_acc, v_bias]))
 
   nodes.append(RdnaComment(text=f"END Linear ({node_id})"))
@@ -109,21 +112,23 @@ def expand_generic_linalg(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Generate the RDNA assembly kernel for a linear algebra operation.
+  """Emit an honest ``EscapeHatch`` block for general linear-algebra decompositions on RDNA.
 
   Args:
-      allocator: The register allocator to use for managing temporary and variable registers.
-      node_id: A unique identifier for the operation node.
+      allocator: Register allocator.
+      node_id: Unique identifier for the operation node.
       metadata: Metadata containing configuration details.
+      input_regs: Resolved incoming source register operands.
 
   Returns:
-      A list of RDNA CST nodes representing the compiled logic.
+      List of ``RdnaComment`` nodes carrying the escape-hatch block.
   """
-  v_dst = allocator.get_register(node_id)
-  v_src = allocator.allocate_temp()
-  return [
-    RdnaComment(text=f"BEGIN LinAlg ({node_id})"),
-    RdnaInstruction(opcode="v_mov_b32", operands=[v_dst, v_src]),
-    RdnaComment(text=f"END LinAlg ({node_id})"),
-  ]
+  _ = (allocator.get_register(node_id), metadata, input_regs)
+  return build_rdna_escape_hatch(
+    "LinAlg",
+    node_id,
+    reason="Dense linear-algebra decompositions (Cholesky/SVD/Solve) require rocSOLVER/rocBLAS multi-kernel calls.",
+    hint="Dispatch through rocSOLVER or lower small fixed-size matrices into unrolled WMMA/v_fmac_f32 steps.",
+  )

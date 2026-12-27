@@ -141,7 +141,7 @@ def _derive_outcome(
     rest = tuple(errors[1:]) if len(errors) > 1 else ()
     return FailedConversion(reason=primary, additional_reasons=rest, partial_code=code)
 
-  marker_count = EscapeHatch.count_hatches(code)
+  marker_count = EscapeHatch.count_hatches_any_dialect(code)
   if marker_count > 0 or len(errors) > 0:
     return DegradedWithEscapeHatches(
       code=code,

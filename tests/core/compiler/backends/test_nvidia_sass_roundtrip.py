@@ -73,12 +73,12 @@ def test_round_trip_math_op(semantics_mgr: SemanticsManager) -> None:
   g_in = LogicalGraph(nodes=nodes, edges=edges)
   backend = NvidiaSassBackend(semantics_mgr)
   sass_text: str = backend.compile(g_in)
-  assert "fadd" in sass_text
+  assert "FADD" in sass_text
   assert "Input x" in sass_text
   parser = NvidiaSassParser(sass_text)
   ast_nodes = parser.parse().statements
   assert len(ast_nodes) > 0
-  assert "fadd" in sass_text
+  assert "FADD" in sass_text
 
 
 def test_round_trip_macro_block(semantics_mgr: SemanticsManager) -> None:

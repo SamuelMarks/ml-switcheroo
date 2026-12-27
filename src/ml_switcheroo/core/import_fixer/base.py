@@ -26,6 +26,7 @@ class ImportFixerState:
       satisfied_injections: Set of ``ImportReq.signature`` strings already satisfied.
       path_to_alias: Mapping from dotted module paths to local alias names.
       target_framework: Optional target framework identifier from ``plan``.
+      has_escape_hatches: Whether the transformed module contains preserved escape-hatch blocks.
   """
 
   plan: ResolutionPlan
@@ -35,6 +36,7 @@ class ImportFixerState:
   satisfied_injections: set[str] = field(default_factory=set)
   path_to_alias: dict[str, str] = field(default_factory=dict)
   target_framework: str | None = None
+  has_escape_hatches: bool = False
 
   @classmethod
   def create(
@@ -42,6 +44,8 @@ class ImportFixerState:
     plan: ResolutionPlan,
     source_frameworks: str | typing.Iterable[str] | None = None,
     used_names: set[str] | None = None,
+    *,
+    has_escape_hatches: bool = False,
   ) -> "ImportFixerState":
     """Construct an initialized ``ImportFixerState`` from ``plan`` and caller options.
 
@@ -49,6 +53,7 @@ class ImportFixerState:
         plan: Pre-calculated ``ResolutionPlan`` describing required imports and mappings.
         source_frameworks: Framework(s) to explicitly strip imports for (e.g. ``'torch'``).
         used_names: Set of names actually used in the code body.
+        has_escape_hatches: Whether preserved escape-hatch blocks exist in the module.
 
     Returns:
         Initialized ``ImportFixerState`` instance.
@@ -68,6 +73,7 @@ class ImportFixerState:
       satisfied_injections=set(),
       path_to_alias=plan.path_to_alias,
       target_framework=plan.target_framework,
+      has_escape_hatches=has_escape_hatches,
     )
 
   def track_definition(self, alias_node: cst.ImportAlias) -> None:

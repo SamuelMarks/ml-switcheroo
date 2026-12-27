@@ -24,6 +24,7 @@ def make_isa_printer_fold(
   indent: int = 4,
   operand_tab_stop: int = 16,
   upper_case_opcode: bool = False,
+  instruction_terminator: str = ";",
 ) -> RecursiveFold[IsaNode, str]:
   """Construct a `RecursiveFold[IsaNode, str]` formatting ISA CST nodes into assembly lines.
 
@@ -31,6 +32,7 @@ def make_isa_printer_fold(
       indent: Number of leading spaces for instructions.
       operand_tab_stop: Column tab stop for aligning instruction operands.
       upper_case_opcode: Whether to format instruction mnemonics in uppercase.
+      instruction_terminator: Suffix appended after instructions (``";"`` for SASS, ``""`` for RDNA).
 
   Returns:
       `RecursiveFold[IsaNode, str]` witness folding any `IsaNode` to formatted assembly text.
@@ -51,13 +53,16 @@ def make_isa_printer_fold(
     if isinstance(node, IsaInstruction):
       opcode = node.opcode.upper() if upper_case_opcode else node.opcode.lower()
       prefix = " " * indent
+      pred = node.predicate if isinstance(node, _PredicatedInstructionProtocol) else None
+      pred_str = str(pred).strip() if pred is not None else ""
+      if pred_str and not pred_str.startswith("@"):
+        pred_str = f"@{pred_str}"
+      opcode_field = f"{pred_str} {opcode}" if pred_str else opcode
       if node.operands:
         operands_str = ", ".join(recurse(op).strip() for op in node.operands)
-        pred = node.predicate if isinstance(node, _PredicatedInstructionProtocol) else ""
-        opcode_field = f"@{pred} {opcode}" if pred else opcode
         padding = max(1, operand_tab_stop - len(opcode_field))
-        return f"{prefix}{opcode_field}{' ' * padding}{operands_str};"
-      return f"{prefix}{opcode};"
+        return f"{prefix}{opcode_field}{' ' * padding}{operands_str}{instruction_terminator}"
+      return f"{prefix}{opcode_field}{instruction_terminator}"
     if isinstance(node, IsaComment):
       return node.to_text()
     return node.to_text()
@@ -68,22 +73,31 @@ def make_isa_printer_fold(
 class IsaPrinter:
   """Standardized Assembly Printer with configurable formatting backed by `RecursiveFold`."""
 
-  def __init__(self, indent: int = 4, operand_tab_stop: int = 16, upper_case_opcode: bool = False) -> None:
+  def __init__(
+    self,
+    indent: int = 4,
+    operand_tab_stop: int = 16,
+    upper_case_opcode: bool = False,
+    instruction_terminator: str = ";",
+  ) -> None:
     """Initialize the ISA assembly printer.
 
     Args:
         indent: Number of leading spaces for instructions (default: 4).
         operand_tab_stop: Column tab stop for aligning instruction operands (default: 16).
         upper_case_opcode: Whether to format instruction mnemonics in uppercase (default: False).
+        instruction_terminator: Suffix appended after instructions (default: ``";"``).
     """
     self.indent = indent
     self.operand_tab_stop = operand_tab_stop
     self.upper_case_opcode = upper_case_opcode
+    self.instruction_terminator = instruction_terminator
     self._current_indent = 0
     self._fold: RecursiveFold[IsaNode, str] = make_isa_printer_fold(
       indent=indent,
       operand_tab_stop=operand_tab_stop,
       upper_case_opcode=upper_case_opcode,
+      instruction_terminator=instruction_terminator,
     )
 
   def emit(self, nodes: typing.Sequence[IsaNode]) -> str:

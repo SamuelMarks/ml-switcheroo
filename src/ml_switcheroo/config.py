@@ -553,9 +553,39 @@ class RuntimeConfig(BaseModel):
     description="Pre-captured hardware shapes from WebGPU/WASM browser runners.",
   )
 
+  @staticmethod
+  def _sanitize_flavour_for_parent(parent_framework: str, flavour: str | None) -> str | None:
+    """Validate that ``flavour`` belongs to ``parent_framework`` when ``flavour`` is a registered adapter.
+
+    Clears incompatible child flavours (e.g. ``target_flavour='flax_nnx'`` paired with
+    ``target_framework='numpy'``) while preserving compatible registered flavours and
+    unregistered custom sub-flavour tags.
+
+    Args:
+        parent_framework: Normalized root framework key.
+        flavour: Optional flavour identifier to check against ``parent_framework``.
+
+    Returns:
+        Compatible flavour identifier string, or ``None`` if blank or parent-incompatible.
+    """
+    if flavour is None:
+      return None
+    cleaned = flavour.strip()
+    if not cleaned:
+      return None
+    from ml_switcheroo.frameworks.base import get_adapter
+
+    flavour_adapter = get_adapter(cleaned) or get_adapter(cleaned.lower())
+    if flavour_adapter is not None:
+      parent = flavour_adapter.inherits_from
+      if parent is None or parent.lower() != parent_framework.lower():
+        return None
+      return cleaned.lower()
+    return cleaned
+
   @model_validator(mode="after")
   def _sync_mode_and_graph_optimization(self) -> "RuntimeConfig":
-    """Synchronize `mode` and `enable_graph_optimization` fields.
+    """Synchronize ``mode``, ``enable_graph_optimization``, and parent-compatible flavours.
 
     Returns:
         RuntimeConfig: Synchronized configuration instance.
@@ -564,6 +594,8 @@ class RuntimeConfig(BaseModel):
       self.enable_graph_optimization = True
     elif self.enable_graph_optimization and self.mode == ConversionMode.PRESERVE_TRIVIA:
       self.mode = ConversionMode.OPTIMIZED
+    self.source_flavour = self._sanitize_flavour_for_parent(self.source_framework, self.source_flavour)
+    self.target_flavour = self._sanitize_flavour_for_parent(self.target_framework, self.target_flavour)
     return self
 
   @field_validator("intermediate", mode="before")
@@ -680,8 +712,14 @@ class RuntimeConfig(BaseModel):
       if target
       else (toml_settings.target_framework if toml_settings.target_framework is not None else _resolve_default_target())
     )
-    final_src_flavour = source_flavour or toml_settings.source_flavour
-    final_tgt_flavour = target_flavour or toml_settings.target_flavour
+    final_src_flavour = RuntimeConfig._sanitize_flavour_for_parent(
+      final_source,
+      source_flavour if source_flavour is not None else toml_settings.source_flavour,
+    )
+    final_tgt_flavour = RuntimeConfig._sanitize_flavour_for_parent(
+      final_target,
+      target_flavour if target_flavour is not None else toml_settings.target_flavour,
+    )
     return final_source, final_target, final_src_flavour, final_tgt_flavour
 
   @staticmethod

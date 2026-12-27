@@ -13,7 +13,7 @@ def test_conv2d_keras_positional() -> None:
   engine = ASTEngine(semantics, config)
   result = engine.run(code)
 
-  assert "layers.Conv2D(32, 3)" in result.code
+  assert "layers.Conv2D(filters=32, kernel_size=3)" in result.code
 
 
 def test_conv2d_tensorflow_positional() -> None:
@@ -24,7 +24,7 @@ def test_conv2d_tensorflow_positional() -> None:
   engine = ASTEngine(semantics, config)
   result = engine.run(code)
 
-  assert "tf.keras.layers.Conv2D(32, 3)" in result.code
+  assert "tf.keras.layers.Conv2D(filters=32, kernel_size=3)" in result.code
 
 
 def test_conv_transpose2d_keras_positional() -> None:
@@ -35,7 +35,7 @@ def test_conv_transpose2d_keras_positional() -> None:
   engine = ASTEngine(semantics, config)
   result = engine.run(code)
 
-  assert "layers.Conv2DTranspose(32, 3" in result.code
+  assert "layers.Conv2DTranspose(filters=32, kernel_size=3" in result.code
 
 
 def test_conv1d_keras_positional() -> None:

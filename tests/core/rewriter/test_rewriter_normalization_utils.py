@@ -355,6 +355,8 @@ def test_normalize_arguments_packing() -> None:
   }
 
   target_impl = {
+    "inject_defaults": True,
+    "args": {"a": "a", "missing": "missing"},
     "pack_to_tuple": "v_packed",
     "pack_as": "Tuple",
     "arg_values": {
@@ -393,6 +395,7 @@ def test_normalize_arguments_missing_branches() -> None:
   }
 
   target_impl = {
+    "inject_defaults": True,
     "pack_to_tuple": "v_packed",
     "pack_as": "Tuple",  # covers 260
     "arg_values": {
@@ -545,7 +548,17 @@ def test_normalize_arguments_inject_defaults_false_and_bad_cst() -> None:
       raise RuntimeError("fail")
 
   details_bad = {"std_args": [{"name": "a", "default": BadCST()}]}
-  assert normalize_arguments(call, call, details_bad, {"args": {"a": "a"}}, "torch", lambda x: False) == []
+  assert (
+    normalize_arguments(
+      call,
+      call,
+      details_bad,
+      {"args": {"a": "a"}, "inject_defaults": True},
+      "torch",
+      lambda x: False,
+    )
+    == []
+  )
 
   with patch("ast.literal_eval", return_value="foo"):
     node = convert_value_to_cst("foo")

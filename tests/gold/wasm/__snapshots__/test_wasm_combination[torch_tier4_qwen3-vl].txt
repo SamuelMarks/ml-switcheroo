@@ -1,20 +1,35 @@
 --- Forward ---
+import jax
 import jax.numpy as jnp
-import flax.nnx as nnx
+import torch.nn as nn
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: Target framework 'jax' does not support Neural Network classes.
+# Hint: Pure 'jax' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed(nnx.Module):
+class Qwen3VLPatchEmbed:
     '''3D Convolutional patch embedding for vision input.'''
-    def __init__(self, rngs: nnx.Rngs, config: Qwen3VLVisionConfig):
+    def __init__(self, config: Qwen3VLVisionConfig):
         self.config = config
         kernel = (config.temporal_patch_size, config.patch_size, config.patch_size)
-        self.proj = nnx.Conv(
-            in_channels=config.in_channels, out_channels=config.hidden_size, kernel_size=kernel, stride=kernel, padding=0, bias=True, rngs=rngs)
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Conv3d' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Conv3d'.
+        self.proj = nn.Conv3d(
+            in_channels=config.in_channels,
+            out_channels=config.hidden_size,
+            kernel_size=kernel,
+            stride=kernel,
+            padding=0,
+            bias=True,
+        )
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
     def __call__(self, hidden_states: jax.Array) -> jax.Array:
         cfg = self.config
@@ -27,6 +42,8 @@ class Qwen3VLPatchEmbed(nnx.Module):
         out = self.proj(hidden_states)
 
         return out.reshape(seq_len, cfg.hidden_size)
+# </SWITCHEROO_FAILED_TO_TRANS>
+...
 
 --- Backward ---
 import torch
@@ -37,17 +54,24 @@ class Qwen3VLVisionConfig:
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
+# <SWITCHEROO_FAILED_TO_TRANS>
+# Reason: Target framework 'jax' does not support Neural Network classes.
+# Hint: Pure 'jax' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed(nn.Module):
+class Qwen3VLPatchEmbed:
     '''3D Convolutional patch embedding for vision input.'''
     def __init__(self, config: Qwen3VLVisionConfig):
-        super().__init__()
         self.config = config
         kernel = (config.temporal_patch_size, config.patch_size, config.patch_size)
-        self.proj = nn.Conv2d(
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: Cannot map neural network abstraction 'torch.nn.Conv3d' directly to pure math backend 'jax'. Use a framework like Flax or Keras.
+        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'jax' functions instead of stateful 'torch.nn.Conv3d'.
+        self.proj = nn.Conv3d(
             in_channels=config.in_channels, out_channels=config.hidden_size, kernel_size=kernel, stride=kernel, padding=0, bias=True)
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
-    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+    def __call__(self, hidden_states: torch.Tensor) -> torch.Tensor:
         cfg = self.config
         seq_len = hidden_states.shape[0]
 
@@ -58,3 +82,5 @@ class Qwen3VLPatchEmbed(nn.Module):
         out = self.proj(hidden_states)
 
         return out.reshape(seq_len, cfg.hidden_size)
+# </SWITCHEROO_FAILED_TO_TRANS>
+...

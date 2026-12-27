@@ -3,7 +3,7 @@
 module {
   func.func @main() {
     %x = "sw.constant" {value = 1} : i32
-    %relu1 = "sw.op" {type = "Relu"} : !sw.unknown
+    %relu1 = "sw.op" (%x) {type = "Relu"} : (!sw.unknown) -> !sw.unknown
   }
 }
 

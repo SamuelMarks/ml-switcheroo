@@ -36,7 +36,8 @@ def test_stablehlo_properties_and_harness_capability() -> None:
   assert isinstance(adapter.plugin_traits, PluginTraits)
   assert "import" in adapter.test_config
   assert adapter.harness_imports == []
-  assert "xla_bridge" in adapter.get_harness_init_code()
+  assert "jax.extend.backend" in adapter.get_harness_init_code()
+  assert "xla_bridge" not in adapter.get_harness_init_code()
   assert "np.asarray(obj)" in adapter.get_to_numpy_code()
   assert adapter.convert(456) == "456"
 

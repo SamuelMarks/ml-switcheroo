@@ -11,6 +11,7 @@ It handles:
 5.  **Weight Migration**: Loading/saving .h5 or .keras files via h5py.
 """
 
+import inspect
 import logging
 from types import ModuleType
 
@@ -119,9 +120,9 @@ class KerasAdapter(KerasIOMixin):
 
     """
     return {
+      "keras.layers": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="layers"),
       "keras": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="keras"),
       "keras.ops": ImportConfig(tier=SemanticTier.ARRAY_API, recommended_alias="ops"),
-      "keras.layers": ImportConfig(tier=SemanticTier.NEURAL, recommended_alias="layers"),
       "numpy": ImportConfig(tier=SemanticTier.ARRAY_API, recommended_alias="np"),
     }
 
@@ -253,11 +254,15 @@ class KerasAdapter(KerasIOMixin):
     defs = load_definitions("keras")
     if "ReLU" not in defs:
       defs["ReLU"] = StandardMap(api="keras.layers.ReLU")
-    if "Linear" not in defs:
-      defs["Linear"] = StandardMap(
-        api="keras.layers.Dense",
-        args={"out_features": "units", "in_features": "input_dim"},
-      )
+    defs["Linear"] = StandardMap(
+      api="keras.layers.Dense",
+      args={"out_features": "units", "in_features": None},
+    )
+    defs.setdefault("zeros", StandardMap(api="keras.ops.zeros", args={}))
+    defs.setdefault("ones", StandardMap(api="keras.ops.ones", args={}))
+    defs.setdefault("full", StandardMap(api="keras.ops.full"))
+    defs.setdefault("empty", StandardMap(api="keras.ops.empty"))
+    defs.setdefault("relu", StandardMap(api="keras.ops.relu"))
     if "Conv2d" not in defs:
       defs["Conv2d"] = StandardMap(
         api="keras.layers.Conv2D",
@@ -320,7 +325,22 @@ class KerasAdapter(KerasIOMixin):
     Returns:
         List of discovered GhostRef objects.
     """
-    return []
+    if module is None:
+      return []
+    excluded = block_list if block_list is not None else set()
+    try:
+      members = inspect.getmembers(module)
+    except (TypeError, ValueError, RuntimeError):
+      return []
+    refs: list[GhostRef] = []
+    for name, member in members:
+      if name.startswith("_") or name in excluded:
+        continue
+      if kind == "class" and isinstance(member, type):
+        refs.append(GhostRef(name=name, api_path=f"{prefix}.{name}" if prefix else name, kind="class"))
+      elif kind != "class" and callable(member) and not isinstance(member, type):
+        refs.append(GhostRef(name=name, api_path=f"{prefix}.{name}" if prefix else name, kind=kind))
+    return refs
 
   def _collect_live(self, category: SemanticTier) -> list[GhostRef]:
     """Scan live modules.

@@ -186,8 +186,13 @@ class PaxmlAdapter(JAXStackMixin):
                 try:
                     import jax
                     return jax.random.PRNGKey(seed)
-                except Exception:
-                    return "mock_jax_key"
+                except (ImportError, AttributeError, NameError) as exc:
+                    try:
+                        import pytest
+                        pytest.skip(f"JAX PRNGKey unavailable for PaxML harness: {exc}")
+                    except ImportError:
+                        pass
+                    raise RuntimeError(f"JAX PRNGKey unavailable for PaxML harness: {exc}") from exc
         """
     ).strip()
 

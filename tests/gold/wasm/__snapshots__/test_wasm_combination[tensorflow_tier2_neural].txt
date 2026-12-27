@@ -1,4 +1,5 @@
 --- Forward ---
+import mlx
 import mlx.core as mx
 
 class Model(tf.Module):
@@ -6,15 +7,16 @@ class Model(tf.Module):
   def __init__(self, in_features, out_features):
     super().__init__()
     self.w = tf.Variable(tf.random.normal([in_features, out_features]))
-    self.b = tf.Variable(tf.zeros([out_features]))
+    self.b = tf.Variable(mx.zeros([out_features]))
 
   def __call__(self, x):
     return tf.matmul(x, self.w) + self.b
 
 --- Backward ---
+import tensorflow.keras.layers as layers
 import tensorflow as tf
 
-class Model(keras.Layer):
+class Model(tf.keras.layers.Layer):
   # Tier 2: Low-level TF Module (Not Keras)
   def __init__(self, in_features, out_features):
     super().__init__()

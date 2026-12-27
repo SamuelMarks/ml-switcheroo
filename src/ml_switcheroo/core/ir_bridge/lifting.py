@@ -98,7 +98,9 @@ def _lift_non_python_source_for_trace(
   Returns:
       Tuple of ``(lifted_python_code, parsed_cst_module)``, or ``None`` if lifting fails.
   """
-  synth_fw = target_fw if get_adapter(target_fw) is not None else "flax_nnx"
+  from ml_switcheroo.config import default_source_framework
+
+  synth_fw = target_fw if get_adapter(target_fw) is not None else default_source_framework()
   try:
     if source_fw in ("rdna", "nvidia_sass"):
       from ml_switcheroo.core.compiler.frontends.nvidia_sass import NvidiaSassLifter, NvidiaSassParser

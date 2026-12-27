@@ -11,11 +11,29 @@ import libcst as cst
 from pydantic import JsonValue
 from typing_extensions import override
 
+from ml_switcheroo.core.cst.base import Trivia
 from ml_switcheroo.core.mlir.cst import AttributeNode, BlockNode, OperationNode, RegionNode, TypeNode, ValueNode
 from ml_switcheroo.core.mlir.emitter import PythonToMlirEmitter
+from ml_switcheroo.core.mlir.emitter_expr import build_mlir_escape_trivia
 from ml_switcheroo.core.mlir.type_inference import TypeInferencePass, parse_py_type_to_mlir
 from ml_switcheroo.core.mlir.types import FloatType, FunctionType, TensorType
 from ml_switcheroo.core.runtime_models import RuntimeTraceReport
+
+_BUILTIN_BINOP_TO_STABLEHLO: typing.Final[dict[str, str]] = {
+  "binop.add": "stablehlo.add",
+  "binop.sub": "stablehlo.subtract",
+  "binop.mul": "stablehlo.multiply",
+  "binop.div": "stablehlo.divide",
+  "binop.floordiv": "stablehlo.divide",
+  "binop.mod": "stablehlo.remainder",
+  "binop.pow": "stablehlo.power",
+  "binop.matmul": "stablehlo.dot",
+  "binop.and": "stablehlo.and",
+  "binop.or": "stablehlo.or",
+  "binop.xor": "stablehlo.xor",
+  "binop.lshift": "stablehlo.shift_left",
+  "binop.rshift": "stablehlo.shift_right_arithmetic",
+}
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.core.dsl import FrameworkVariant, OperationDef
@@ -194,9 +212,11 @@ class StableHloEmitter(PythonToMlirEmitter):
 
     op = OperationNode(
       name="func.func",
+      name_trivia=[Trivia(f" @{func_name} ")],
       attributes=attrs,
       regions=[RegionNode(blocks=[body_block])],
       result_types=result_types,
+      has_parens=False,
     )
     self.ctx.exit_scope()
     return op
@@ -217,7 +237,7 @@ class StableHloEmitter(PythonToMlirEmitter):
     cond_block = BlockNode(label="")
     cond_val, expr_ops = self._emit_expression(node.test)
     cond_block.operations.extend(expr_ops)
-    cond_block.operations.append(OperationNode(name="stablehlo.return", operands=[cond_val]))
+    cond_block.operations.append(OperationNode(name="stablehlo.return", operands=[cond_val], has_parens=False))
     cond_region = RegionNode(blocks=[cond_block])
 
     # 2. Body Region
@@ -227,7 +247,7 @@ class StableHloEmitter(PythonToMlirEmitter):
       "sw.return",
       "stablehlo.return",
     ):
-      body_block.operations.append(OperationNode(name="stablehlo.return", operands=[]))
+      body_block.operations.append(OperationNode(name="stablehlo.return", operands=[], has_parens=False))
     body_region = RegionNode(blocks=[body_block])
 
     while_op = OperationNode(
@@ -235,6 +255,7 @@ class StableHloEmitter(PythonToMlirEmitter):
       operands=[],  # We would need to capture state here
       regions=[cond_region, body_region],
       result_types=[],
+      has_parens=False,
     )
     ops.append(while_op)
     return ops
@@ -301,7 +322,13 @@ class StableHloEmitter(PythonToMlirEmitter):
       regions.append(RegionNode(blocks=[empty_block]))
 
     # We assume no return values (mutations) for this basic parity step.
-    if_op = OperationNode(name="stablehlo.if", operands=[cond_val], regions=regions, result_types=[])
+    if_op = OperationNode(
+      name="stablehlo.if",
+      operands=[cond_val],
+      regions=regions,
+      result_types=[],
+      has_parens=False,
+    )
     ops.append(if_op)
     return ops
 
@@ -323,7 +350,7 @@ class StableHloEmitter(PythonToMlirEmitter):
       ops.extend(expr_ops)
       operands.append(val)
 
-    op = OperationNode(name="func.return", operands=operands)
+    op = OperationNode(name="func.return", operands=operands, has_parens=False)
     ops.append(op)
     return ops
 
@@ -411,13 +438,13 @@ class StableHloEmitter(PythonToMlirEmitter):
     )
 
   def _resolve_sw_op(self, op: OperationNode) -> OperationNode:
-    """Transform a ``'sw.op'`` node into an immutable ``'stablehlo.*'`` node if mapped.
+    """Transform a ``'sw.op'`` node into an immutable ``'stablehlo.*'`` node, or annotate with an escape hatch.
 
     Args:
         op: The operation node to transform.
 
     Returns:
-        Updated immutable ``OperationNode`` (or unchanged ``op`` when unmapped).
+        Updated immutable ``OperationNode`` (with ``// <SWITCHEROO_FAILED_TO_TRANS>`` when unmapped).
     """
     type_attr = next((a for a in op.attributes if a.name == "type"), None)
     if not type_attr:
@@ -426,7 +453,15 @@ class StableHloEmitter(PythonToMlirEmitter):
     api_name = str(type_attr.value).strip('"').strip("'")
     mapped_name = self._lookup_stablehlo_op(api_name)
     if not mapped_name:
-      return op
+      if any("<SWITCHEROO_FAILED_TO_TRANS>" in t.text for t in op.leading_trivia):
+        return op
+      hatch_triv = build_mlir_escape_trivia(
+        source_construct=api_name,
+        target_dialect="stablehlo",
+        reason=f"Operation '{api_name}' has no grounded StableHLO dialect mapping.",
+        hint=f"Register a 'stablehlo' variant for '{api_name}' or lower into primitive StableHLO tensor ops.",
+      )
+      return op.model_copy(update={"leading_trivia": [*hatch_triv, *op.leading_trivia]})
 
     new_attrs = [a for a in op.attributes if a.name != "type"]
     new_res_types = list(op.result_types) if op.result_types else [TypeNode(body="tensor<*xf32>")]
@@ -435,38 +470,40 @@ class StableHloEmitter(PythonToMlirEmitter):
         "name": mapped_name,
         "attributes": new_attrs,
         "result_types": new_res_types,
+        "has_parens": False,
       }
     )
 
   def _lookup_stablehlo_op(self, api_name: str) -> str | None:
-    """Query the SemanticsManager for the StableHLO variant of the given API.
+    """Query the SemanticsManager (with built-in Python binary operator fallback) for StableHLO ops.
 
     Args:
-        api_name: Logic API string (e.g. 'torch.abs').
+        api_name: Logic API string (e.g. 'torch.abs', 'binop.add').
 
     Returns:
-        StableHLO operation name (e.g. 'stablehlo.abs') or None.
+        StableHLO operation name (e.g. 'stablehlo.abs', 'stablehlo.add') or None.
 
     """
     sem_obj = self.semantics
     if not isinstance(sem_obj, _TypedOperationSemanticsProtocol):
       defn = sem_obj.get_definition(api_name)
-      if not defn:
-        return None
-      _abstract_id, details = defn
-      raw_variants = details.get("variants")
-      shlo_var = raw_variants.get("stablehlo") if isinstance(raw_variants, dict) else None
-      if isinstance(shlo_var, dict):
-        api = shlo_var.get("api")
-        return str(api) if api is not None else None
-      return None
+      if defn:
+        _abstract_id, details = defn
+        raw_variants = details.get("variants")
+        shlo_var = raw_variants.get("stablehlo") if isinstance(raw_variants, dict) else None
+        if isinstance(shlo_var, dict):
+          api = shlo_var.get("api")
+          if api is not None:
+            return str(api)
+      return _BUILTIN_BINOP_TO_STABLEHLO.get(api_name)
 
     resolved = sem_obj.resolve_operation(api_name)
-    if resolved is None:
-      return None
-    abstract_id, op_def = resolved
-    shlo_typed = sem_obj.get_variant(abstract_id, "stablehlo") or op_def.variants.get("stablehlo")
-    return shlo_typed.api if shlo_typed is not None else None
+    if resolved is not None:
+      abstract_id, op_def = resolved
+      shlo_typed = sem_obj.get_variant(abstract_id, "stablehlo") or op_def.variants.get("stablehlo")
+      if shlo_typed is not None and shlo_typed.api:
+        return shlo_typed.api
+    return _BUILTIN_BINOP_TO_STABLEHLO.get(api_name)
 
   def _map_py_type_to_mlir(self, type_str: str) -> str:
     """Map Python type strings to MLIR types.
@@ -547,11 +584,24 @@ class StableHloEmitter(PythonToMlirEmitter):
 
     # Add any StableHLO-specific formatting (e.g., dense element attributes)
     processed_attrs = []
+    leading_triv: list[Trivia] = []
     for attr in attributes:
-      if isinstance(attr.value, list):
+      if attr.value == "%untranslated":
+        leading_triv.extend(
+          build_mlir_escape_trivia(
+            source_construct=f"{stablehlo_name}({attr.name}=...)",
+            target_dialect="stablehlo",
+            reason=f"Dynamic non-literal keyword argument '{attr.name}' cannot be encoded as a static MLIR attribute.",
+            hint=f"Evaluate '{attr.name}' to a constant literal or pass it as a dynamic SSA operand.",
+          )
+        )
+        processed_attrs.append(AttributeNode(name=attr.name, value='"untranslated"'))
+      elif isinstance(attr.value, list):
         # E.g., padding=[1, 1] -> dense<[1, 1]>
         val_str = f"dense<[{', '.join(str(x) for x in attr.value)}]>"
         processed_attrs.append(AttributeNode(name=attr.name, value=val_str, type_annotation="tensor<2xi64>"))
+      elif isinstance(attr.value, bool):
+        processed_attrs.append(AttributeNode(name=attr.name, value="true" if attr.value else "false"))
       elif isinstance(attr.value, str):
         processed_attrs.append(AttributeNode(name=attr.name, value=f'"{attr.value}"'))
       else:
@@ -564,7 +614,9 @@ class StableHloEmitter(PythonToMlirEmitter):
       operands=operands,
       attributes=processed_attrs,
       regions=regions,
-      result_types=[TypeNode(body="tensor<*xf32>")],  # Default return, needs refinement if needed
+      result_types=[TypeNode(body="tensor<*xf32>")],
+      leading_trivia=leading_triv,
+      has_parens=False,
     )
     ops.append(op)
     return result, ops
@@ -576,8 +628,10 @@ class StableHloEmitter(PythonToMlirEmitter):
         node: The CST node containing a literal value.
 
     Returns:
-        The extracted Python literal value.
+        The extracted Python literal value, or ``'%untranslated'`` sentinel for dynamic expressions.
     """
+    if isinstance(node, cst.Name) and node.value in ("True", "False"):
+      return node.value == "True"
     if isinstance(node, cst.Integer):
       return int(node.value)
     if (
@@ -592,4 +646,4 @@ class StableHloEmitter(PythonToMlirEmitter):
       return node.value.strip("\"'")
     if isinstance(node, (cst.List, cst.Tuple)):
       return [self._extract_literal(el.value) for el in node.elements]
-    return "%error"
+    return "%untranslated"

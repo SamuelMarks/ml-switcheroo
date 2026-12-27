@@ -259,6 +259,24 @@ def _run_shape_inference_hooks(
     logging.getLogger(__name__).debug("Shape inference hook skipped: %s", exc)
 
 
+_PROXY_BINOP_DISPATCH: dict[
+  type[ast.operator],
+  typing.Callable[
+    [_ProxyTensorProtocol | int | float | str | bool | None, _ProxyTensorProtocol | int | float | str | bool | None],
+    _ProxyTensorProtocol | int | float | str | bool | None,
+  ],
+] = {
+  ast.Add: _op.add,
+  ast.Sub: _op.sub,
+  ast.Mult: _op.mul,
+  ast.Div: _op.truediv,
+  ast.FloorDiv: _op.floordiv,
+  ast.Mod: _op.mod,
+  ast.Pow: _op.pow,
+  ast.MatMult: _op.matmul,
+}
+
+
 def _eval_proxy_ast_expr(
   node: ast.AST,
   env: dict[str, _ProxyTensorProtocol | int | float | str | bool | None],
@@ -277,12 +295,16 @@ def _eval_proxy_ast_expr(
   """
   if isinstance(node, ast.Name):
     return env[node.id]
+  if isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, (int, float, str, bool))):
+    return node.value
   if not isinstance(node, ast.BinOp):
     raise GraphExtractionError(f"Unsupported proxy AST expression: {type(node).__name__}")
+  op_fn = _PROXY_BINOP_DISPATCH.get(type(node.op))
+  if op_fn is None:
+    raise GraphExtractionError(f"Unsupported proxy AST binary operator: {type(node.op).__name__}")
   lhs = _eval_proxy_ast_expr(node.left, env)
   rhs = _eval_proxy_ast_expr(node.right, env)
-  res_add: _ProxyTensorProtocol | int | float | str | bool | None = _op.add(lhs, rhs)
-  return res_add
+  return op_fn(lhs, rhs)
 
 
 def _execute_first_public_function(

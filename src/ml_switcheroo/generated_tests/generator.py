@@ -220,6 +220,11 @@ def _build_comparison_section(
       comparisons=[cst.ComparisonTarget(operator=cst.GreaterThanEqual(), comparator=cst.Integer("2"))],
     ),
     body=cst.IndentedBlock(body=cmp_body),
+    orelse=cst.Else(
+      body=cst.IndentedBlock(
+        body=[cst.parse_statement('pytest.skip("Fewer than 2 frameworks executed for cross-framework comparison")')]
+      )
+    ),
   )
   stmts.append(_with_comments(cmp_if, "# Comparison"))
 

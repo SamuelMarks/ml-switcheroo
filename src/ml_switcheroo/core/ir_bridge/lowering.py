@@ -292,7 +292,7 @@ def _build_fallback_vjp_graph(
   bwd_graph.nodes[cot_id] = LogicalNode(
     id=cot_id,
     op_type="Constant",
-    attributes={"value": 1.0},
+    attributes={"value": 1.0, "fallback_vjp": True},
     shape_metadata=(1,),
     dtype=ir_dt,
   )
@@ -301,6 +301,7 @@ def _build_fallback_vjp_graph(
       id=f"grad_{w_id}",
       op_type="Mul",
       inputs=[cot_id, w_id],
+      attributes={"fallback_vjp": True},
       shape_metadata=bwd_graph.nodes[w_id].shape_metadata,
       dtype=ir_dt,
     )

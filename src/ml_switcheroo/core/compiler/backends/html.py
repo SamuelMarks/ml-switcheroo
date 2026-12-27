@@ -17,6 +17,7 @@ from ml_switcheroo.core.compiler.backend import CompilerBackend
 from ml_switcheroo.core.compiler.backends.python_strategies.init import _INTERNAL_TRIVIA_KEYS
 from ml_switcheroo.core.compiler.ir import (
   AcyclicSortedPhase,
+  LogicalEdge,
   LogicalGraph,
   LogicalNode,
   ProvenGraph,
@@ -62,8 +63,8 @@ class HtmlBackend(CompilerBackend):
     Returns:
         HTML string.
     """
-    children = self._layout_nodes(proven.ordered_nodes)
     graph = proven.graph
+    children = self._layout_nodes(proven.ordered_nodes, edges=graph.edges)
     model_name = graph.name if graph.name and graph.name != "GeneratedNet" else "ConvNet"
     doc = HtmlDocument(model_name=model_name, children=children)
     return doc.to_html()
@@ -185,13 +186,18 @@ class HtmlBackend(CompilerBackend):
     Returns:
         A list of GridBox elements representing the layout.
     """
-    return self._layout_nodes(topological_sort(graph))
+    return self._layout_nodes(topological_sort(graph), edges=graph.edges)
 
-  def _layout_nodes(self, ordered: typing.Sequence[LogicalNode]) -> list[GridBox]:
+  def _layout_nodes(
+    self,
+    ordered: typing.Sequence[LogicalNode],
+    edges: typing.Sequence[LogicalEdge] = (),
+  ) -> list[GridBox]:
     """Calculate grid positions for topologically ordered ``LogicalNode`` entries.
 
     Args:
         ordered: Topologically ordered sequence of ``LogicalNode`` items.
+        edges: Graph edges used to display multi-input DAG dependencies.
 
     Returns:
         A list of GridBox elements representing the layout.
@@ -206,6 +212,10 @@ class HtmlBackend(CompilerBackend):
       # Render empty? Or input only?
       return []
 
+    incoming_by_target: dict[str, list[tuple[int, int, str]]] = {}
+    for edge_idx, edge in enumerate(edges):
+      incoming_by_target.setdefault(edge.target, []).append((edge.target_idx, edge_idx, edge.source))
+
     current_z = 1000
 
     for i, node in enumerate(flow_nodes):
@@ -213,6 +223,7 @@ class HtmlBackend(CompilerBackend):
       op_row = current_row
       node_op_type: str = str(node.op_type)
       node_attrs = {str(k): str(v) for k, v in node.attributes.items()}
+      ordered_srcs = [src for _, _, src in sorted(incoming_by_target.get(node.id, []))]
 
       if is_stateful:
         # 1. Attribute Box (Red)
@@ -231,13 +242,15 @@ class HtmlBackend(CompilerBackend):
         op_row = current_row + 1
 
       # 2. Operation Box (Blue)
+      multi_in_prefix = ", ".join(ordered_srcs) if len(ordered_srcs) > 1 else ""
       if is_stateful:
         op_label = f"Call ({node.id})"
-        op_args = "args: x"
+        op_args = f"args: {multi_in_prefix}" if multi_in_prefix else "args: x"
       else:
         op_label = self._clean_kind(node_op_type)
         fmt_args = self._format_args(node_attrs)
-        op_args = f"args: {fmt_args}" if fmt_args else "args: x"
+        combined = ", ".join(part for part in (multi_in_prefix, fmt_args) if part)
+        op_args = f"args: {combined}" if combined else "args: x"
 
       op_box = GridBox(
         row=op_row,
@@ -274,12 +287,17 @@ class HtmlBackend(CompilerBackend):
       last_blue_row = op_row
 
       # 3. Data Box (Green)
+      shape_text = (
+        f"[{', '.join(str(d) for d in node.shape_metadata)}]"
+        if isinstance(node.shape_metadata, tuple) and node.shape_metadata
+        else "[_]"
+      )
       data_box = GridBox(
         row=op_row,
         col=3,
         css_class="box g",
         header_text=f"out_{node.id}",
-        body_text="[_]",
+        body_text=shape_text,
         z_index=current_z,
       )
       current_z -= 1

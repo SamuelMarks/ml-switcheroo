@@ -92,8 +92,10 @@ def build_forward(
   semantics: "SemanticsManager | None",
   traits: "StructuralTraits",
   backend: "PythonBackend | None" = None,
+  *,
+  stateless_function: bool = False,
 ) -> cst.FunctionDef:
-  """Construct the forward/inference method CST node for a synthesized Python class.
+  """Construct the forward/inference CST function node for a synthesized Python model or pure function.
 
   Args:
       nodes: Ordered list of LogicalNodes in the model graph.
@@ -101,9 +103,10 @@ def build_forward(
       semantics: Optional SemanticsManager for operation variant resolution.
       traits: StructuralTraits for the target framework.
       backend: Optional PythonBackend instance providing layer statefulness checks.
+      stateless_function: When ``True``, emits a top-level ``def forward(x):`` without ``self``.
 
   Returns:
-      Constructed LibCST FunctionDef node for the model's inference method.
+      Constructed LibCST FunctionDef node for the model's inference method or pure function.
   """
   stmts: list[cst.BaseStatement] = []
   input_nodes = [n for n in nodes if n.op_type == "Input"]
@@ -146,7 +149,12 @@ def build_forward(
               func_api = resolved_var.api
 
       args_str = current_var
-      extra_args = format_args_from_metadata(node.attributes)
+      filtered_attrs = (
+        {k: v for k, v in node.attributes.items() if not (k == "arg_0" and str(v) == current_var)}
+        if node.attributes
+        else None
+      )
+      extra_args = format_args_from_metadata(filtered_attrs)
       if extra_args:
         args_str += f", {extra_args}"
       line = f"{current_var} = {func_api}({args_str})"
@@ -169,6 +177,13 @@ def build_forward(
     stmts.append(cst.parse_statement(f"return {current_var}"))
 
   resolved_traits_end = _resolve_traits(framework, traits)
+  if stateless_function:
+    return cst.FunctionDef(
+      name=cst.Name("forward"),
+      params=cst.Parameters(params=[cst.Param(name=cst.Name(input_arg_name))]),
+      body=cst.IndentedBlock(body=stmts),
+    )
+
   func_name = resolved_traits_end.forward_method if resolved_traits_end.forward_method else "forward"
 
   return cst.FunctionDef(

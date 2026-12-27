@@ -296,19 +296,36 @@ class MLXVisitor(cst.CSTVisitor):
 
 
 class ASTNormalizer(cst.CSTTransformer):
-  """Normalizes variable names and scope across the AST."""
+  """Normalize identifier aliases across a LibCST module according to an optional ``alias_map``.
+
+  Attributes:
+      alias_map: Mapping of local alias identifiers to canonical identifiers.
+  """
+
+  def __init__(self, alias_map: Mapping[str, str] | None = None) -> None:
+    """Initialize ``ASTNormalizer`` with an optional identifier ``alias_map``.
+
+    Args:
+        alias_map: Optional mapping rewriting matching ``cst.Name`` identifiers.
+    """
+    super().__init__()
+    self.alias_map: dict[str, str] = dict(alias_map) if alias_map is not None else {}
 
   @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.Name:
-    """Standardize scope resolutions if needed.
+    """Rewrite ``updated_node`` when its identifier is mapped in ``self.alias_map``.
 
     Args:
         original_node: The original name node.
         updated_node: The updated name node.
 
     Returns:
-        The potentially modified name node.
+        Rewritten ``cst.Name`` if mapped in ``self.alias_map``, otherwise ``updated_node``.
     """
+    _ = original_node
+    replacement = self.alias_map.get(updated_node.value)
+    if replacement is not None and replacement != updated_node.value:
+      return updated_node.with_changes(value=replacement)
     return updated_node
 
 

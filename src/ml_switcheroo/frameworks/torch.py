@@ -11,7 +11,9 @@ It provides:
     to/from NumPy format for interoperability.
 """
 
+import inspect
 import logging
+import typing
 from types import ModuleType
 
 from ml_switcheroo_ir.schema.ghost import SemanticTier
@@ -47,6 +49,71 @@ try:
   torch, nn, optim = _torch_module, _nn_module, _optim_module
 except (ImportError, AttributeError, TypeError, ValueError) as exc:
   logging.getLogger(__name__).debug("Failed to import torch modules: %s", exc)
+
+
+_TORCH_ACTIVATION_CLASSES: frozenset[str] = frozenset(
+  {
+    "CELU",
+    "ELU",
+    "GELU",
+    "GLU",
+    "Hardshrink",
+    "Hardsigmoid",
+    "Hardswish",
+    "Hardtanh",
+    "LeakyReLU",
+    "LogSigmoid",
+    "LogSoftmax",
+    "Mish",
+    "MultiheadAttention",
+    "PReLU",
+    "RReLU",
+    "ReLU",
+    "ReLU6",
+    "SELU",
+    "SiLU",
+    "Sigmoid",
+    "Softmax",
+    "Softmax2d",
+    "Softmin",
+    "Softplus",
+    "Softshrink",
+    "Softsign",
+    "Tanh",
+    "Tanhshrink",
+    "Threshold",
+  }
+)
+
+
+def _scan_torch_module_classes(
+  mod: ModuleType | None,
+  prefix: str,
+  predicate: typing.Callable[[str], bool],
+) -> list[GhostRef]:
+  """Scan exported classes on ``mod`` satisfying ``predicate`` without reflection builtins.
+
+  Args:
+      mod: Imported ``torch.nn`` or ``torch.optim`` module (or ``None``).
+      prefix: Qualified API path prefix.
+      predicate: Filter predicate over class names.
+
+  Returns:
+      Sorted list of ``GhostRef`` class descriptors.
+  """
+  if mod is None:
+    return []
+  found: list[GhostRef] = []
+  try:
+    members = inspect.getmembers(mod)
+  except (TypeError, ValueError, RuntimeError):
+    return []
+  for name, member in members:
+    if name.startswith("_") or not isinstance(member, type):
+      continue
+    if predicate(name):
+      found.append(GhostRef(name=name, api_path=f"{prefix}.{name}", kind="class"))
+  return found
 
 
 @register_framework("torch")
@@ -302,6 +369,12 @@ class TorchAdapter(TorchIOMixin):
         api="torch.nn.ConvTranspose2d",
         args={"in_channels": "in_channels", "out_channels": "out_channels", "kernel_size": "kernel_size"},
       )
+    defs.setdefault("zeros", StandardMap(api="torch.zeros"))
+    defs.setdefault("ones", StandardMap(api="torch.ones"))
+    defs.setdefault("full", StandardMap(api="torch.full"))
+    defs.setdefault("empty", StandardMap(api="torch.empty"))
+    defs.setdefault("matmul", StandardMap(api="torch.matmul"))
+    defs.setdefault("backward", StandardMap(api="torch.Tensor.backward"))
     return defs
 
   def get_device_syntax(self, device_type: str, device_index: str | None = None) -> str:
@@ -418,7 +491,7 @@ class TorchAdapter(TorchIOMixin):
     Returns:
         List of discovered loss `GhostRef` definitions.
     """
-    return []
+    return _scan_torch_module_classes(nn, "torch.nn", lambda name: name.endswith("Loss"))
 
   def _scan_optimizers(self) -> list[GhostRef]:
     """Scan live `torch.optim` optimizer classes when available.
@@ -426,7 +499,7 @@ class TorchAdapter(TorchIOMixin):
     Returns:
         List of discovered optimizer `GhostRef` definitions.
     """
-    return []
+    return _scan_torch_module_classes(optim, "torch.optim", lambda name: name != "Optimizer")
 
   def _scan_activations(self) -> list[GhostRef]:
     """Scan live `torch.nn` activation classes when available.
@@ -434,7 +507,11 @@ class TorchAdapter(TorchIOMixin):
     Returns:
         List of discovered activation `GhostRef` definitions.
     """
-    return []
+    return _scan_torch_module_classes(
+      nn,
+      "torch.nn",
+      lambda name: name in _TORCH_ACTIVATION_CLASSES and name != "MultiheadAttention",
+    )
 
   def _scan_layers(self) -> list[GhostRef]:
     """Scan live `torch.nn` layer classes when available.
@@ -442,7 +519,11 @@ class TorchAdapter(TorchIOMixin):
     Returns:
         List of discovered layer `GhostRef` definitions.
     """
-    return []
+    return _scan_torch_module_classes(
+      nn,
+      "torch.nn",
+      lambda name: not name.endswith("Loss") and name not in _TORCH_ACTIVATION_CLASSES and name != "Module",
+    )
 
   def _collect_live(self, category: SemanticTier) -> list[GhostRef]:
     """Introspect live torch modules.

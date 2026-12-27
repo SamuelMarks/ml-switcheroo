@@ -223,7 +223,15 @@ def generate_symbolic_callable(
 
   """
   if constraints and "return_type" in constraints:
-    # Return the first argument, preserving basic type alignment for fuzzer mock pipelines
-    return lambda x, *args, **kwargs: x
+    ret_kind = str(constraints["return_type"]).strip().lower()
+    if ret_kind in ("bool", "boolean"):
+      return lambda x, *_args, **_kwargs: bool(x)
+    if ret_kind in ("int", "int32", "int64", "integer"):
+      return lambda x, *_args, **_kwargs: int(x) if isinstance(x, (int, float, bool)) else 0
+    if ret_kind in ("float", "float32", "float64"):
+      return lambda x, *_args, **_kwargs: float(x) if isinstance(x, (int, float, bool)) else x
+    if ret_kind in ("str", "string"):
+      return lambda x, *_args, **_kwargs: str(x)
+    return lambda x, *_args, **_kwargs: x
 
-  return lambda x, *args, **kwargs: x
+  return lambda x, *_args, **_kwargs: x

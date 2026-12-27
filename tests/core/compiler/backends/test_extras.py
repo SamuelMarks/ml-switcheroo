@@ -206,8 +206,7 @@ def test_stablehlo_backend_compile() -> None:
     nodes={n.id: n for n in [LogicalNode("in", "Input"), LogicalNode("op", "math.Add"), LogicalNode("out", "Output")]}
   )
   shlo: str = backend.compile(g)
-  assert "stablehlo.constant" in shlo
-  assert "dense<0.0>" in shlo
+  assert "func.func @main(%in: tensor<f32>)" in shlo
   assert "stablehlo.custom_call" in shlo
   assert "@add" in shlo
   assert "return" in shlo

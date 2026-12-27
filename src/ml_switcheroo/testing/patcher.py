@@ -34,9 +34,13 @@ def patch_json_spec(file_path: Path, op_name: str, fw_name: str, new_tol: float)
 
     op_def = data[op_name]
 
-    # Patch root test tolerances if they exist or create them
+    # Patch root and per-framework variant test tolerances
     op_def["test_rtol"] = new_tol
     op_def["test_atol"] = new_tol
+    variants = op_def.get("variants")
+    if isinstance(variants, dict) and fw_name and isinstance(variants.get(fw_name), dict):
+      variants[fw_name]["test_rtol"] = new_tol
+      variants[fw_name]["test_atol"] = new_tol
 
     with open(file_path, "w", encoding="utf-8") as f:
       json.dump(data, f, indent=2, sort_keys=True)

@@ -6,7 +6,7 @@ import libcst as cst
 from pydantic import JsonValue
 
 from ml_switcheroo.analysis.symbol_table import SymbolTable
-from ml_switcheroo.analysis.symbol_types import TensorSymbolType, UnknownSymbolType
+from ml_switcheroo.analysis.symbol_types import TensorSymbolType, UnknownSymbolType, make_module_symbol_type
 from ml_switcheroo.config import RuntimeConfig
 from ml_switcheroo.core.rewriter.calls.pre import handle_pre_checks, resolve_implicit_method
 from ml_switcheroo.core.rewriter.context import RewriterContext
@@ -82,6 +82,13 @@ def test_resolve_implicit_method_symbol_table_and_roots() -> None:
   with patch.object(rewriter, "_get_mapping", side_effect=lambda name, silent=False: mappings.get(name)):
     with patch.object(rewriter.context.symbol_table, "get_type", return_value=UnknownSymbolType(name="ArrayLike")):
       assert resolve_implicit_method(rewriter, call_node, None) == "ArrayLike.sum"
+
+    with patch.object(
+      rewriter.context.symbol_table,
+      "get_type",
+      return_value=make_module_symbol_type("custom.Mod"),
+    ):
+      assert resolve_implicit_method(rewriter, call_node, None) == "torch.Tensor.sum"
 
     with patch.object(
       rewriter.context.symbol_table,

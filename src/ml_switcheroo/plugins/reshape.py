@@ -108,7 +108,7 @@ def transform_view_semantics(node: cst.Call, ctx: HookContext) -> cst.Call:
 
   # 3. Handle Strict Mode (Optional Blocking)
   # Read strict mode from config and trait method from context
-  is_strict = bool(ctx._runtime_config.strict_mode)
+  is_strict = bool(ctx._runtime_config and ctx._runtime_config.strict_mode)
 
   if is_strict:
     trait_method = ctx.plugin_traits.strict_materialization_method
