@@ -1,4 +1,4 @@
-"""Audits framework mappings against actual extracted snapshots (`ml_ecosystem_snapshots` `v0.0.11`).
+"""Audits framework mappings against actual extracted snapshots (`ml_ecosystem_snapshots` `v0.0.12`).
 
 Validates that APIs and parameters mapped in ODL exist in the real snapshots.
 """

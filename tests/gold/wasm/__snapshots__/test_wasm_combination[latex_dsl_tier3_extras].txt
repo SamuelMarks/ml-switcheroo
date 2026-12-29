@@ -1,8 +1,26 @@
 --- Forward ---
 // NVIDIA_SASS Code Generation (Arch: sm_80)
-.headerflags @"EF_CUDA_SM80"
-// Input x -> R0
-    EXIT;
+.headerflags @"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM80 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM80)"
+.section .text.GeneratedModel, "ax", @progbits
+.global GeneratedModel
+.type GeneratedModel, @function
+.other GeneratedModel, @"STO_CUDA_ENTRY STV_DEFAULT"
+GeneratedModel:
+// ABI Prologue (sm_80: c[0x0][0x160])
+    [B------:R-:W-:-:S02] MOV             R1, c[0x0][0x28];
+    [B------:R-:W0:-:S01] S2R             R0, SR_TID.X;
+    [B------:R-:W1:-:S01] S2R             R2, SR_CTAID.X;
+    [B01----:R-:W-:Y:S04] IMAD            R0, R2, c[0x0][0x0], R0;
+    [B------:R-:W-:Y:S05] ISETP.GE.AND    P0, PT, R0, c[0x0][0x168], PT;
+    [B------:R-:W-:-:S05] @P0 EXIT;
+// END ABI Prologue
+// BEGIN ABI Inputs
+    [B------:R-:W2:-:S01] ULDC.64         UR4, c[0x0][0x160];
+    [B--2---:R-:W-:Y:S04] IMAD.WIDE       R2, R0, 0x4, UR4;
+    [B------:R-:W3:-:S01] LDG.E           R4, [R2.64];
+// END ABI Inputs
+// Input x -> R4
+    [B------:R-:W-:-:S05] EXIT;
 
 --- Backward ---
 % ------------------------------------------------------------------

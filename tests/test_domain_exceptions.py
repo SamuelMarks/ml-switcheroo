@@ -831,6 +831,7 @@ def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> Non
     CstSyntaxFault,
     DialectCapabilityFault,
     IrDomainFault,
+    IsaBinaryCodecFault,
     OnnxIngestionFault,
     PluginExecutionFault,
     SemanticLookupFault,
@@ -1069,6 +1070,26 @@ def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> Non
     (VerificationDivergenceFault(op_name="Exp", max_abs_diff=0.25, detail="diverged"), VerificationExecutionError),
     (VerificationDivergenceFault(op_name="Exp", max_abs_diff=None, detail="nan"), VerificationExecutionError),
     (CliConfigurationFault(field_name="opt_level", detail="unknown O9"), ConfigurationError),
+    (
+      IsaBinaryCodecFault(
+        dialect="nvidia_sass",
+        sm_arch="sm_80",
+        stage="encode_128",
+        mnemonic="FFMA",
+        detail="invalid register slot",
+      ),
+      BackendEmissionError,
+    ),
+    (
+      IsaBinaryCodecFault(
+        dialect="nvidia_sass",
+        sm_arch="sm_90",
+        stage="cubin_decode",
+        mnemonic=None,
+        detail="truncated ELF header",
+      ),
+      FrontendError,
+    ),
   )
 
   for nat_err, expected_exc in native_variants:
@@ -1107,6 +1128,7 @@ def test_exhaustive_switcheroo_domain_error_adt_and_boundary_projection() -> Non
     on_onnx_ingestion=lambda _: "onnx",
     on_verification_divergence=lambda _: "ver",
     on_cli_configuration=lambda _: "cfg",
+    on_isa_binary_codec=lambda _: "isa",
     on_batch=lambda _: "batch",
   )
   assert tag == "batch"

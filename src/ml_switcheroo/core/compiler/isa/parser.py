@@ -507,7 +507,7 @@ class IsaTransformerBase(
     if hex_flag:
       parsed: int | float = sign * int(val_str, 16)
     else:
-      parsed = sign * (float(val_str) if "." in val_str else int(val_str, 10))
+      parsed = sign * (float(val_str) if ("." in val_str or "e" in val_str.lower()) else int(val_str, 10))
     return self._create_immediate(parsed, hex_flag, leading)
 
 

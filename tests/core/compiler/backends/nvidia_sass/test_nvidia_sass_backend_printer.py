@@ -9,8 +9,10 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassInstruction,
   NvidiaSassLabel,
   NvidiaSassNode,
+  NvidiaSassPredicate,
   NvidiaSassRegister,
 )
+from ml_switcheroo.core.compiler.isa.printer import IsaPrinter
 
 
 class MockNvidiaSassNode(NvidiaSassNode):
@@ -51,3 +53,13 @@ def test_nvidia_sass_printer_emit() -> None:
   assert "L1:" in result
   assert "MOV" in result
   assert ".version" in result
+
+  base_printer = IsaPrinter(upper_case_opcode=True)
+  base_out = base_printer.emit(
+    [
+      NvidiaSassInstruction(opcode="exit", predicate=NvidiaSassPredicate(name="P0", is_guard=False)),
+      NvidiaSassInstruction(opcode="exit", predicate=NvidiaSassPredicate(name="P1", is_guard=True)),
+    ]
+  )
+  assert "@P0 EXIT;" in base_out
+  assert "@P1 EXIT;" in base_out

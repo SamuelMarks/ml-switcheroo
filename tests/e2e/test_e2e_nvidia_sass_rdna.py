@@ -88,10 +88,11 @@ def test_nvidia_sass_roundtrip_new_macros() -> None:
     out_node = next(iter(g_out.nodes.values()))
     assert out_node.op_type == kind, f"Lifted node kind mismatch for {kind}"
 
-  # Test Abs (1:1 opcode)
+  # Test Abs (canonicalized FABS -> FADD Rd, RZ, |R4|)
   g_in2 = LogicalGraph(nodes={"n1": LogicalNode("n1", op_type="Abs")})
   sass_text2 = backend.compile(g_in2)
-  assert "fabs" in sass_text2.lower()
+  assert "fadd" in sass_text2.lower()
+  assert "|r4|" in sass_text2.lower()
 
   parser2 = NvidiaSassParser(sass_text2)
   ast_nodes2 = parser2.parse().statements
@@ -100,7 +101,7 @@ def test_nvidia_sass_roundtrip_new_macros() -> None:
   # Because it's 1:1 without a BEGIN block, it parses as an assembly instruction node
   assert len(g_out2.nodes) == 1
   out_node2 = next(iter(g_out2.nodes.values()))
-  assert out_node2.op_type == "asm.fabs" or out_node2.op_type == "asm.FABS"
+  assert out_node2.op_type == "asm.fadd" or out_node2.op_type == "asm.FADD"
 
 
 def test_rdna_sass_grounding_no_dummies() -> None:

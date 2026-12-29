@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots.grounding.hardware` (v0.0.10)."""
+"""Strict type stubs for `ml_ecosystem_snapshots.grounding.hardware` (v0.0.12+)."""
 
 import typing
 

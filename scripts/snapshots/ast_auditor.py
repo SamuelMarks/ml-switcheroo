@@ -26,7 +26,6 @@ from ml_switcheroo.types import PartialProtocol, is_mock_with_attr
 from scripts.snapshots.loader import GroundingEngine
 
 RDNA_KNOWN_INSTRUCTIONS: set[str] = {
-  "v_abs_f32",
   "s_getreg_b32",
   "s_setreg_b32",
   "s_setreg_imm32_b32",

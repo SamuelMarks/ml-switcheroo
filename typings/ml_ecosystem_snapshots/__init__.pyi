@@ -1,4 +1,4 @@
-"""Strict type stubs for `ml_ecosystem_snapshots` (v0.0.10)."""
+"""Strict type stubs for `ml_ecosystem_snapshots` (v0.0.12)."""
 
 from ml_ecosystem_snapshots.api import consolidate_aliases as consolidate_aliases
 from ml_ecosystem_snapshots.api import extract_all_snapshots as extract_all_snapshots

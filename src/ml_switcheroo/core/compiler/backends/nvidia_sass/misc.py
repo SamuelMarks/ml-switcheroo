@@ -1,9 +1,15 @@
-"""NVIDIA SASS Macros for misc, recurrent layers, losses, and escape-hatch diagnostics."""
+"""NVIDIA SASS Macros for misc, 4-gate LSTM / 3-gate GRU recurrent layers, losses, and escape hatches."""
 
 import typing
 
 from ml_switcheroo_ir import AttributeValue
 
+from ml_switcheroo.core.compiler.backends.nvidia_sass.allocator import (
+  allocate_64bit_gpr_pair,
+  as_addr64_reg,
+  emit_64bit_ptr_advance,
+  emit_64bit_ptr_init,
+)
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
   NvidiaSassImmediate,
@@ -49,6 +55,27 @@ def _float_attr(metadata: typing.Mapping[str, AttributeValue], key: str, default
   return float(val) if isinstance(val, (int, float, str)) else default
 
 
+def _emit_inline_sigmoid(
+  r_dst: NvidiaSassRegister,
+  r_src: NvidiaSassRegister,
+) -> list[NvidiaSassNode]:
+  """Emit inline `1.0 / (1.0 + exp2(-1.442695 * r_src))` into `r_dst`.
+
+  Args:
+      r_dst: Destination GPR receiving `sigmoid(r_src)`.
+      r_src: Source pre-activation GPR.
+
+  Returns:
+      Four-instruction `FMUL` + `MUFU.EX2` + `FADD` + `MUFU.RCP` sequence.
+  """
+  return [
+    NvidiaSassInstruction(opcode="FMUL", operands=[r_dst, r_src, NvidiaSassImmediate(value=-1.442695)]),
+    NvidiaSassInstruction(opcode="MUFU.EX2", operands=[r_dst, r_dst]),
+    NvidiaSassInstruction(opcode="FADD", operands=[r_dst, r_dst, NvidiaSassImmediate(value=1.0)]),
+    NvidiaSassInstruction(opcode="MUFU.RCP", operands=[r_dst, r_dst]),
+  ]
+
+
 def build_sass_escape_hatch(
   kind: str,
   node_id: str,
@@ -87,7 +114,7 @@ def expand_flatten(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for contiguous Flatten view aliasing.
+  """Generate the NVIDIA_SASS kernel for contiguous Flatten view aliasing.
 
   Args:
       allocator: The register manager.
@@ -101,7 +128,7 @@ def expand_flatten(
   _ = metadata
   nodes: list[NvidiaSassNode] = [NvidiaSassComment(text=f"BEGIN Flatten ({node_id})")]
   r_dst = allocator.get_register(node_id)
-  r_src = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  r_src = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_dst, r_src]))
   nodes.append(NvidiaSassComment(text=f"END Flatten ({node_id})"))
   return nodes
@@ -113,7 +140,7 @@ def expand_reshape(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for contiguous Reshape view aliasing.
+  """Generate the NVIDIA_SASS kernel for contiguous Reshape view aliasing.
 
   Args:
       allocator: The register manager.
@@ -127,7 +154,7 @@ def expand_reshape(
   _ = metadata
   nodes: list[NvidiaSassNode] = [NvidiaSassComment(text=f"BEGIN Reshape ({node_id})")]
   r_dst = allocator.get_register(node_id)
-  r_src = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  r_src = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_dst, r_src]))
   nodes.append(NvidiaSassComment(text=f"END Reshape ({node_id})"))
   return nodes
@@ -139,12 +166,12 @@ def expand_dropout(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for Dropout using reserved ABI pointer registers.
+  """Generate the NVIDIA_SASS kernel for inverted Dropout with aligned 64-bit pointers.
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`p`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
@@ -156,16 +183,20 @@ def expand_dropout(
   r_val = allocator.allocate_temp()
   r_rand = allocator.allocate_temp()
   r_scale = allocator.allocate_temp()
+  r_ptr_x_lo, r_ptr_x_hi = allocate_64bit_gpr_pair(allocator)
+  r_ptr_r_lo, r_ptr_r_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
-  r_base_rand = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R4")
+  r_base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  r_base_rand = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
 
   p = _float_attr(metadata, "p", 0.5)
   scale = 1.0 / (1.0 - p) if p < 1.0 else 0.0
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Dropout ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=r_base_x)]))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_rand, NvidiaSassMemory(base=r_base_rand)]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_x_lo, r_ptr_x_hi, r_base_x))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_r_lo, r_ptr_r_hi, r_base_rand))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=as_addr64_reg(r_ptr_x_lo))]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_rand, NvidiaSassMemory(base=as_addr64_reg(r_ptr_r_lo))]))
 
   p_keep = NvidiaSassPredicate(name="P0", is_guard=True)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
@@ -195,12 +226,12 @@ def expand_mseloss(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for MSELoss accumulating ``(pred - target)^2``.
+  """Generate the NVIDIA_SASS kernel for MSELoss accumulating ``(pred - target)^2`` over 64-bit pointers.
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`elements`, `reduction`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
@@ -213,11 +244,11 @@ def expand_mseloss(
   r_tgt = allocator.allocate_temp()
   r_diff = allocator.allocate_temp()
   r_sq = allocator.allocate_temp()
-  r_ptr_pred = allocator.allocate_temp()
-  r_ptr_tgt = allocator.allocate_temp()
+  r_ptr_pred_lo, r_ptr_pred_hi = allocate_64bit_gpr_pair(allocator)
+  r_ptr_tgt_lo, r_ptr_tgt_hi = allocate_64bit_gpr_pair(allocator)
 
-  base_pred = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
-  base_tgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R4")
+  base_pred = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  base_tgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
 
   limit = _int_attr(metadata, "elements", 128)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
@@ -229,14 +260,17 @@ def expand_mseloss(
   nodes.append(NvidiaSassComment(text=f"BEGIN MSELoss ({node_id})"))
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_counter, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_pred, base_pred]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_tgt, base_tgt]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_pred_lo, r_ptr_pred_hi, base_pred))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_tgt_lo, r_ptr_tgt_hi, base_tgt))
 
   nodes.append(l_loop_decl)
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_pred, NvidiaSassMemory(base=r_ptr_pred)]))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_tgt, NvidiaSassMemory(base=r_ptr_tgt)]))
+  nodes.append(
+    NvidiaSassInstruction(opcode="LDG.E", operands=[r_pred, NvidiaSassMemory(base=as_addr64_reg(r_ptr_pred_lo))])
+  )
+  nodes.append(
+    NvidiaSassInstruction(opcode="LDG.E", operands=[r_tgt, NvidiaSassMemory(base=as_addr64_reg(r_ptr_tgt_lo))])
+  )
 
-  # diff = pred - tgt (negated target operand)
   nodes.append(
     NvidiaSassInstruction(
       opcode="FADD",
@@ -246,16 +280,8 @@ def expand_mseloss(
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_sq, r_diff, r_diff]))
   nodes.append(NvidiaSassInstruction(opcode="FADD", operands=[r_acc, r_acc, r_sq]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_pred, r_ptr_pred, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_tgt, r_ptr_tgt, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_pred_lo, r_ptr_pred_hi, 4))
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_tgt_lo, r_ptr_tgt_hi, 4))
   nodes.append(
     NvidiaSassInstruction(
       opcode="IADD3", operands=[r_counter, r_counter, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
@@ -291,12 +317,12 @@ def expand_crossentropyloss(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for CrossEntropyLoss with ``MUFU.LG2`` and ``-ln(p)``.
+  """Generate the NVIDIA_SASS kernel for CrossEntropyLoss with ``MUFU.LG2`` and 64-bit pointers.
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`elements`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
@@ -307,9 +333,9 @@ def expand_crossentropyloss(
   r_counter = allocator.allocate_temp()
   r_prob = allocator.allocate_temp()
   r_log = allocator.allocate_temp()
-  r_ptr_prob = allocator.allocate_temp()
+  r_ptr_prob_lo, r_ptr_prob_hi = allocate_64bit_gpr_pair(allocator)
 
-  base_prob = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  base_prob = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
 
   limit = _int_attr(metadata, "elements", 32)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
@@ -321,10 +347,12 @@ def expand_crossentropyloss(
   nodes.append(NvidiaSassComment(text=f"BEGIN CrossEntropyLoss ({node_id})"))
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
   nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_counter, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_prob, base_prob]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_prob_lo, r_ptr_prob_hi, base_prob))
 
   nodes.append(l_loop_decl)
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_prob, NvidiaSassMemory(base=r_ptr_prob)]))
+  nodes.append(
+    NvidiaSassInstruction(opcode="LDG.E", operands=[r_prob, NvidiaSassMemory(base=as_addr64_reg(r_ptr_prob_lo))])
+  )
   nodes.append(NvidiaSassInstruction(opcode="MUFU.LG2", operands=[r_log, r_prob]))
   nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_log, r_log, NvidiaSassImmediate(value=0.693147)]))
   nodes.append(
@@ -334,11 +362,7 @@ def expand_crossentropyloss(
     )
   )
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_prob, r_ptr_prob, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_prob_lo, r_ptr_prob_hi, 4))
   nodes.append(
     NvidiaSassInstruction(
       opcode="IADD3", operands=[r_counter, r_counter, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
@@ -368,54 +392,54 @@ def expand_rnn(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for a basic RNN cell over time using ``MUFU.TANH``.
+  """Generate the NVIDIA_SASS kernel for a Elman RNN recurrence (`tanh(W_ih * x_t + W_hh * h + b)`).
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`seq_len`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      Sequence of instructions implementing scalar/per-thread RNN recurrence.
+      Sequence of instructions implementing 64-bit pointer RNN recurrence.
   """
   nodes: list[NvidiaSassNode] = []
   r_h = allocator.get_register(node_id)
   r_t = allocator.allocate_temp()
-  r_ptr_x = allocator.allocate_temp()
   r_x = allocator.allocate_temp()
-  r_w = NvidiaSassRegister(name="R4")
+  r_wih = allocator.allocate_temp()
+  r_whh = allocator.allocate_temp()
+  r_gate = allocator.allocate_temp()
+  r_ptr_x_lo, r_ptr_x_hi = allocate_64bit_gpr_pair(allocator)
+  r_ptr_w_lo, r_ptr_w_hi = allocate_64bit_gpr_pair(allocator)
 
-  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  base_w = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
   seq_len = _int_attr(metadata, "seq_len", 10)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
   loop_name = f"L_RNN_TIME_{node_id}"
-  l_loop_decl = NvidiaSassLabel(name=loop_name)
-  l_loop_ref = NvidiaSassLabelRef(name=loop_name)
 
   nodes.append(NvidiaSassComment(text=f"BEGIN RNN ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_x, base_x]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, rz]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_x_lo, r_ptr_x_hi, base_x))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_w_lo, r_ptr_w_hi, base_w))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wih, NvidiaSassMemory(base=as_addr64_reg(r_ptr_w_lo))]))
+  nodes.append(
+    NvidiaSassInstruction(opcode="LDG.E", operands=[r_whh, NvidiaSassMemory(base=as_addr64_reg(r_ptr_w_lo), offset=4)])
+  )
 
-  nodes.append(l_loop_decl)
-  nodes.append(NvidiaSassComment(text="Compute RNN gates (Wx + Wh + b)"))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=r_ptr_x)]))
-  r_gate = allocator.allocate_temp()
-  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_gate, r_h, r_w, r_x]))
+  nodes.append(NvidiaSassLabel(name=loop_name))
+  nodes.append(NvidiaSassComment(text="Compute RNN pre-activation (W_ih * x_t + W_hh * h_{t-1})"))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=as_addr64_reg(r_ptr_x_lo))]))
+  nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_gate, r_wih, r_x]))
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_gate, r_whh, r_h, r_gate]))
   nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_h, r_gate]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_x, r_ptr_x, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_x_lo, r_ptr_x_hi, 4))
+  nodes.append(NvidiaSassInstruction(opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), rz]))
   nodes.append(
     NvidiaSassInstruction(
       opcode="ISETP.LT.AND",
@@ -428,7 +452,7 @@ def expand_rnn(
       ],
     )
   )
-  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[l_loop_ref], predicate=p_guard))
+  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[NvidiaSassLabelRef(name=loop_name)], predicate=p_guard))
 
   nodes.append(NvidiaSassComment(text=f"END RNN ({node_id})"))
   return nodes
@@ -440,55 +464,84 @@ def expand_lstm(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for LSTM over time using ``MUFU.TANH``.
+  """Generate the NVIDIA_SASS kernel for a full 4-gate LSTM (`i`, `f`, `g`, `o`) over 64-bit pointers.
+
+  Computes all four canonical LSTM equations per timestep:
+  - `i_t = sigmoid(w_i * x_t + u_i * h_{t-1})`
+  - `f_t = sigmoid(w_f * x_t + u_f * h_{t-1})`
+  - `g_t = tanh(w_g * x_t + u_g * h_{t-1})`
+  - `o_t = sigmoid(w_o * x_t + u_o * h_{t-1})`
+  - `c_t = f_t * c_{t-1} + i_t * g_t`, `h_t = o_t * tanh(c_t)`
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`seq_len`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      Sequence of instructions implementing scalar/per-thread LSTM recurrence.
+      Sequence of instructions implementing 4-gate LSTM recurrence.
   """
   nodes: list[NvidiaSassNode] = []
   r_h = allocator.get_register(node_id)
   r_c = allocator.allocate_temp()
   r_t = allocator.allocate_temp()
-  r_ptr_x = allocator.allocate_temp()
   r_x = allocator.allocate_temp()
-  r_w = NvidiaSassRegister(name="R4")
+  r_wi = allocator.allocate_temp()
+  r_wf = allocator.allocate_temp()
+  r_wg = allocator.allocate_temp()
+  r_wo = allocator.allocate_temp()
+  r_i = allocator.allocate_temp()
+  r_f = allocator.allocate_temp()
+  r_g = allocator.allocate_temp()
+  r_o = allocator.allocate_temp()
+  r_pre = allocator.allocate_temp()
+  r_ptr_x_lo, r_ptr_x_hi = allocate_64bit_gpr_pair(allocator)
+  r_ptr_w_lo, r_ptr_w_hi = allocate_64bit_gpr_pair(allocator)
 
-  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  base_w = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
   seq_len = _int_attr(metadata, "seq_len", 10)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
   loop_name = f"L_LSTM_TIME_{node_id}"
-  l_loop_decl = NvidiaSassLabel(name=loop_name)
-  l_loop_ref = NvidiaSassLabelRef(name=loop_name)
+  w_mem = as_addr64_reg(r_ptr_w_lo)
 
   nodes.append(NvidiaSassComment(text=f"BEGIN LSTM ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_c, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_x, base_x]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_c, rz]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_x_lo, r_ptr_x_hi, base_x))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_w_lo, r_ptr_w_hi, base_w))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wi, NvidiaSassMemory(base=w_mem, offset=0)]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wf, NvidiaSassMemory(base=w_mem, offset=4)]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wg, NvidiaSassMemory(base=w_mem, offset=8)]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wo, NvidiaSassMemory(base=w_mem, offset=12)]))
 
-  nodes.append(l_loop_decl)
+  nodes.append(NvidiaSassLabel(name=loop_name))
   nodes.append(NvidiaSassComment(text="Compute LSTM gates (i, f, g, o)"))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=r_ptr_x)]))
-  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_c, r_c, r_w, r_x]))
-  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_h, r_c]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=as_addr64_reg(r_ptr_x_lo))]))
+  # Input gate i_t
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wi, r_x, r_h]))
+  nodes.extend(_emit_inline_sigmoid(r_i, r_pre))
+  # Forget gate f_t
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wf, r_x, r_h]))
+  nodes.extend(_emit_inline_sigmoid(r_f, r_pre))
+  # Cell candidate g_t
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wg, r_x, r_h]))
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_g, r_pre]))
+  # Output gate o_t
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wo, r_x, r_h]))
+  nodes.extend(_emit_inline_sigmoid(r_o, r_pre))
+  # Cell & hidden state update: c_t = f_t * c_{t-1} + i_t * g_t; h_t = o_t * tanh(c_t)
+  nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_c, r_f, r_c]))
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_c, r_i, r_g, r_c]))
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_pre, r_c]))
+  nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_h, r_o, r_pre]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_x, r_ptr_x, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_x_lo, r_ptr_x_hi, 4))
+  nodes.append(NvidiaSassInstruction(opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), rz]))
   nodes.append(
     NvidiaSassInstruction(
       opcode="ISETP.LT.AND",
@@ -501,7 +554,7 @@ def expand_lstm(
       ],
     )
   )
-  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[l_loop_ref], predicate=p_guard))
+  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[NvidiaSassLabelRef(name=loop_name)], predicate=p_guard))
 
   nodes.append(NvidiaSassComment(text=f"END LSTM ({node_id})"))
   return nodes
@@ -513,53 +566,70 @@ def expand_gru(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for GRU over time using ``MUFU.TANH``.
+  """Generate the NVIDIA_SASS kernel for a full 3-gate GRU (`r_t`, `z_t`, `n_t`) over 64-bit pointers.
+
+  Computes reset gate `r_t`, update gate `z_t`, candidate `n_t = tanh(w_n * x_t + r_t * h_{t-1})`,
+  and convex hidden interpolation `h_t = (1 - z_t) * n_t + z_t * h_{t-1}`.
 
   Args:
       allocator: The register manager.
       node_id: The unique ID of the operation node (used for output reg).
-      metadata: Layer configuration.
+      metadata: Layer configuration (`seq_len`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      Sequence of instructions implementing scalar/per-thread GRU recurrence.
+      Sequence of instructions implementing 3-gate GRU recurrence.
   """
   nodes: list[NvidiaSassNode] = []
   r_h = allocator.get_register(node_id)
   r_t = allocator.allocate_temp()
-  r_ptr_x = allocator.allocate_temp()
   r_x = allocator.allocate_temp()
-  r_w = NvidiaSassRegister(name="R4")
+  r_wr = allocator.allocate_temp()
+  r_wz = allocator.allocate_temp()
+  r_wn = allocator.allocate_temp()
+  r_rg = allocator.allocate_temp()
+  r_zg = allocator.allocate_temp()
+  r_ng = allocator.allocate_temp()
+  r_pre = allocator.allocate_temp()
+  r_ptr_x_lo, r_ptr_x_hi = allocate_64bit_gpr_pair(allocator)
+  r_ptr_w_lo, r_ptr_w_hi = allocate_64bit_gpr_pair(allocator)
 
-  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  base_x = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  base_w = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
   seq_len = _int_attr(metadata, "seq_len", 10)
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
   loop_name = f"L_GRU_TIME_{node_id}"
-  l_loop_decl = NvidiaSassLabel(name=loop_name)
-  l_loop_ref = NvidiaSassLabelRef(name=loop_name)
+  w_mem = as_addr64_reg(r_ptr_w_lo)
 
   nodes.append(NvidiaSassComment(text=f"BEGIN GRU ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ptr_x, base_x]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_t, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_h, rz]))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_x_lo, r_ptr_x_hi, base_x))
+  nodes.extend(emit_64bit_ptr_init(r_ptr_w_lo, r_ptr_w_hi, base_w))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wr, NvidiaSassMemory(base=w_mem, offset=0)]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wz, NvidiaSassMemory(base=w_mem, offset=4)]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_wn, NvidiaSassMemory(base=w_mem, offset=8)]))
 
-  nodes.append(l_loop_decl)
+  nodes.append(NvidiaSassLabel(name=loop_name))
   nodes.append(NvidiaSassComment(text="Compute GRU gates (r, z, n)"))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=r_ptr_x)]))
-  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_h, r_h, r_w, r_x]))
-  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_h, r_h]))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_x, NvidiaSassMemory(base=as_addr64_reg(r_ptr_x_lo))]))
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wr, r_x, r_h]))
+  nodes.extend(_emit_inline_sigmoid(r_rg, r_pre))
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wz, r_x, r_h]))
+  nodes.extend(_emit_inline_sigmoid(r_zg, r_pre))
+  nodes.append(NvidiaSassInstruction(opcode="FMUL", operands=[r_pre, r_rg, r_h]))
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_pre, r_wn, r_x, r_pre]))
+  nodes.append(NvidiaSassInstruction(opcode="MUFU.TANH", operands=[r_ng, r_pre]))
+  # h_t = n_t + z_t * (h_{t-1} - n_t)
+  nodes.append(
+    NvidiaSassInstruction(opcode="FADD", operands=[r_pre, r_h, NvidiaSassRegister(name=r_ng.name, negated=True)])
+  )
+  nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_h, r_zg, r_pre, r_ng]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ptr_x, r_ptr_x, NvidiaSassImmediate(value=4), NvidiaSassRegister(name="RZ")]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.extend(emit_64bit_ptr_advance(r_ptr_x_lo, r_ptr_x_hi, 4))
+  nodes.append(NvidiaSassInstruction(opcode="IADD3", operands=[r_t, r_t, NvidiaSassImmediate(value=1), rz]))
   nodes.append(
     NvidiaSassInstruction(
       opcode="ISETP.LT.AND",
@@ -572,7 +642,7 @@ def expand_gru(
       ],
     )
   )
-  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[l_loop_ref], predicate=p_guard))
+  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[NvidiaSassLabelRef(name=loop_name)], predicate=p_guard))
 
   nodes.append(NvidiaSassComment(text=f"END GRU ({node_id})"))
   return nodes
@@ -648,7 +718,7 @@ def expand_variable(
     "Variable",
     node_id,
     reason="Stateful Variable allocation belongs to host memory setup rather than a device SASS instruction.",
-    hint="Bind device buffer base address via constant bank c[0x0][offset] or reserved ABI registers R0..R7.",
+    hint="Bind device buffer base address via Constant Bank 0 c[0x0][0x160+] / c[0x0][0x210+].",
   )
 
 

@@ -1,18 +1,64 @@
-"""RDNA Macros for ReLU VALU execution and transcendental activation escape hatches."""
+"""Hardware-Legal Wave32 VALU Activation Macros for AMD RDNA (`gfx1030` - `gfx1200`).
+
+Implements pointwise nonlinear activations (`ReLU`, `LeakyReLU`, `Sigmoid`, `SiLU`,
+`Tanh`, `GELU`) using `llvm-mc`-verified Wave32 VALU and transcendental sequences
+where scalar/immediate literals occupy `src0` and VGPRs occupy `vsrc1`.
+"""
+
+from __future__ import annotations
 
 import typing
 
 from ml_switcheroo_ir import AttributeValue
 
-from ml_switcheroo.core.compiler.backends.rdna.misc import build_rdna_escape_hatch
+from ml_switcheroo.core.compiler.backends.rdna.arch_profiles import (
+  GfxArchProfileSpec,
+  resolve_gfx_profile_from_metadata,
+)
+from ml_switcheroo.core.compiler.backends.rdna.reduction import expand_softmax as expand_softmax
 from ml_switcheroo.core.compiler.frontends.rdna.cst import (
   RdnaComment,
   RdnaImmediate,
   RdnaInstruction,
   RdnaNode,
   RdnaReg,
+  RdnaSpecialReg,
+  RdnaVGPR,
 )
 from ml_switcheroo.core.compiler.isa.allocator import RegisterAllocatorProtocol
+
+# -log2(e) = -1.4426950408889634
+_NEG_LOG2_E: float = -1.442695
+# -2 * log2(e) = -2.8853900817779268
+_NEG_TWO_LOG2_E: float = -2.88539
+# -1.702 * log2(e) = -2.455466959593016
+_NEG_GELU_LOG2_E: float = -2.455467
+
+
+def _resolve_profile_from_meta(metadata: typing.Mapping[str, AttributeValue] | None) -> GfxArchProfileSpec:
+  """Extract the active `GfxArchProfileSpec` from macro `metadata`, defaulting to `gfx1030`.
+
+  Args:
+      metadata: Optional node attribute mapping carrying `'gfx_arch'`.
+
+  Returns:
+      Resolved `GfxArchProfileSpec`.
+  """
+  return resolve_gfx_profile_from_metadata(metadata)
+
+
+def _as_single_vgpr(reg: RdnaReg) -> RdnaVGPR:
+  """Project `reg` onto a 32-bit `RdnaVGPR` operand suitable for VALU `vsrc1`.
+
+  Args:
+      reg: Candidate `RdnaReg` operand.
+
+  Returns:
+      Single-dword `RdnaVGPR`.
+  """
+  if isinstance(reg, RdnaVGPR):
+    return RdnaVGPR(index=reg.index, count=1)
+  return RdnaVGPR(index=4, count=1)
 
 
 def expand_relu(
@@ -21,77 +67,59 @@ def expand_relu(
   metadata: typing.Mapping[str, AttributeValue] | None = None,
   input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Generate the RDNA assembly kernel for ReLU via ``v_max_f32(x, 0)``.
+  """Synthesize Wave32 `ReLU` via `v_max_f32` / `v_max_num_f32 v_dst, 0, v_src` (`0` in `src0`).
 
   Args:
       allocator: Register allocator managing VGPRs and SGPRs.
       node_id: Unique identifier for the operation node.
-      metadata: Optional metadata dictionary.
+      metadata: Optional metadata dictionary (`gfx_arch`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      List of RDNA CST nodes implementing ReLU.
+      List of RDNA CST nodes implementing `ReLU`.
   """
-  _ = metadata
-  nodes: list[RdnaNode] = []
-  r_dst = allocator.get_register(node_id)
-  r_src = input_regs[0] if input_regs else allocator.allocate_temp()
-  nodes.append(RdnaComment(text=f"BEGIN ReLU ({node_id})"))
-  nodes.append(RdnaInstruction(opcode="v_max_f32", operands=[r_dst, r_src, RdnaImmediate(value=0)]))
-  nodes.append(RdnaComment(text=f"END ReLU ({node_id})"))
-  return nodes
+  prof = _resolve_profile_from_meta(metadata)
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  return [
+    RdnaComment(text=f"BEGIN ReLU ({node_id})"),
+    RdnaInstruction(opcode=prof.v_max_f32_op, operands=[v_dst, RdnaImmediate(value=0), v_src]),
+    RdnaComment(text=f"END ReLU ({node_id})"),
+  ]
 
 
-def expand_gelu(
+def expand_leakyrelu(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
   input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Emit an honest ``EscapeHatch`` block for GELU on RDNA instead of a ``0.5 * x`` stub.
+  """Synthesize Wave32 `LeakyReLU` via `v_mul_f32`, `v_cmp_gt_f32`, and `v_cndmask_b32`.
 
   Args:
-      allocator: Register allocator.
+      allocator: Register allocator managing VGPRs and SGPRs.
       node_id: Unique identifier for the operation node.
-      metadata: Optional metadata dictionary.
+      metadata: Optional metadata dictionary (`negative_slope` / `alpha`).
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      List of ``RdnaComment`` nodes carrying the escape-hatch block.
+      List of RDNA CST nodes implementing `LeakyReLU`.
   """
-  _ = (allocator.get_register(node_id), metadata, input_regs)
-  return build_rdna_escape_hatch(
-    "GELU",
-    node_id,
-    reason="GELU transcendental erf/tanh polynomial lowering is not auto-emitted as a single RDNA macro.",
-    hint="Lower fast GELU via v_mul_f32 (-1.702 * log2(e)), v_exp_f32, v_add_f32 1.0, v_rcp_f32, and v_mul_f32.",
-  )
+  meta = metadata or {}
+  raw_slope = meta.get("negative_slope", meta.get("alpha", 0.01))
+  slope = float(raw_slope) if isinstance(raw_slope, (int, float, str)) else 0.01
 
-
-def expand_silu(
-  allocator: RegisterAllocatorProtocol[RdnaReg],
-  node_id: str,
-  metadata: typing.Mapping[str, AttributeValue] | None = None,
-  input_regs: typing.Sequence[RdnaReg] = (),
-) -> list[RdnaNode]:
-  """Emit an honest ``EscapeHatch`` block for SiLU on RDNA instead of a ``0.5 * x`` stub.
-
-  Args:
-      allocator: Register allocator.
-      node_id: Unique identifier for the operation node.
-      metadata: Optional metadata dictionary.
-      input_regs: Resolved incoming source register operands.
-
-  Returns:
-      List of ``RdnaComment`` nodes carrying the escape-hatch block.
-  """
-  _ = (allocator.get_register(node_id), metadata, input_regs)
-  return build_rdna_escape_hatch(
-    "SiLU",
-    node_id,
-    reason="SiLU (x * sigmoid(x)) transcendental VALU sequence is not auto-emitted in RDNA macro synthesis.",
-    hint="Compute v_mul_f32 tmp, x, -1.442695; v_exp_f32 tmp, tmp; v_add_f32 tmp, 1.0, tmp; v_rcp_f32 tmp, tmp; v_mul_f32 dst, x, tmp.",
-  )
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  v_scaled = _as_single_vgpr(allocator.allocate_temp())
+  vcc_lo = RdnaSpecialReg(name="vcc_lo")
+  return [
+    RdnaComment(text=f"BEGIN LeakyReLU ({node_id})"),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_scaled, RdnaImmediate(value=slope), v_src]),
+    RdnaInstruction(opcode="v_cmp_gt_f32", operands=[vcc_lo, v_src, RdnaImmediate(value=0)]),
+    RdnaInstruction(opcode="v_cndmask_b32", operands=[v_dst, v_scaled, v_src, vcc_lo]),
+    RdnaComment(text=f"END LeakyReLU ({node_id})"),
+  ]
 
 
 def expand_sigmoid(
@@ -100,24 +128,61 @@ def expand_sigmoid(
   metadata: typing.Mapping[str, AttributeValue] | None = None,
   input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Emit an honest ``EscapeHatch`` block for Sigmoid on RDNA instead of an identity ``v_mov_b32`` stub.
+  """Synthesize Wave32 `Sigmoid` (`1 / (1 + exp2(-x * log2(e)))`) via `v_exp_f32` and `v_rcp_f32`.
 
   Args:
-      allocator: Register allocator.
+      allocator: Register allocator managing VGPRs and SGPRs.
       node_id: Unique identifier for the operation node.
       metadata: Optional metadata dictionary.
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      List of ``RdnaComment`` nodes carrying the escape-hatch block.
+      List of RDNA CST nodes implementing `Sigmoid`.
   """
-  _ = (allocator.get_register(node_id), metadata, input_regs)
-  return build_rdna_escape_hatch(
-    "Sigmoid",
-    node_id,
-    reason="Sigmoid requires base-2 exponentiation scaling (-log2(e)) + v_exp_f32 + v_rcp_f32 sequence.",
-    hint="Emit v_mul_f32 tmp, src, -1.442695; v_exp_f32 tmp, tmp; v_add_f32 tmp, 1.0, tmp; v_rcp_f32 dst, tmp.",
-  )
+  _ = metadata
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  v_tmp = _as_single_vgpr(allocator.allocate_temp())
+  return [
+    RdnaComment(text=f"BEGIN Sigmoid ({node_id})"),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_tmp, RdnaImmediate(value=_NEG_LOG2_E), v_src]),
+    RdnaInstruction(opcode="v_exp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_add_f32", operands=[v_tmp, RdnaImmediate(value=1.0), v_tmp]),
+    RdnaInstruction(opcode="v_rcp_f32", operands=[v_dst, v_tmp]),
+    RdnaComment(text=f"END Sigmoid ({node_id})"),
+  ]
+
+
+def expand_silu(
+  allocator: RegisterAllocatorProtocol[RdnaReg],
+  node_id: str,
+  metadata: typing.Mapping[str, AttributeValue] | None = None,
+  input_regs: typing.Sequence[RdnaReg] = (),
+) -> list[RdnaNode]:
+  """Synthesize Wave32 `SiLU` / `Swish` (`x * sigmoid(x)`) via `v_exp_f32`, `v_rcp_f32`, and `v_mul_f32`.
+
+  Args:
+      allocator: Register allocator managing VGPRs and SGPRs.
+      node_id: Unique identifier for the operation node.
+      metadata: Optional metadata dictionary.
+      input_regs: Resolved incoming source register operands.
+
+  Returns:
+      List of RDNA CST nodes implementing `SiLU`.
+  """
+  _ = metadata
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  v_tmp = _as_single_vgpr(allocator.allocate_temp())
+  return [
+    RdnaComment(text=f"BEGIN SiLU ({node_id})"),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_tmp, RdnaImmediate(value=_NEG_LOG2_E), v_src]),
+    RdnaInstruction(opcode="v_exp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_add_f32", operands=[v_tmp, RdnaImmediate(value=1.0), v_tmp]),
+    RdnaInstruction(opcode="v_rcp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_dst, v_src, v_tmp]),
+    RdnaComment(text=f"END SiLU ({node_id})"),
+  ]
 
 
 def expand_tanh(
@@ -126,47 +191,60 @@ def expand_tanh(
   metadata: typing.Mapping[str, AttributeValue] | None = None,
   input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Emit an honest ``EscapeHatch`` block for Tanh on RDNA instead of an identity ``v_mov_b32`` stub.
+  """Synthesize Wave32 `Tanh` (`2 * sigmoid(2x) - 1`) via `v_exp_f32`, `v_rcp_f32`, and `v_fmac_f32`.
 
   Args:
-      allocator: Register allocator.
+      allocator: Register allocator managing VGPRs and SGPRs.
       node_id: Unique identifier for the operation node.
       metadata: Optional metadata dictionary.
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      List of ``RdnaComment`` nodes carrying the escape-hatch block.
+      List of RDNA CST nodes implementing `Tanh`.
   """
-  _ = (allocator.get_register(node_id), metadata, input_regs)
-  return build_rdna_escape_hatch(
-    "Tanh",
-    node_id,
-    reason="RDNA lacks a single-instruction hardware v_tanh_f32 opcode (unlike NVIDIA MUFU.TANH).",
-    hint="Compute tanh(x) = 1 - 2 / (exp2(2 * x * log2(e)) + 1) using v_exp_f32 and v_rcp_f32.",
-  )
+  _ = metadata
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  v_tmp = _as_single_vgpr(allocator.allocate_temp())
+  return [
+    RdnaComment(text=f"BEGIN Tanh ({node_id})"),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_tmp, RdnaImmediate(value=_NEG_TWO_LOG2_E), v_src]),
+    RdnaInstruction(opcode="v_exp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_add_f32", operands=[v_tmp, RdnaImmediate(value=1.0), v_tmp]),
+    RdnaInstruction(opcode="v_rcp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_mov_b32", operands=[v_dst, RdnaImmediate(value=-1.0)]),
+    RdnaInstruction(opcode="v_fmac_f32", operands=[v_dst, RdnaImmediate(value=2.0), v_tmp]),
+    RdnaComment(text=f"END Tanh ({node_id})"),
+  ]
 
 
-def expand_softmax(
+def expand_gelu(
   allocator: RegisterAllocatorProtocol[RdnaReg],
   node_id: str,
   metadata: typing.Mapping[str, AttributeValue] | None = None,
   input_regs: typing.Sequence[RdnaReg] = (),
 ) -> list[RdnaNode]:
-  """Emit an honest ``EscapeHatch`` block for Softmax on RDNA instead of an identity ``v_mov_b32`` stub.
+  """Synthesize Wave32 fast `GELU` (`x * sigmoid(1.702 * x)`) via `v_exp_f32` and `v_rcp_f32`.
 
   Args:
-      allocator: Register allocator.
+      allocator: Register allocator managing VGPRs and SGPRs.
       node_id: Unique identifier for the operation node.
       metadata: Optional metadata dictionary.
       input_regs: Resolved incoming source register operands.
 
   Returns:
-      List of ``RdnaComment`` nodes carrying the escape-hatch block.
+      List of RDNA CST nodes implementing `GELU`.
   """
-  _ = (allocator.get_register(node_id), metadata, input_regs)
-  return build_rdna_escape_hatch(
-    "Softmax",
-    node_id,
-    reason="Numerically stable Softmax requires two cross-lane wave32/wave64 reductions (max and sum-exp).",
-    hint="Implement DPP wave_shr / ds_permute_b32 max-reduction, v_exp_f32(x - max), sum-reduction, and v_rcp_f32.",
-  )
+  _ = metadata
+  v_dst = _as_single_vgpr(allocator.get_register(node_id))
+  v_src = _as_single_vgpr(input_regs[0] if input_regs else allocator.allocate_temp())
+  v_tmp = _as_single_vgpr(allocator.allocate_temp())
+  return [
+    RdnaComment(text=f"BEGIN GELU ({node_id})"),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_tmp, RdnaImmediate(value=_NEG_GELU_LOG2_E), v_src]),
+    RdnaInstruction(opcode="v_exp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_add_f32", operands=[v_tmp, RdnaImmediate(value=1.0), v_tmp]),
+    RdnaInstruction(opcode="v_rcp_f32", operands=[v_tmp, v_tmp]),
+    RdnaInstruction(opcode="v_mul_f32", operands=[v_dst, v_src, v_tmp]),
+    RdnaComment(text=f"END GELU ({node_id})"),
+  ]

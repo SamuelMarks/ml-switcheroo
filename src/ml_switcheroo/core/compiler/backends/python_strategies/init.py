@@ -1,5 +1,6 @@
 """Initialization construction strategies."""
 
+import ast
 import inspect
 import typing
 
@@ -133,6 +134,22 @@ def apply_node_trivia_to_stmt(
   return updated
 
 
+def _coerce_py_arg_expr(raw_val: str) -> str:
+  """Ensure ``raw_val`` is a syntactically valid Python expression (quoting raw ISA modifiers like ``|R4|``).
+
+  Args:
+      raw_val: Candidate argument expression string.
+
+  Returns:
+      ``raw_val`` if valid Python expression syntax, otherwise ``repr(raw_val)``.
+  """
+  try:
+    ast.parse(raw_val, mode="eval")
+  except SyntaxError:
+    return repr(raw_val)
+  return raw_val
+
+
 def format_args_from_metadata(metadata: typing.Mapping[str, AttributeValue] | None) -> str:
   """Format a LogicalNode metadata dictionary into a comma-separated Python argument string.
 
@@ -148,7 +165,7 @@ def format_args_from_metadata(metadata: typing.Mapping[str, AttributeValue] | No
   for key in sorted(metadata.keys()):
     if key in _INTERNAL_TRIVIA_KEYS:
       continue
-    val = str(metadata[key])
+    val = _coerce_py_arg_expr(str(metadata[key]))
     if key.startswith("arg_"):
       args_list.append(val)
     else:

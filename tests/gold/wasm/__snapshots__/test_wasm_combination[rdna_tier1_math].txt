@@ -78,7 +78,7 @@
     .sw-grid .s-green { stroke: #080; stroke-width: 2; stroke-dasharray: 4; fill: none; }
   /* Explicit Row Heights */
   .sw-grid {
-    grid-template-rows: 30px repeat(2, 80px);
+    grid-template-rows: 30px repeat(5, 80px);
   }
 </style>
 </head>
@@ -103,9 +103,14 @@
   <div style="grid-row:1; grid-column:2; text-align:center;"><h3>Computer (forward)</h3></div>
   <div style="grid-row:1; grid-column:3;"><h3>Data (shape)</h3></div>
 
-<div class="box b" style="grid-row:2; grid-column:2; z-index:1000;"><span class="header-txt">V_add_f32</span><code>args: x</code><svg class="sw-arrow" style="top:-52px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg></div>
+<div class="box b" style="grid-row:2; grid-column:2; z-index:1000;"><span class="header-txt">V_and_b32</span><code>args: v8, 0x7fffffff, v0</code><svg class="sw-arrow" style="top:-52px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg></div>
 <div class="box g" style="grid-row:2; grid-column:3; z-index:999;"><span class="header-txt">out_inst_0</span>[_]</div>
-<div class="circ" style="grid-row:3; grid-column:2; z-index:998;">Return</div>
+<div class="box b" style="grid-row:3; grid-column:2; z-index:998;"><span class="header-txt">V_add_f32</span><code>args: v9, v8, v6</code><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="170" class="s-blue" marker-end="url(#mb)"/></svg></div>
+<div class="box g" style="grid-row:3; grid-column:3; z-index:997;"><span class="header-txt">out_inst_1</span>[_]</div>
+<div class="box r" style="grid-row:4; grid-column:1; z-index:996;"><span class="header-txt">mean: Mean</span><svg class="sw-arrow" style="left:100%; top:60px;"><line x1="0" y1="0" x2="60" y2="80" class="s-red" marker-end="url(#mr)"/></svg></div>
+<div class="box b" style="grid-row:5; grid-column:2; z-index:995;"><span class="header-txt">Call (mean)</span><code>args: x</code><svg class="sw-arrow" style="left:100%; top:40px;"><line x1="0" y1="0" x2="60" y2="0" class="s-green" marker-end="url(#mg)"/></svg><svg class="sw-arrow" style="top:80px; left:50%;"><line x1="0" y1="0" x2="0" y2="50" class="s-blue" marker-end="url(#mb)"/></svg></div>
+<div class="box g" style="grid-row:5; grid-column:3; z-index:994;"><span class="header-txt">out_mean</span>[_]</div>
+<div class="circ" style="grid-row:6; grid-column:2; z-index:993;">Return</div>
 </div>
 
 </body>
@@ -113,19 +118,126 @@
 --- Backward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
 .amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.amdhsa_code_object_version 5
 .text
 .globl switcheroo_kernel
+.p2align 8
+.type switcheroo_kernel,@function
 switcheroo_kernel:
-; Input x -> v0
+; ABI Prologue (gfx1030: kernarg s[0:1], size=24)
+    s_load_dword    s4, s[0:1], 0x10
+    s_load_dword    s5, s[0:1], 0x14
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v1, s5
+    v_mad_u32_u24   v1, s2, v1, v0
+    v_cmp_gt_u32    vcc_lo, s4, v1
+    s_waitcnt_depctr 0xffe3
+    s_and_saveexec_b32 s3, vcc_lo
+    s_cbranch_execz .L_amdhsa_exit
+    v_lshlrev_b32   v1, 2, v1
+; END ABI Prologue
+; BEGIN ABI Inputs
+    s_load_dwordx2  s[6:7], s[0:1], 0x0
+    s_waitcnt lgkmcnt(0)
+    global_load_dword v4, v1, s[6:7]
+; END ABI Inputs
+; Input x -> v4
+; Unmapped Op: dsl.V_and_b32 (func_v_and_b32)
+; <SWITCHEROO_FAILED_TO_TRANS>
+; Untranslated construct: 'dsl.V_and_b32 (func_v_and_b32)' -> target 'rdna'
+; Reason: Operation 'dsl.V_and_b32' has no grounded hardware ISA lowering for 'rdna'.
+; Hint: Implement an explicit 'rdna' kernel loop or lower 'dsl.V_and_b32' into scalar/vector ALU ops.
+; </SWITCHEROO_FAILED_TO_TRANS>
 ; Unmapped Op: dsl.V_add_f32 (func_v_add_f32)
 ; <SWITCHEROO_FAILED_TO_TRANS>
 ; Untranslated construct: 'dsl.V_add_f32 (func_v_add_f32)' -> target 'rdna'
 ; Reason: Operation 'dsl.V_add_f32' has no grounded hardware ISA lowering for 'rdna'.
 ; Hint: Implement an explicit 'rdna' kernel loop or lower 'dsl.V_add_f32' into scalar/vector ALU ops.
 ; </SWITCHEROO_FAILED_TO_TRANS>
-; Return: v1
+; BEGIN Mean (mean)
+    v_mov_b32       v8, 0
+    s_mov_b32       s4, 0
+    s_waitcnt vmcnt(0)
+    v_mov_b32       v4, v7
+    v_mov_b32       v5, 0
+L_MEAN_mean:
+    global_load_dword v9, v[4:5], off
+    s_waitcnt vmcnt(0)
+    v_add_f32       v8, v8, v9
+    v_add_co_u32    v4, vcc_lo, v4, 4
+    v_add_co_ci_u32 v5, vcc_lo, 0, v5, vcc_lo
+    s_add_i32       s4, s4, 1
+    s_cmp_lt_i32    s4, 128
+    s_cbranch_scc1  L_MEAN_mean
+    v_add_f32_dpp   v8, v8, v8 row_shr:1 row_mask:0xf bank_mask:0xf bound_ctrl:1
+    v_add_f32_dpp   v8, v8, v8 row_shr:2 row_mask:0xf bank_mask:0xf bound_ctrl:1
+    v_add_f32_dpp   v8, v8, v8 row_shr:4 row_mask:0xf bank_mask:0xf bound_ctrl:1
+    v_add_f32_dpp   v8, v8, v8 row_shr:8 row_mask:0xf bank_mask:0xf bound_ctrl:1
+    v_permlane16_b32 v10, v8, 0, 0
+    v_add_f32       v8, v8, v10
+    v_readfirstlane_b32 s5, v8
+    v_mov_b32       v8, s5
+    v_mul_f32       v8, 0.000244140625, v8
+; END Mean (mean)
+; Return: v8
+; BEGIN ABI Epilogue
+; ABI Output Store out <- v8 (s[0:1]+0x8)
+    s_load_dwordx2  s[8:9], s[0:1], 0x8
+    s_waitcnt lgkmcnt(0)
+    global_store_dword v1, v8, s[8:9]
+; END ABI Epilogue
+.L_amdhsa_exit:
     s_endpgm
+.rodata
+.p2align 6, 0x0
 .amdhsa_kernel switcheroo_kernel
-    .amdhsa_next_free_vgpr 4
-    .amdhsa_next_free_sgpr 4
+    .amdhsa_group_segment_fixed_size 0
+    .amdhsa_private_segment_fixed_size 0
+    .amdhsa_kernarg_size 24
+    .amdhsa_user_sgpr_count 2
+    .amdhsa_user_sgpr_kernarg_segment_ptr 1
+    .amdhsa_system_sgpr_workgroup_id_x 1
+    .amdhsa_system_vgpr_workitem_id 0
+    .amdhsa_next_free_vgpr 12
+    .amdhsa_next_free_sgpr 16
+    .amdhsa_wavefront_size32 1
 .end_amdhsa_kernel
+.amdgpu_metadata
+---
+amdhsa.kernels:
+  - .agpr_count: 0
+    .args:
+      - .address_space: global
+        .name: x
+        .offset: 0
+        .size: 8
+        .value_kind: global_buffer
+      - .address_space: global
+        .name: out
+        .offset: 8
+        .size: 8
+        .value_kind: global_buffer
+      - .name: n_elements
+        .offset: 16
+        .size: 4
+        .value_kind: by_value
+      - .name: wg_size_x
+        .offset: 20
+        .size: 4
+        .value_kind: by_value
+    .group_segment_fixed_size: 0
+    .kernarg_segment_align: 8
+    .kernarg_segment_size: 24
+    .max_flat_workgroup_size: 256
+    .name: switcheroo_kernel
+    .private_segment_fixed_size: 0
+    .sgpr_count: 16
+    .symbol: switcheroo_kernel.kd
+    .vgpr_count: 12
+    .wavefront_size: 32
+amdhsa.target: amdgcn-amd-amdhsa--gfx1030
+amdhsa.version:
+  - 1
+  - 2
+...
+.end_amdgpu_metadata

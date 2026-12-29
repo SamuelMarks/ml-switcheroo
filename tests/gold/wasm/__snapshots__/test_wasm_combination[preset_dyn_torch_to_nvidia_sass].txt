@@ -1,7 +1,25 @@
 --- Forward ---
 // NVIDIA_SASS Code Generation (Arch: sm_80)
-.headerflags @"EF_CUDA_SM80"
-// Input x -> R0
+.headerflags @"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM80 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM80)"
+.section .text.DynamicShapeNet, "ax", @progbits
+.global DynamicShapeNet
+.type DynamicShapeNet, @function
+.other DynamicShapeNet, @"STO_CUDA_ENTRY STV_DEFAULT"
+DynamicShapeNet:
+// ABI Prologue (sm_80: c[0x0][0x160])
+    [B------:R-:W-:-:S02] MOV             R1, c[0x0][0x28];
+    [B------:R-:W0:-:S01] S2R             R0, SR_TID.X;
+    [B------:R-:W1:-:S01] S2R             R2, SR_CTAID.X;
+    [B01----:R-:W-:Y:S04] IMAD            R0, R2, c[0x0][0x0], R0;
+    [B------:R-:W-:Y:S05] ISETP.GE.AND    P0, PT, R0, c[0x0][0x170], PT;
+    [B------:R-:W-:-:S05] @P0 EXIT;
+// END ABI Prologue
+// BEGIN ABI Inputs
+    [B------:R-:W2:-:S01] ULDC.64         UR4, c[0x0][0x160];
+    [B--2---:R-:W-:Y:S04] IMAD.WIDE       R2, R0, 0x4, UR4;
+    [B------:R-:W3:-:S01] LDG.E           R4, [R2.64];
+// END ABI Inputs
+// Input x -> R4
 // symbolic -1 view
 // Unmapped Op: x.view (func_view)
 // <SWITCHEROO_FAILED_TO_TRANS>
@@ -13,26 +31,36 @@
 // Dynamic reshape with -1 and symbolic batch size
 // flatten spatial dims
 // BEGIN Flatten (flat)
-    MOV             R8, R0;
+    [B---3--:R-:W-:-:S02] MOV             R8, R4;
 // END Flatten (flat)
 // LazyLinear resolves in_features=48 on-device
 // BEGIN Linear (fc)
-    MOV             R10, RZ;
-    MOV             R11, RZ;
-    MOV             R14, R9;
-    MOV             R15, R4;
+    [B------:R-:W-:-:S02] MOV             R10, RZ;
+    [B------:R-:W-:-:S02] MOV             R11, RZ;
+    [B------:R-:W-:-:S02] MOV             R14, R9;
+    [B------:R-:W-:-:S02] MOV             R15, RZ;
+    [B------:R-:W4:-:S01] ULDC.64         UR6, c[0x0][0x168];
+    [B----4-:R-:W-:-:S01] IMAD.WIDE       R16, R0, 0x200, UR6;
 L_GEMM_fc:
-    LDG.E           R12, [R14];
-    LDG.E           R13, [R15];
-    FFMA            R10, R12, R13, R10;
-    IADD3           R14, R14, 4, RZ;
-    IADD3           R15, R15, 4, RZ;
-    IADD3           R11, R11, 1, RZ;
-    ISETP.LT.AND    P0, PT, R11, 128, PT;
-    @P0 BRA         L_GEMM_fc;
+    [B------:R-:W5:-:S01] LDG.E           R12, [R14.64];
+    [B------:R-:W0:-:S01] LDG.E           R13, [R16.64];
+    [B0----5:R-:W-:-:S01] FFMA            R10, R12, R13, R10;
+    [B------:R-:W-:Y:S04] IADD3           R14, P1, R14, 4, RZ;
+    [B------:R-:W-:-:S01] IADD3.X         R15, R15, RZ, RZ, P1, !PT;
+    [B------:R-:W-:Y:S04] IADD3           R16, P1, R16, 4, RZ;
+    [B------:R-:W-:-:S01] IADD3.X         R17, R17, RZ, RZ, P1, !PT;
+    [B------:R-:W-:Y:S04] IADD3           R11, R11, 1, RZ;
+    [B------:R-:W-:Y:S05] ISETP.LT.AND    P0, PT, R11, 128, PT;
+    [B------:R-:W-:Y:S05] @P0 BRA         L_GEMM_fc;
 // END Linear (fc)
 // Return: R10
-    EXIT;
+// BEGIN ABI Epilogue
+// ABI Output Store out <- R10 (c[0x0][0x168])
+    [B------:R-:W1:-:S01] ULDC.64         UR2, c[0x0][0x168];
+    [B-1----:R-:W-:Y:S04] IMAD.WIDE       R2, R0, 0x4, UR2;
+    [B------:R2:W-:-:S01] STG.E.SYS       [R2.64], R10;
+// END ABI Epilogue
+    [B------:R-:W-:-:S05] EXIT;
 
 --- Backward ---
 import torch

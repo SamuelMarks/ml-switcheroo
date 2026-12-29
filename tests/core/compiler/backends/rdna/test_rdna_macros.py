@@ -97,7 +97,8 @@ def test_rdna_macros_conv2d_linear_bias_and_all_expanders() -> None:
   lin_nodes = expand_linear(_RdnaMacroAllocator(), "fc1", {"in_features": 256, "runtime_comment": "resolved"})
   assert [n.name for n in lin_nodes if isinstance(n, RdnaLabel)] == ["L_GEMM_fc1"]
   lin_ops = [n.opcode for n in lin_nodes if isinstance(n, RdnaInstruction)]
-  assert {"global_load_dword", "s_waitcnt", "v_fmac_f32", "v_add_u32", "s_add_i32"} <= set(lin_ops)
+  assert {"global_load_dword", "s_waitcnt", "v_fmac_f32", "v_add_co_u32", "v_add_co_ci_u32", "s_add_i32"} <= set(lin_ops)
+  assert "v_add_u32" not in lin_ops
   assert "v_add_f32" not in lin_ops
 
   lin_bias = expand_linear(_RdnaMacroAllocator(), "fc1", {"bias": True})

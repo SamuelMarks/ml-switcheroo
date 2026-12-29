@@ -1,86 +1,180 @@
 --- Forward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
 .amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.amdhsa_code_object_version 5
 .text
 .globl switcheroo_kernel
+.p2align 8
+.type switcheroo_kernel,@function
 switcheroo_kernel:
+; ABI Prologue (gfx1030: kernarg s[0:1], size=16)
+    s_load_dword    s4, s[0:1], 0x8
+    s_load_dword    s5, s[0:1], 0xc
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v1, s5
+    v_mad_u32_u24   v1, s2, v1, v0
+    v_cmp_gt_u32    vcc_lo, s4, v1
+    s_waitcnt_depctr 0xffe3
+    s_and_saveexec_b32 s3, vcc_lo
+    s_cbranch_execz .L_amdhsa_exit
+    v_lshlrev_b32   v1, 2, v1
+; END ABI Prologue
 ; BEGIN Reshape (reshape)
-; <SWITCHEROO_FAILED_TO_TRANS>
-; Untranslated construct: 'Reshape (reshape)' -> target 'rdna'
-; Reason: Reshape requires contiguous layout verification or strided index remapping across wavefront lanes.
-; Hint: Fold the target shape strides into downstream v[lo:hi] global address calculations.
-; </SWITCHEROO_FAILED_TO_TRANS>
+    v_mov_b32       v4, v5
 ; END Reshape (reshape)
 ; BEGIN Conv3d (proj)
-    v_mov_b32       v1, 0
-    v_mov_b32       v6, v0
-    s_mov_b32       s2, 0
-L_KZ_proj:
-    s_mov_b32       s3, 0
-L_KY_proj:
+    v_mov_b32       v6, 0
+    v_mov_b32       v10, v4
+    v_mov_b32       v11, v5
+    s_load_dwordx2  s[10:11], s[0:1], 0x8
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v12, s10
+    v_mov_b32       v13, s11
     s_mov_b32       s4, 0
+L_KZ_proj:
+    s_mov_b32       s5, 0
+L_KY_proj:
+    s_mov_b32       s6, 0
 L_KX_proj:
-    s_mul_i32       s5, s2, 64
-    s_mul_i32       s6, s3, 32
-    s_lshl_b32      s7, s4, 2
-    s_add_u32       s6, s5, s6
-    s_add_u32       s7, s6, s7
-    v_mov_b32       v2, s7
-    v_add_u32       v10, v6, v2
-    v_add_u32       v12, v8, v2
-    global_load_dword v3, v[10:11], off
-    global_load_dword v4, v[12:13], off
-    s_waitcnt       vmcnt(0)
-    v_fmac_f32      v1, v3, v4
+    s_mul_i32       s7, s4, 64
+    s_mul_i32       s8, s5, 32
+    s_lshl_b32      s9, s6, 2
+    s_add_u32       s8, s7, s8
+    s_add_u32       s9, s8, s9
+    v_mov_b32       v7, s9
+    v_mov_b32       v15, v11
+    v_add_co_u32    v14, vcc_lo, v10, v7
+    v_add_co_ci_u32 v15, vcc_lo, 0, v15, vcc_lo
+    v_mov_b32       v17, v13
+    v_add_co_u32    v16, vcc_lo, v12, v7
+    v_add_co_ci_u32 v17, vcc_lo, 0, v17, vcc_lo
+    global_load_dword v8, v[14:15], off
+    global_load_dword v9, v[16:17], off
+    s_waitcnt vmcnt(0)
+    v_fmac_f32      v6, v8, v9
+    s_add_i32       s6, s6, 1
+    s_cmp_lt_i32    s6, 14
+    s_cbranch_scc1  L_KX_proj
+    s_add_i32       s5, s5, 1
+    s_cmp_lt_i32    s5, 14
+    s_cbranch_scc1  L_KY_proj
     s_add_i32       s4, s4, 1
     s_cmp_lt_i32    s4, 14
-    s_cbranch_scc1  L_KX_proj
-    s_add_i32       s3, s3, 1
-    s_cmp_lt_i32    s3, 14
-    s_cbranch_scc1  L_KY_proj
-    s_add_i32       s2, s2, 1
-    s_cmp_lt_i32    s2, 14
     s_cbranch_scc1  L_KZ_proj
 ; END Conv3d (proj)
+; BEGIN ABI Epilogue
+; ABI Output Store out <- v6 (s[0:1]+0x0)
+    s_load_dwordx2  s[6:7], s[0:1], 0x0
+    s_waitcnt lgkmcnt(0)
+    global_store_dword v1, v6, s[6:7]
+; END ABI Epilogue
+.L_amdhsa_exit:
     s_endpgm
+.rodata
+.p2align 6, 0x0
 .amdhsa_kernel switcheroo_kernel
-    .amdhsa_next_free_vgpr 14
-    .amdhsa_next_free_sgpr 8
+    .amdhsa_group_segment_fixed_size 0
+    .amdhsa_private_segment_fixed_size 0
+    .amdhsa_kernarg_size 16
+    .amdhsa_user_sgpr_count 2
+    .amdhsa_user_sgpr_kernarg_segment_ptr 1
+    .amdhsa_system_sgpr_workgroup_id_x 1
+    .amdhsa_system_vgpr_workitem_id 0
+    .amdhsa_next_free_vgpr 20
+    .amdhsa_next_free_sgpr 16
+    .amdhsa_wavefront_size32 1
 .end_amdhsa_kernel
+.amdgpu_metadata
+---
+amdhsa.kernels:
+  - .agpr_count: 0
+    .args:
+      - .address_space: global
+        .name: out
+        .offset: 0
+        .size: 8
+        .value_kind: global_buffer
+      - .name: n_elements
+        .offset: 8
+        .size: 4
+        .value_kind: by_value
+      - .name: wg_size_x
+        .offset: 12
+        .size: 4
+        .value_kind: by_value
+    .group_segment_fixed_size: 0
+    .kernarg_segment_align: 8
+    .kernarg_segment_size: 16
+    .max_flat_workgroup_size: 256
+    .name: switcheroo_kernel
+    .private_segment_fixed_size: 0
+    .sgpr_count: 16
+    .symbol: switcheroo_kernel.kd
+    .vgpr_count: 20
+    .wavefront_size: 32
+amdhsa.target: amdgcn-amd-amdhsa--gfx1030
+amdhsa.version:
+  - 1
+  - 2
+...
+.end_amdgpu_metadata
 
 --- Backward ---
 // NVIDIA_SASS Code Generation (Arch: sm_80)
-.headerflags @"EF_CUDA_SM80"
+.headerflags @"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM80 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM80)"
+.section .text.DecompiledNet, "ax", @progbits
+.global DecompiledNet
+.type DecompiledNet, @function
+.other DecompiledNet, @"STO_CUDA_ENTRY STV_DEFAULT"
+DecompiledNet:
+// ABI Prologue (sm_80: c[0x0][0x160])
+    [B------:R-:W-:-:S02] MOV             R1, c[0x0][0x28];
+    [B------:R-:W0:-:S01] S2R             R0, SR_TID.X;
+    [B------:R-:W1:-:S01] S2R             R2, SR_CTAID.X;
+    [B01----:R-:W-:Y:S04] IMAD            R0, R2, c[0x0][0x0], R0;
+    [B------:R-:W-:Y:S05] ISETP.GE.AND    P0, PT, R0, c[0x0][0x168], PT;
+    [B------:R-:W-:-:S05] @P0 EXIT;
+// END ABI Prologue
 // BEGIN Reshape (reshape)
-    MOV             R8, R0;
+    [B------:R-:W-:-:S02] MOV             R8, R4;
 // END Reshape (reshape)
 // BEGIN Conv3d (proj)
-    MOV             R9, RZ;
-    MOV             R10, RZ;
+    [B------:R-:W-:-:S02] MOV             R9, RZ;
+    [B------:R-:W-:-:S02] MOV             R10, RZ;
 L_KZ_proj:
-    MOV             R11, RZ;
+    [B------:R-:W-:-:S02] MOV             R11, RZ;
 L_KY_proj:
-    MOV             R12, RZ;
+    [B------:R-:W-:-:S02] MOV             R12, RZ;
 L_KX_proj:
 // Calc Address & Load Image Pixel
-    IMAD            R15, R10, 64, R8;
-    IMAD            R15, R11, 32, R15;
-    IMAD            R15, R12, 4, R15;
-    LDG.E           R13, [R15];
+    [B------:R-:W-:Y:S04] IMAD            R15, R10, 64, RZ;
+    [B------:R-:W-:Y:S04] IMAD            R15, R11, 32, R15;
+    [B------:R-:W-:Y:S04] IMAD            R15, R12, 4, R15;
+    [B------:R-:W-:Y:S04] IADD3           R16, P1, R8, R15, RZ;
+    [B------:R-:W-:Y:S04] IADD3.X         R17, R9, RZ, RZ, P1, !PT;
+    [B------:R-:W2:-:S01] LDG.E           R13, [R16.64];
 // Calc Address & Load Weight
-    IMAD            R15, R10, 784, R4;
-    IMAD            R15, R11, 56, R15;
-    IMAD            R15, R12, 4, R15;
-    LDG.E           R14, [R15];
-    FFMA            R9, R13, R14, R9;
-    IADD3           R12, R12, 1, RZ;
-    ISETP.LT.AND    P0, PT, R12, 14, PT;
-    @P0 BRA         L_KX_proj;
-    IADD3           R11, R11, 1, RZ;
-    ISETP.LT.AND    P0, PT, R11, 14, PT;
-    @P0 BRA         L_KY_proj;
-    IADD3           R10, R10, 1, RZ;
-    ISETP.LT.AND    P0, PT, R10, 14, PT;
-    @P0 BRA         L_KZ_proj;
+    [B------:R-:W-:Y:S04] IMAD            R15, R10, 784, RZ;
+    [B------:R-:W-:Y:S04] IMAD            R15, R11, 56, R15;
+    [B------:R-:W-:Y:S04] IMAD            R15, R12, 4, R15;
+    [B------:R-:W-:Y:S04] IADD3           R16, P1, R6, R15, RZ;
+    [B------:R-:W-:Y:S04] IADD3.X         R17, R7, RZ, RZ, P1, !PT;
+    [B------:R-:W3:-:S01] LDG.E           R14, [R16.64];
+    [B--23--:R-:W-:-:S01] FFMA            R9, R13, R14, R9;
+    [B------:R-:W-:Y:S04] IADD3           R12, R12, 1, RZ;
+    [B------:R-:W-:Y:S05] ISETP.LT.AND    P0, PT, R12, 14, PT;
+    [B------:R-:W-:Y:S05] @P0 BRA         L_KX_proj;
+    [B------:R-:W-:Y:S04] IADD3           R11, R11, 1, RZ;
+    [B------:R-:W-:Y:S05] ISETP.LT.AND    P0, PT, R11, 14, PT;
+    [B------:R-:W-:Y:S05] @P0 BRA         L_KY_proj;
+    [B------:R-:W-:Y:S04] IADD3           R10, R10, 1, RZ;
+    [B------:R-:W-:Y:S05] ISETP.LT.AND    P0, PT, R10, 14, PT;
+    [B------:R-:W-:Y:S05] @P0 BRA         L_KZ_proj;
 // END Conv3d (proj)
-    EXIT;
+// BEGIN ABI Epilogue
+// ABI Output Store out <- R10 (c[0x0][0x160])
+    [B------:R-:W4:-:S01] ULDC.64         UR2, c[0x0][0x160];
+    [B----4-:R-:W-:Y:S04] IMAD.WIDE       R2, R0, 0x4, UR2;
+    [B------:R5:W-:-:S01] STG.E.SYS       [R2.64], R10;
+// END ABI Epilogue
+    [B------:R-:W-:-:S05] EXIT;

@@ -123,6 +123,9 @@ class NvidiaSassSpecImporter:
     ("Absolute Value", "Abs"),
     ("Logic Operation", "BitwiseOp"),  # LOP/LOP3
     ("Fused Multiply and Add", "FusedMultiplyAdd"),
+    ("Matrix Multiply and Accumulate", "MatMul"),
+    ("Warp Shuffle", "WarpShuffle"),
+    ("Tensor Memory", "TensorMemoryLoad"),
   ]
 
   def parse_file(self, html_path: Path) -> dict[str, dict[str, str]]:
@@ -227,14 +230,22 @@ class NvidiaSassSpecImporter:
         or None if no standard mapping could be inferred.
     """
     # 1. Check Mnemonics directly
-    if opcode == "FADD":
-      return "Add"
-    if opcode == "FMUL":
-      return "Mul"
-    if opcode == "IADD3":
-      return "Add3"
-    if opcode == "IABS":
-      return "Abs"
+    root_op = opcode.split(".")[0]
+    _direct_mnemonic_map: dict[str, str] = {
+      "FADD": "Add",
+      "FMUL": "Mul",
+      "IADD3": "Add3",
+      "IABS": "Abs",
+      "FMNMX": "MinMax",
+      "HMMA": "MatMul",
+      "WGMMA": "MatMul",
+      "UTCMMA": "MatMul",
+      "UTMALDG": "AsyncTensorLoad",
+      "LDTM": "TensorMemoryLoad",
+      "SHFL": "WarpShuffle",
+    }
+    if root_op in _direct_mnemonic_map:
+      return _direct_mnemonic_map[root_op]
 
     # 2. Check Description Patterns
     desc_lower = desc.lower()

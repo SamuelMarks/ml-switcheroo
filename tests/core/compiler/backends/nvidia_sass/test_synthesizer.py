@@ -133,9 +133,9 @@ def test_graph_to_sass_linear_flow(mock_semantics: MagicMock) -> None:
   nodes: list[NvidiaSassNode] = synth.from_graph(g)
   assert len(nodes) == 3
   assert isinstance(nodes[0], NvidiaSassComment)
-  assert "// Input x -> R0" in str(nodes[0])
+  assert "// Input x -> R4" in str(nodes[0])
   assert isinstance(nodes[1], NvidiaSassComment)
-  assert "// Input y -> R1" in str(nodes[1])
+  assert "// Input y -> R6" in str(nodes[1])
   inst = nodes[2]
   assert isinstance(inst, NvidiaSassInstruction)
   assert inst.opcode == "FADD"
@@ -143,9 +143,9 @@ def test_graph_to_sass_linear_flow(mock_semantics: MagicMock) -> None:
   assert isinstance(op0, NvidiaSassRegister)
   assert op0.name == "R8"
   assert isinstance(op1, NvidiaSassRegister)
-  assert op1.name == "R0"
+  assert op1.name == "R4"
   assert isinstance(op2, NvidiaSassRegister)
-  assert op2.name == "R1"
+  assert op2.name == "R6"
 
 
 def test_graph_to_sass_unmapped_op(mock_semantics: MagicMock) -> None:
@@ -194,7 +194,7 @@ def test_graph_to_sass_output_node(mock_semantics: MagicMock) -> None:
   g = LogicalGraph(nodes={"in1": in1, "out1": out1})
   nodes: list[NvidiaSassNode] = synth.from_graph(g)
   assert len(nodes) == 2
-  assert "Return: R0" in str(nodes[1])
+  assert "Return: R4" in str(nodes[1])
 
 
 def test_nvidia_sass_to_python_instruction() -> None:

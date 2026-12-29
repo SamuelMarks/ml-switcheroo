@@ -1,6 +1,9 @@
 """NVIDIA_SASS Synthesizer.
 
-This module provides the "Middle-End" logic for the NVIDIA_SASS compiler pipeline.
+Provides the middle-end lowering from `ProvenGraph[AcyclicSortedPhase]` into hardware-legal
+NVIDIA SASS CST nodes (`sm_80` - `sm_100`), canonicalizing pseudo-opcodes (`FABS` -> `FADD |Ra|`,
+`FMAX` -> `FMNMX !PT`, `FSUB` -> `FADD -Rb`), enforcing 3/4-operand ALU arity, and upgrading
+warp-level `LayerNorm`, `RMSNorm`, `Softmax`, `SiLU`, and `LeakyReLU` expansions.
 """
 
 import typing
@@ -16,8 +19,10 @@ from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassInstruction,
   NvidiaSassLabel,
   NvidiaSassNode,
+  NvidiaSassPredicate,
   NvidiaSassRegister,
 )
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
 from ml_switcheroo.core.compiler.isa.allocator import GenericRegisterAllocator
 from ml_switcheroo.core.compiler.isa.cst import (
   IsaComment,
@@ -26,29 +31,50 @@ from ml_switcheroo.core.compiler.isa.cst import (
   IsaLabel,
   IsaNode,
 )
-from ml_switcheroo.core.compiler.isa.synthesizer import IsaSynthesizer
+from ml_switcheroo.core.compiler.isa.synthesizer import IsaSynthesizer, MacroExpansionCallable
 from ml_switcheroo.core.rewriter.context import SemanticsProtocol
+from ml_switcheroo.exceptions import SyntaxParseError
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.semantics.manager import SemanticsManager
 
 MAX_REGISTERS = 255
+# R0 = threadIdx, R1 = stack ptr (c[0x0][0x28]), R2:R3 = 64-bit scratch/output pair, R4:R5 & R6:R7 = even 64-bit ABI pairs
 SASS_RESERVED_ABI_IDS: frozenset[int] = frozenset(range(8))
-SASS_ABI_INPUT_IDS: tuple[int, ...] = (0, 1, 2, 3)
+SASS_ABI_INPUT_IDS: tuple[int, ...] = (4, 6)
+
+_PSEUDO_ALU_OPCODES: frozenset[str] = frozenset({"FABS", "FNEG", "FSUB", "FMAX", "FMIN", "FADD", "FMUL"})
+_INLINE_ALU_MACROS: dict[str, str] = {"abs": "FABS", "neg": "FNEG", "sub": "FSUB"}
+
+_UPGRADED_MACRO_OVERRIDES: dict[str, str] = {
+  "LayerNorm": "expand_layernorm",
+  "layernorm": "expand_layernorm",
+  "RMSNorm": "expand_rmsnorm",
+  "rmsnorm": "expand_rmsnorm",
+  "Softmax": "expand_softmax",
+  "softmax": "expand_softmax",
+  "SiLU": "expand_silu",
+  "silu": "expand_silu",
+  "Swish": "expand_silu",
+  "swish": "expand_silu",
+  "LeakyReLU": "expand_leakyrelu",
+  "leaky_relu": "expand_leakyrelu",
+}
 
 
 class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
   """NVIDIA SASS Synthesizer inherited from unified base.
 
   Attributes:
-      TARGET_NAME: The target name (`str`).
-      ORPHAN_PREFIX: Dialect prefix used by `NvidiaSassLifter` for raw SASS instructions (`str`).
-      COMMENT_CLS: The comment cls (`type[NvidiaSassComment]`).
-      INSTRUCTION_CLS: The instruction cls (`type[NvidiaSassInstruction]`).
-      LABEL_CLS: The label cls (`type[NvidiaSassLabel]`).
-      IMMEDIATE_CLS: The immediate cls (`type[NvidiaSassImmediate]`).
-      LABEL_COMMENT_PREFIX: The label comment prefix (`str`).
-      EMIT_BEGIN_END_COMMENTS_IN_PY: The emit begin end comments in py (`bool`).
+      TARGET_NAME: Target dialect identifier (`'nvidia_sass'`).
+      ORPHAN_PREFIX: Dialect prefix used by `NvidiaSassLifter` for raw SASS instructions (`'asm'`).
+      COMMENT_CLS: Comment CST class.
+      INSTRUCTION_CLS: Instruction CST class.
+      LABEL_CLS: Label CST class.
+      IMMEDIATE_CLS: Immediate CST class.
+      LABEL_COMMENT_PREFIX: Prefix used when lifting labels to Python comments.
+      EMIT_BEGIN_END_COMMENTS_IN_PY: Whether `BEGIN`/`END` block comments emit in Python lifting.
+      target_arch: Target NVIDIA SM architecture (`'sm_80'`, `'sm_89'`, `'sm_90'`, `'sm_100'`).
   """
 
   TARGET_NAME: str = "nvidia_sass"
@@ -66,6 +92,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
     *,
     macros_yaml_path: str = "",
     macros_json_path: str = "",
+    target_arch: str = "sm_80",
   ) -> None:
     """Initialize the NVIDIA SASS synthesizer with a 255-register allocator and SASS macros.
 
@@ -73,11 +100,14 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
         semantics: ``SemanticsManager`` instance used to resolve operation variants.
         macros_yaml_path: Optional override YAML macro registry path for testing.
         macros_json_path: Optional override JSON macro registry path for testing.
+        target_arch: Target NVIDIA SM microarchitecture (default `'sm_80'`).
     """
     if semantics is None:
       from ml_switcheroo.semantics.manager import SemanticsManager
 
       semantics = SemanticsManager()
+
+    self.target_arch: str = target_arch
 
     def reg_factory(idx: int) -> NvidiaSassRegister:
       """Construct an NvidiaSassRegister (`R{idx}`) for a physical register index.
@@ -105,6 +135,112 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       macro_module=sass_macros,
       manifest_name="nvidia_sass_macros",
     )
+    if not macros_yaml_path and not macros_json_path and self.macro_registry:
+      for op_key, fn_name in _UPGRADED_MACRO_OVERRIDES.items():
+        candidate = {
+          "expand_layernorm": sass_macros.expand_layernorm,
+          "expand_rmsnorm": sass_macros.expand_rmsnorm,
+          "expand_softmax": sass_macros.expand_softmax,
+          "expand_silu": sass_macros.expand_silu,
+          "expand_leakyrelu": sass_macros.expand_leakyrelu,
+        }[fn_name]
+        self.macro_registry[op_key] = candidate
+
+  def _try_restore_orphan_operands(
+    self,
+    opcode: str,
+    node_attrs: typing.Mapping[str, AttributeValue],
+  ) -> list[NvidiaSassNode] | None:
+    """Rehydrate original operands for lifted `asm.<OP>` orphan nodes carrying `arg_0..arg_k` metadata.
+
+    Args:
+        opcode: Raw SASS opcode string.
+        node_attrs: Node attribute mapping potentially carrying `arg_0`, `arg_1`, etc.
+
+    Returns:
+        Single-element list containing the rehydrated `NvidiaSassInstruction`, or `None`.
+    """
+    arg_tokens: list[str] = []
+    idx = 0
+    while f"arg_{idx}" in node_attrs:
+      arg_tokens.append(str(node_attrs[f"arg_{idx}"]).strip().strip("'\""))
+      idx += 1
+    if not arg_tokens:
+      return None
+    line = f"{opcode} {', '.join(arg_tokens)};"
+    try:
+      parsed = NvidiaSassParser(line).parse()
+    except SyntaxParseError:
+      return None
+    insts = [s for s in parsed.statements if isinstance(s, NvidiaSassInstruction)]
+    if len(insts) == 1 and insts[0].opcode.upper() not in ("FABS", "FMAX", "FMIN", "FSUB", "FNEG"):
+      return [insts[0]]
+    return None
+
+  def _legalize_pseudo_or_short_alu(
+    self,
+    opcode: str,
+    node_id: str,
+    input_regs: typing.Sequence[NvidiaSassRegister],
+  ) -> list[NvidiaSassNode] | None:
+    """Canonicalize pseudo-SASS opcodes (`FABS`, `FMAX`, `FSUB`) and pad under-saturated binary ALU arity.
+
+    Args:
+        opcode: Candidate SASS opcode string.
+        node_id: Logical node identifier for destination GPR lookup.
+        input_regs: Incoming source GPR operands.
+
+    Returns:
+        Single-element list of legal `NvidiaSassInstruction` if rewritten, else `None`.
+    """
+    up = opcode.upper()
+    if up not in _PSEUDO_ALU_OPCODES:
+      return None
+    if up in ("FADD", "FMUL") and len(input_regs) >= 2:
+      return None
+
+    dst = self.allocator.get_register(node_id)
+    rz = NvidiaSassRegister(name="RZ")
+    ra = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+
+    if up == "FABS":
+      return [NvidiaSassInstruction(opcode="FADD", operands=[dst, rz, NvidiaSassRegister(name=ra.name, absolute=True)])]
+    if up == "FNEG":
+      return [NvidiaSassInstruction(opcode="FADD", operands=[dst, rz, NvidiaSassRegister(name=ra.name, negated=True)])]
+    if up == "FSUB":
+      rb = input_regs[1] if len(input_regs) > 1 else rz
+      return [NvidiaSassInstruction(opcode="FADD", operands=[dst, ra, NvidiaSassRegister(name=rb.name, negated=True)])]
+    if up in ("FMAX", "FMIN"):
+      rb = input_regs[1] if len(input_regs) > 1 else rz
+      sel = NvidiaSassPredicate(name="PT", negated=(up == "FMAX"), is_guard=False)
+      return [NvidiaSassInstruction(opcode="FMNMX", operands=[dst, ra, rb, sel])]
+    if up == "FADD":
+      src0 = input_regs[0] if input_regs else rz
+      return [NvidiaSassInstruction(opcode="FADD", operands=[dst, src0, rz])]
+    src0_mul = input_regs[0] if input_regs else rz
+    return [NvidiaSassInstruction(opcode="FMUL", operands=[dst, src0_mul, NvidiaSassImmediate(value=1.0)])]
+
+  @override
+  def _invoke_macro_expander(
+    self,
+    expander: MacroExpansionCallable[NvidiaSassRegister, NvidiaSassNode],
+    node_id: str,
+    node_attrs: typing.Mapping[str, AttributeValue],
+    input_regs: typing.Sequence[NvidiaSassRegister],
+  ) -> list[NvidiaSassNode]:
+    """Invoke a SASS macro expander with `sm_arch` defaulted from `self.target_arch`.
+
+    Args:
+        expander: Macro expansion callable.
+        node_id: Logical node identifier.
+        node_attrs: Logical node attributes dictionary.
+        input_regs: Resolved incoming source register operands.
+
+    Returns:
+        List of synthesized `NvidiaSassNode` elements.
+    """
+    merged_attrs: dict[str, AttributeValue] = {"sm_arch": self.target_arch, **dict(node_attrs)}
+    return super()._invoke_macro_expander(expander, node_id, merged_attrs, input_regs)
 
   @override
   def _handle_custom_opcode(
@@ -114,7 +250,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
     node_attrs: typing.Mapping[str, AttributeValue],
     input_regs: typing.Sequence[NvidiaSassRegister] = (),
   ) -> list[NvidiaSassNode] | None:
-    """Handle ``Macro.<Name>`` directives and comment-prefixed SASS opcodes.
+    """Handle ``Macro.<Name>`` directives, orphan rehydration, and pseudo-SASS ALU canonicalization.
 
     Args:
         opcode: Resolved SASS opcode string.
@@ -132,9 +268,13 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       clean_macro = opcode[len("Macro.") :].strip()
 
     if clean_macro:
+      inline_pseudo = _INLINE_ALU_MACROS.get(clean_macro.lower())
+      if inline_pseudo is not None:
+        return self._legalize_pseudo_or_short_alu(inline_pseudo, node_id, input_regs)
       expander = self.macro_registry.get(clean_macro) or self.macro_registry.get(clean_macro.lower())
       if expander is not None:
-        return self._invoke_macro_expander(expander, node_id, node_attrs, input_regs)
+        merged_attrs: dict[str, AttributeValue] = {"sm_arch": self.target_arch, **dict(node_attrs)}
+        return self._invoke_macro_expander(expander, node_id, merged_attrs, input_regs)
       out: list[NvidiaSassNode] = []
       self._emit_unmapped_escape_hatch(out, clean_macro, node_id)
       return out
@@ -144,7 +284,19 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
       self._emit_unmapped_escape_hatch(out_cmt, opcode, node_id)
       return out_cmt
 
-    return None
+    if " " in opcode:
+      return None
+
+    if not input_regs and "arg_0" not in node_attrs and opcode.upper() in ("EXIT", "RET", "NOP"):
+      return [NvidiaSassInstruction(opcode=opcode.upper(), operands=[])]
+
+    if not input_regs and "arg_0" in node_attrs:
+      restored = self._try_restore_orphan_operands(opcode, node_attrs)
+      if restored is not None:
+        _ = self.allocator.get_register(node_id)
+        return restored
+
+    return self._legalize_pseudo_or_short_alu(opcode, node_id, input_regs)
 
   @override
   def _convert_instruction_to_py(self, inst: IsaInstruction) -> cst.SimpleStatementLine:
@@ -156,15 +308,16 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
     Returns:
         LibCST SimpleStatementLine invoking `nvidia_sass.<opcode>(...)`.
     """
+    safe_opcode = inst.opcode.replace(".", "_")
     if not inst.operands:
-      call = self._make_call(inst.opcode, [])
+      call = self._make_call(safe_opcode, [])
       return cst.SimpleStatementLine(body=[cst.Expr(value=call)])
 
     dest: IsaNode | None = None
     srcs: list[IsaNode] = []
 
-    is_store = inst.opcode.startswith("ST")
-    is_branch = inst.opcode in ["BRA", "BRX", "EXIT", "RET"]
+    is_store = inst.opcode.startswith(("ST", "UTMASTG", "LDGSTS", "MBARRIER", "DEPBAR", "WARPGROUP", "FENCE", "BAR"))
+    is_branch = inst.opcode.split(".")[0] in ("BRA", "BRX", "EXIT", "RET", "BSSY", "BSYNC", "WARPSYNC", "YIELD")
     is_nop = inst.opcode == "NOP"
 
     if is_store or is_branch or is_nop:
@@ -178,7 +331,7 @@ class NvidiaSassSynthesizer(IsaSynthesizer[NvidiaSassNode, NvidiaSassRegister]):
     if predicate:
       arg_nodes.append(cst.Arg(keyword=cst.Name("predicate"), value=cst.SimpleString(f"'{predicate}'")))
 
-    call = self._make_call(inst.opcode, arg_nodes)
+    call = self._make_call(safe_opcode, arg_nodes)
 
     if dest:
       target_name = dest.name if isinstance(dest, NvidiaSassRegister) else str(dest)

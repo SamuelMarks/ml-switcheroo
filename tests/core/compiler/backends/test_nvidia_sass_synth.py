@@ -64,7 +64,7 @@ def test_nvidia_sass_macro_relu() -> None:
 
   alloc = RegisterAllocator(255, lambda x: NvidiaSassRegister(name=f"R{x}"))
   nodes = expand_relu(alloc, "n1", {})
-  assert any(n.opcode == "FMAX" for n in nodes if isinstance(n, NvidiaSassInstruction))
+  assert any(n.opcode == "FMNMX" for n in nodes if isinstance(n, NvidiaSassInstruction))
 
 
 def test_nvidia_sass_macro_flatten() -> None:

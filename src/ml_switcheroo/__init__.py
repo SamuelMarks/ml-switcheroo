@@ -49,6 +49,7 @@ from ml_switcheroo.errors import (
   CstSyntaxFault,
   DialectCapabilityFault,
   IrDomainFault,
+  IsaBinaryCodecFault,
   OnnxIngestionFault,
   PluginExecutionFault,
   SemanticLookupFault,
@@ -92,7 +93,7 @@ from ml_switcheroo.types import (
   parse_symbol_path,
 )
 
-__version__ = "0.0.7"
+__version__ = "0.0.8"
 
 
 class ConvertOptions(BaseModel):
@@ -197,6 +198,7 @@ __all__: list[str] = [
   "ExecutionBackend",
   "FrameworkId",
   "IrDomainFault",
+  "IsaBinaryCodecFault",
   "NodeId",
   "OnnxIngestionFault",
   "OpName",

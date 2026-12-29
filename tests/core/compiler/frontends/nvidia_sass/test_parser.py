@@ -163,7 +163,7 @@ def test_nvidia_sass_cst_printing_errors_and_transformer_helpers() -> None:
 
   assert "[R0]" in str(NvidiaSassMemory(base=reg, offset=0))
   assert "[R0 + 0x4]" in str(NvidiaSassMemory(base=reg, offset=4))
-  assert "[R0 + -0x4]" in str(NvidiaSassMemory(base=reg, offset=-4))
+  assert "[R0 - 0x4]" in str(NvidiaSassMemory(base=reg, offset=-4))
   assert "c[0x0][0x8]" in str(NvidiaSassMemory(base="c[0x0]", offset=8))
   assert "c[0x0][0x0]" in str(NvidiaSassMemory(base="c[0x0]", offset=None))
 

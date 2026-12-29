@@ -1,9 +1,14 @@
-"""NVIDIA SASS Macros for spatial convolutions, 2D pooling, and unimplemented pool/conv escape hatches."""
+"""NVIDIA SASS Macros for spatial convolutions and pooling with aligned 64-bit pointer pairs."""
 
 import typing
 
 from ml_switcheroo_ir import AttributeValue
 
+from ml_switcheroo.core.compiler.backends.nvidia_sass.allocator import (
+  allocate_64bit_gpr_pair,
+  as_addr64_reg,
+  emit_64bit_base_plus_offset,
+)
 from ml_switcheroo.core.compiler.backends.nvidia_sass.misc import _int_attr, build_sass_escape_hatch
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
   NvidiaSassComment,
@@ -25,7 +30,7 @@ def expand_conv2d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for a 2D Convolution loop with 4-byte float offsets.
+  """Generate the NVIDIA_SASS kernel for 2D Convolution with even-aligned 64-bit global pointers.
 
   Args:
       allocator: The register manager.
@@ -43,13 +48,15 @@ def expand_conv2d(
   r_kx = allocator.allocate_temp()
   r_val_i = allocator.allocate_temp()
   r_val_w = allocator.allocate_temp()
-  r_addr_calc = allocator.allocate_temp()
+  r_off = allocator.allocate_temp()
+  r_addr_lo, r_addr_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
-  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R4")
+  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
 
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
 
   ky_name = f"L_KY_{node_id}"
   kx_name = f"L_KX_{node_id}"
@@ -63,74 +70,54 @@ def expand_conv2d(
   wgt_row_bytes = kernel_size * 4
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Conv2d ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, NvidiaSassRegister(name="RZ")]))
+  if "in_channels" in metadata or "out_channels" in metadata:
+    ic = _int_attr(metadata, "in_channels", 1)
+    oc = _int_attr(metadata, "out_channels", 1)
+    nodes.append(
+      NvidiaSassComment(
+        text=f"[on-device stride] row_stride_bytes={row_stride_bytes}, in_channels={ic}, out_channels={oc}"
+      )
+    )
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, rz]))
 
   nodes.append(l_ky_decl)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, rz]))
 
   nodes.append(l_kx_decl)
   nodes.append(NvidiaSassComment(text="Calc Address & Load Image Pixel"))
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=row_stride_bytes), r_base_img]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=row_stride_bytes), rz])
   )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=r_addr_calc)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_img, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
 
   nodes.append(NvidiaSassComment(text="Calc Address & Load Weight"))
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=wgt_row_bytes), r_base_wgt]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=r_addr_calc)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=wgt_row_bytes), rz]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_wgt, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
 
   nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_acc, r_val_i, r_val_w, r_acc]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_kx, r_kx, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
+  for counter_reg, target_ref in ((r_kx, l_kx_ref), (r_ky, l_ky_ref)):
+    nodes.append(
+      NvidiaSassInstruction(opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), rz])
     )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="ISETP.LT.AND",
-      operands=[
-        p_dest,
-        NvidiaSassRegister(name="PT"),
-        r_kx,
-        NvidiaSassImmediate(value=kernel_size),
-        NvidiaSassRegister(name="PT"),
-      ],
+    nodes.append(
+      NvidiaSassInstruction(
+        opcode="ISETP.LT.AND",
+        operands=[
+          p_dest,
+          NvidiaSassRegister(name="PT"),
+          counter_reg,
+          NvidiaSassImmediate(value=kernel_size),
+          NvidiaSassRegister(name="PT"),
+        ],
+      )
     )
-  )
-  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[l_kx_ref], predicate=p_guard))
-
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_ky, r_ky, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-    )
-  )
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="ISETP.LT.AND",
-      operands=[
-        p_dest,
-        NvidiaSassRegister(name="PT"),
-        r_ky,
-        NvidiaSassImmediate(value=kernel_size),
-        NvidiaSassRegister(name="PT"),
-      ],
-    )
-  )
-  nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[l_ky_ref], predicate=p_guard))
+    nodes.append(NvidiaSassInstruction(opcode="BRA", operands=[target_ref], predicate=p_guard))
 
   nodes.append(NvidiaSassComment(text=f"END Conv2d ({node_id})"))
   return nodes
@@ -142,7 +129,7 @@ def expand_conv3d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for 3D Convolution with 4-byte float offsets.
+  """Generate the NVIDIA_SASS kernel for 3D Convolution with even-aligned 64-bit global pointers.
 
   Args:
       allocator: The register manager.
@@ -160,12 +147,14 @@ def expand_conv3d(
   r_kx = allocator.allocate_temp()
   r_val_i = allocator.allocate_temp()
   r_val_w = allocator.allocate_temp()
-  r_addr_calc = allocator.allocate_temp()
+  r_off = allocator.allocate_temp()
+  r_addr_lo, r_addr_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
-  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R4")
+  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
 
   kz_name = f"L_KZ_{node_id}"
   ky_name = f"L_KY_{node_id}"
@@ -184,55 +173,43 @@ def expand_conv3d(
   wgt_slice_bytes = kernel_size * kernel_size * 4
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Conv3d ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kz, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kz, rz]))
 
   nodes.append(l_kz_decl)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, rz]))
 
   nodes.append(l_ky_decl)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, rz]))
 
   nodes.append(l_kx_decl)
   nodes.append(NvidiaSassComment(text="Calc Address & Load Image Pixel"))
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_kz, NvidiaSassImmediate(value=slice_stride_bytes), r_base_img]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kz, NvidiaSassImmediate(value=slice_stride_bytes), rz])
   )
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=row_stride_bytes), r_addr_calc]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=row_stride_bytes), r_off])
   )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=r_addr_calc)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_img, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
 
   nodes.append(NvidiaSassComment(text="Calc Address & Load Weight"))
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_kz, NvidiaSassImmediate(value=wgt_slice_bytes), r_base_wgt]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kz, NvidiaSassImmediate(value=wgt_slice_bytes), rz])
   )
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=wgt_row_bytes), r_addr_calc]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=wgt_row_bytes), r_off])
   )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=r_addr_calc)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_wgt, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
 
   nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_acc, r_val_i, r_val_w, r_acc]))
 
   for counter_reg, target_ref in ((r_kx, l_kx_ref), (r_ky, l_ky_ref), (r_kz, l_kz_ref)):
     nodes.append(
-      NvidiaSassInstruction(
-        opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-      )
+      NvidiaSassInstruction(opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), rz])
     )
     nodes.append(
       NvidiaSassInstruction(
@@ -258,7 +235,7 @@ def expand_avgpool2d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for AvgPool2d with 4-byte float offsets.
+  """Generate the NVIDIA_SASS kernel for AvgPool2d with even-aligned 64-bit global pointers.
 
   Args:
       allocator: The register manager.
@@ -275,11 +252,13 @@ def expand_avgpool2d(
   r_ky = allocator.allocate_temp()
   r_kx = allocator.allocate_temp()
   r_val = allocator.allocate_temp()
-  r_addr_calc = allocator.allocate_temp()
+  r_off = allocator.allocate_temp()
+  r_addr_lo, r_addr_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
 
   ky_name = f"L_KY_{node_id}"
   kx_name = f"L_KX_{node_id}"
@@ -289,32 +268,27 @@ def expand_avgpool2d(
   l_kx_ref = NvidiaSassLabelRef(name=kx_name)
 
   nodes.append(NvidiaSassComment(text=f"BEGIN AvgPool2d ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, rz]))
 
   nodes.append(l_ky_decl)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, rz]))
 
   row_stride_bytes = _int_attr(metadata, "row_stride_bytes", 32)
   nodes.append(l_kx_decl)
   nodes.append(NvidiaSassComment(text="Calc Address & Load Image Pixel"))
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=row_stride_bytes), r_base_img]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=row_stride_bytes), rz])
   )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=r_addr_calc)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_img, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
   nodes.append(NvidiaSassInstruction(opcode="FADD", operands=[r_acc, r_acc, r_val]))
 
   kernel_size = _int_attr(metadata, "kernel_size", _int_attr(metadata, "k", 3))
   for counter_reg, target_ref in ((r_kx, l_kx_ref), (r_ky, l_ky_ref)):
     nodes.append(
-      NvidiaSassInstruction(
-        opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-      )
+      NvidiaSassInstruction(opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), rz])
     )
     nodes.append(
       NvidiaSassInstruction(
@@ -345,7 +319,7 @@ def expand_maxpool2d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for MaxPool2d with 4-byte float offsets.
+  """Generate the NVIDIA_SASS kernel for MaxPool2d via ``FMNMX`` and 64-bit aligned pointers.
 
   Args:
       allocator: The register manager.
@@ -362,11 +336,14 @@ def expand_maxpool2d(
   r_ky = allocator.allocate_temp()
   r_kx = allocator.allocate_temp()
   r_val = allocator.allocate_temp()
-  r_addr_calc = allocator.allocate_temp()
+  r_off = allocator.allocate_temp()
+  r_addr_lo, r_addr_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
+  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  not_pt = NvidiaSassPredicate(name="PT", negated=True, is_guard=False)
+  rz = NvidiaSassRegister(name="RZ")
 
   ky_name = f"L_KY_{node_id}"
   kx_name = f"L_KX_{node_id}"
@@ -375,33 +352,31 @@ def expand_maxpool2d(
   l_ky_ref = NvidiaSassLabelRef(name=ky_name)
   l_kx_ref = NvidiaSassLabelRef(name=kx_name)
 
+  # IEEE-754 float32 -infinity = 0xff800000
   nodes.append(NvidiaSassComment(text=f"BEGIN MaxPool2d ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassImmediate(value=-99999.0)]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, NvidiaSassRegister(name="RZ")]))
+  nodes.append(
+    NvidiaSassInstruction(opcode="MOV32I", operands=[r_acc, NvidiaSassImmediate(value=0xFF800000, is_hex=True)])
+  )
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_ky, rz]))
 
   nodes.append(l_ky_decl)
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, rz]))
 
   row_stride_bytes = _int_attr(metadata, "row_stride_bytes", 32)
   nodes.append(l_kx_decl)
   nodes.append(NvidiaSassComment(text="Calc Address & Load Image Pixel"))
   nodes.append(
-    NvidiaSassInstruction(
-      opcode="IMAD", operands=[r_addr_calc, r_ky, NvidiaSassImmediate(value=row_stride_bytes), r_base_img]
-    )
+    NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_ky, NvidiaSassImmediate(value=row_stride_bytes), rz])
   )
-  nodes.append(
-    NvidiaSassInstruction(opcode="IMAD", operands=[r_addr_calc, r_kx, NvidiaSassImmediate(value=4), r_addr_calc])
-  )
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=r_addr_calc)]))
-  nodes.append(NvidiaSassInstruction(opcode="FMAX", operands=[r_acc, r_acc, r_val]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), r_off]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_img, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
+  nodes.append(NvidiaSassInstruction(opcode="FMNMX", operands=[r_acc, r_acc, r_val, not_pt]))
 
   kernel_size = _int_attr(metadata, "kernel_size", _int_attr(metadata, "k", 3))
   for counter_reg, target_ref in ((r_kx, l_kx_ref), (r_ky, l_ky_ref)):
     nodes.append(
-      NvidiaSassInstruction(
-        opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-      )
+      NvidiaSassInstruction(opcode="IADD3", operands=[counter_reg, counter_reg, NvidiaSassImmediate(value=1), rz])
     )
     nodes.append(
       NvidiaSassInstruction(
@@ -427,7 +402,7 @@ def expand_conv1d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for 1D Convolution with 4-byte float loads.
+  """Generate the NVIDIA_SASS kernel for 1D Convolution with even-aligned 64-bit global pointers.
 
   Args:
       allocator: The register manager.
@@ -441,35 +416,34 @@ def expand_conv1d(
   nodes: list[NvidiaSassNode] = []
   r_acc = allocator.get_register(node_id)
   r_kx = allocator.allocate_temp()
-  r_addr = allocator.allocate_temp()
+  r_off = allocator.allocate_temp()
   r_val_i = allocator.allocate_temp()
   r_val_w = allocator.allocate_temp()
+  r_addr_lo, r_addr_hi = allocate_64bit_gpr_pair(allocator)
 
-  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R0")
-  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R4")
+  r_base_img = input_regs[0] if input_regs else NvidiaSassRegister(name="R4")
+  r_base_wgt = input_regs[1] if len(input_regs) > 1 else NvidiaSassRegister(name="R6")
   kernel_size = _int_attr(metadata, "k", _int_attr(metadata, "kernel_size", 3))
   p_dest = NvidiaSassPredicate(name="P0", is_guard=False)
   p_guard = NvidiaSassPredicate(name="P0", is_guard=True)
+  rz = NvidiaSassRegister(name="RZ")
   loop_name = f"L_KX_{node_id}"
   l_loop_decl = NvidiaSassLabel(name=loop_name)
   l_loop_ref = NvidiaSassLabelRef(name=loop_name)
 
   nodes.append(NvidiaSassComment(text=f"BEGIN Conv1d ({node_id})"))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, NvidiaSassRegister(name="RZ")]))
-  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, NvidiaSassRegister(name="RZ")]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_acc, rz]))
+  nodes.append(NvidiaSassInstruction(opcode="MOV", operands=[r_kx, rz]))
 
   nodes.append(l_loop_decl)
-  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_addr, r_kx, NvidiaSassImmediate(value=4), r_base_img]))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=r_addr)]))
-  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_addr, r_kx, NvidiaSassImmediate(value=4), r_base_wgt]))
-  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=r_addr)]))
+  nodes.append(NvidiaSassInstruction(opcode="IMAD", operands=[r_off, r_kx, NvidiaSassImmediate(value=4), rz]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_img, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_i, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
+  nodes.extend(emit_64bit_base_plus_offset(r_addr_lo, r_addr_hi, r_base_wgt, r_off))
+  nodes.append(NvidiaSassInstruction(opcode="LDG.E", operands=[r_val_w, NvidiaSassMemory(base=as_addr64_reg(r_addr_lo))]))
   nodes.append(NvidiaSassInstruction(opcode="FFMA", operands=[r_acc, r_val_i, r_val_w, r_acc]))
 
-  nodes.append(
-    NvidiaSassInstruction(
-      opcode="IADD3", operands=[r_kx, r_kx, NvidiaSassImmediate(value=1), NvidiaSassRegister(name="RZ")]
-    )
-  )
+  nodes.append(NvidiaSassInstruction(opcode="IADD3", operands=[r_kx, r_kx, NvidiaSassImmediate(value=1), rz]))
   nodes.append(
     NvidiaSassInstruction(
       opcode="ISETP.LT.AND",
@@ -494,7 +468,7 @@ def expand_depthwiseconv2d(
   metadata: typing.Mapping[str, AttributeValue],
   input_regs: typing.Sequence[NvidiaSassRegister] = (),
 ) -> list[NvidiaSassNode]:
-  """Generate the NVIDIA_SASS assembly kernel for DepthwiseConv2d with 2D 4-byte float loads.
+  """Generate the NVIDIA_SASS kernel for DepthwiseConv2d with 64-bit aligned 2D loads.
 
   Args:
       allocator: The register manager.
@@ -565,7 +539,7 @@ def expand_pool1d(
     "Pool1d",
     node_id,
     reason="Pool1d macro lacks disambiguated reduction mode (Avg vs Max) and boundary padding bounds.",
-    hint="Emit a 1D window loop accumulating with FMAX (MaxPool1d) or FADD + FMUL 1/K (AvgPool1d).",
+    hint="Emit a 1D window loop accumulating with FMNMX (MaxPool1d) or FADD + FMUL 1/K (AvgPool1d).",
   )
 
 
@@ -591,7 +565,7 @@ def expand_pool3d(
     "Pool3d",
     node_id,
     reason="3D volumetric pooling requires runtime D/H/W stride descriptors and reduction-mode specialization.",
-    hint="Emit a 3-nested (kd, kh, kw) SASS loop with 4-byte IMAD offsets and FMAX or FADD accumulation.",
+    hint="Emit a 3-nested (kd, kh, kw) SASS loop with 64-bit offsets and FMNMX or FADD accumulation.",
   )
 
 

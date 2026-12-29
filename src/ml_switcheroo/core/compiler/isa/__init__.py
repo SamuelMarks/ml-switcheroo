@@ -103,16 +103,20 @@ def _collect_odl_isa_entries(
 
 @functools.lru_cache(maxsize=1)
 def _cached_nvidia_sass_isa() -> dict[str, dict[str, JsonValue]]:
-  """Load and memoize ``nvidia_sass_v13.5.1.json`` and grounded ODL NVIDIA SASS instructions.
+  """Load and memoize ``nvidia_sass_v13.5.1.json``, ODL ops, and multi-SM canonical SASS specs.
 
   Returns:
       Memoized NVIDIA SASS instruction dictionary.
   """
   from ml_switcheroo.core.compiler.backends.nvidia_sass import NVIDIA_SASS_DIALECT_KEY
+  from ml_switcheroo.core.compiler.backends.nvidia_sass.arch_profiles import build_canonical_ghost_isa_refs
 
   catalog = _parse_isa_snapshot_file("nvidia_sass_v13.5.1.json", lowercase_keys=False)
   for mnemonic, meta in _collect_odl_isa_entries(NVIDIA_SASS_DIALECT_KEY, lowercase_keys=False).items():
     catalog.setdefault(mnemonic, meta)
+  for mnemonic, ghost_ref in build_canonical_ghost_isa_refs().items():
+    dumped: dict[str, JsonValue] = ghost_ref.model_dump(mode="json")
+    catalog.setdefault(mnemonic, dumped)
   return catalog
 
 
@@ -127,16 +131,21 @@ def load_nvidia_sass_isa_catalog() -> dict[str, dict[str, JsonValue]]:
 
 @functools.lru_cache(maxsize=1)
 def _cached_amd_rdna_isa() -> dict[str, dict[str, JsonValue]]:
-  """Load and memoize ``amd_rdna_v23.1.8.json`` and grounded ODL RDNA instructions.
+  """Load and memoize ``amd_rdna_v23.1.8.json``, ODL ops, and multi-GFX canonical RDNA specs.
 
   Returns:
       Memoized AMD RDNA instruction dictionary.
   """
   from ml_switcheroo.core.compiler.backends.rdna import RDNA_DIALECT_KEY
+  from ml_switcheroo.core.compiler.backends.rdna.arch_profiles import build_canonical_rdna_ghost_isa_refs
 
   catalog = _parse_isa_snapshot_file("amd_rdna_v23.1.8.json", lowercase_keys=True)
   for mnemonic, meta in _collect_odl_isa_entries(RDNA_DIALECT_KEY).items():
     catalog.setdefault(mnemonic, meta)
+  catalog.pop("v_abs_f32", None)
+  for mnemonic, ghost_ref in build_canonical_rdna_ghost_isa_refs().items():
+    dumped: dict[str, JsonValue] = ghost_ref.model_dump(mode="json")
+    catalog.setdefault(mnemonic, dumped)
   return catalog
 
 
@@ -160,9 +169,6 @@ def build_nvidia_sass_isa_graph_iso(
   Returns:
       ``CheckedIso[IsaModule[IsaNode], LogicalGraph]`` witness.
   """
-  from ml_switcheroo.core.compiler.backends.nvidia_sass import NvidiaSassBackend
-  from ml_switcheroo.core.compiler.frontends.nvidia_sass import NvidiaSassLifter, NvidiaSassParser
-  from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
 
   def _to_graph(mod: IsaModule[IsaNode]) -> Result[CompilerDomainError, LogicalGraph]:
     """Lift an NVIDIA SASS ``IsaModule`` into ``LogicalGraph``.
@@ -173,6 +179,10 @@ def build_nvidia_sass_isa_graph_iso(
     Returns:
         ``Ok(LogicalGraph)`` or ``Err(FrontendLiftFault)``.
     """
+    from ml_switcheroo.core.compiler.frontends.nvidia_sass.lifter import NvidiaSassLifter
+    from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
+    from ml_switcheroo.core.compiler.ir import canonicalize_compiler_graph
+
     try:
       parsed = NvidiaSassParser(mod.to_text()).parse()
       return Ok(canonicalize_compiler_graph(NvidiaSassLifter().lift(parsed.statements)))
@@ -188,6 +198,9 @@ def build_nvidia_sass_isa_graph_iso(
     Returns:
         ``Ok(IsaModule[IsaNode])`` or ``Err(BackendEmitFault)``.
     """
+    from ml_switcheroo.core.compiler.backends.nvidia_sass.backend import NvidiaSassBackend
+    from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
+
     try:
       sass_text = NvidiaSassBackend(semantics=semantics).compile(graph)
       parsed_mod = NvidiaSassParser(sass_text).parse()

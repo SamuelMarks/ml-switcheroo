@@ -110,13 +110,89 @@
 --- Backward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
 .amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.amdhsa_code_object_version 5
 .text
 .globl switcheroo_kernel
+.p2align 8
+.type switcheroo_kernel,@function
 switcheroo_kernel:
-; Input x -> v0
-; Return: v0
+; ABI Prologue (gfx1030: kernarg s[0:1], size=24)
+    s_load_dword    s4, s[0:1], 0x10
+    s_load_dword    s5, s[0:1], 0x14
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v1, s5
+    v_mad_u32_u24   v1, s2, v1, v0
+    v_cmp_gt_u32    vcc_lo, s4, v1
+    s_waitcnt_depctr 0xffe3
+    s_and_saveexec_b32 s3, vcc_lo
+    s_cbranch_execz .L_amdhsa_exit
+    v_lshlrev_b32   v1, 2, v1
+; END ABI Prologue
+; BEGIN ABI Inputs
+    s_load_dwordx2  s[6:7], s[0:1], 0x0
+    s_waitcnt lgkmcnt(0)
+    global_load_dword v4, v1, s[6:7]
+; END ABI Inputs
+; Input x -> v4
+; Return: v4
+; BEGIN ABI Epilogue
+; ABI Output Store out <- v4 (s[0:1]+0x8)
+    s_load_dwordx2  s[8:9], s[0:1], 0x8
+    s_waitcnt vmcnt(0) lgkmcnt(0)
+    global_store_dword v1, v4, s[8:9]
+; END ABI Epilogue
+.L_amdhsa_exit:
     s_endpgm
+.rodata
+.p2align 6, 0x0
 .amdhsa_kernel switcheroo_kernel
-    .amdhsa_next_free_vgpr 4
-    .amdhsa_next_free_sgpr 4
+    .amdhsa_group_segment_fixed_size 0
+    .amdhsa_private_segment_fixed_size 0
+    .amdhsa_kernarg_size 24
+    .amdhsa_user_sgpr_count 2
+    .amdhsa_user_sgpr_kernarg_segment_ptr 1
+    .amdhsa_system_sgpr_workgroup_id_x 1
+    .amdhsa_system_vgpr_workitem_id 0
+    .amdhsa_next_free_vgpr 8
+    .amdhsa_next_free_sgpr 16
+    .amdhsa_wavefront_size32 1
 .end_amdhsa_kernel
+.amdgpu_metadata
+---
+amdhsa.kernels:
+  - .agpr_count: 0
+    .args:
+      - .address_space: global
+        .name: x
+        .offset: 0
+        .size: 8
+        .value_kind: global_buffer
+      - .address_space: global
+        .name: out
+        .offset: 8
+        .size: 8
+        .value_kind: global_buffer
+      - .name: n_elements
+        .offset: 16
+        .size: 4
+        .value_kind: by_value
+      - .name: wg_size_x
+        .offset: 20
+        .size: 4
+        .value_kind: by_value
+    .group_segment_fixed_size: 0
+    .kernarg_segment_align: 8
+    .kernarg_segment_size: 24
+    .max_flat_workgroup_size: 256
+    .name: switcheroo_kernel
+    .private_segment_fixed_size: 0
+    .sgpr_count: 16
+    .symbol: switcheroo_kernel.kd
+    .vgpr_count: 8
+    .wavefront_size: 32
+amdhsa.target: amdgcn-amd-amdhsa--gfx1030
+amdhsa.version:
+  - 1
+  - 2
+...
+.end_amdgpu_metadata

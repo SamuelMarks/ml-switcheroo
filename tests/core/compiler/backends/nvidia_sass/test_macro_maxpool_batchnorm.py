@@ -27,7 +27,7 @@ def test_nvidia_sass_macro_maxpool2d() -> None:
   assert f"END MaxPool2d ({node_id})" in comments
 
   opcodes = [n.opcode for n in nodes if isinstance(n, NvidiaSassInstruction)]
-  assert "FMAX" in opcodes
+  assert "FMNMX" in opcodes
   assert "LDG.E" in opcodes
 
 

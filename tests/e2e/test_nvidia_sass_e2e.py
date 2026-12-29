@@ -98,7 +98,7 @@ def python_engine(semantics: MagicMock) -> ASTEngine:
 
 
 def test_python_to_sass_compilation(sass_engine: ASTEngine) -> None:
-  """Verify `sass_engine.run` emits `// Input x -> R0` for python to SASS compilation.
+  """Verify `sass_engine.run` emits `// Input x -> R4` for python to SASS compilation.
 
   Args:
       sass_engine: Input `sass_engine` parameter value (`ASTEngine`).
@@ -107,8 +107,8 @@ def test_python_to_sass_compilation(sass_engine: ASTEngine) -> None:
   result: ConversionResult = sass_engine.run(source_code)
   assert result.success, f"Compilation failed: {result.errors}"
   output: str = result.code
-  assert "// Input x -> R0" in output
-  assert "// Input y -> R1" in output
+  assert "// Input x -> R4" in output
+  assert "// Input y -> R6" in output
   assert "FADD" in output
   assert "// Return: R8" in output
   assert "EXIT;" in output

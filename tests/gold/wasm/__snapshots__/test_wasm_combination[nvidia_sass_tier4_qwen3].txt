@@ -1,47 +1,146 @@
 --- Forward ---
 ; RDNA Code Generation Initialized (Arch: gfx1030)
 .amdgcn_target "amdgcn-amd-amdhsa--gfx1030"
+.amdhsa_code_object_version 5
 .text
 .globl switcheroo_kernel
+.p2align 8
+.type switcheroo_kernel,@function
 switcheroo_kernel:
+; ABI Prologue (gfx1030: kernarg s[0:1], size=16)
+    s_load_dword    s4, s[0:1], 0x8
+    s_load_dword    s5, s[0:1], 0xc
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v1, s5
+    v_mad_u32_u24   v1, s2, v1, v0
+    v_cmp_gt_u32    vcc_lo, s4, v1
+    s_waitcnt_depctr 0xffe3
+    s_and_saveexec_b32 s3, vcc_lo
+    s_cbranch_execz .L_amdhsa_exit
+    v_lshlrev_b32   v1, 2, v1
+; END ABI Prologue
 ; BEGIN Linear (down_proj)
-    v_mov_b32       v0, 0
-    s_mov_b32       s2, 0
+    v_mov_b32       v4, 0
+    s_load_dwordx2  s[8:9], s[0:1], 0x0
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v8, s8
+    v_mov_b32       v9, s9
+    s_load_dwordx2  s[10:11], s[0:1], 0x8
+    s_waitcnt lgkmcnt(0)
+    v_mov_b32       v10, s10
+    v_mov_b32       v11, s11
+    s_mov_b32       s4, 0
 L_GEMM_down_proj:
-    global_load_dword v1, v[4:5], off
-    global_load_dword v2, v[6:7], off
-    s_waitcnt       vmcnt(0)
-    v_fmac_f32      v0, v1, v2
-    v_add_u32       v4, v4, 4
-    v_add_u32       v6, v6, 4
-    s_add_i32       s2, s2, 1
-    s_cmp_lt_i32    s2, 4096
+    global_load_dword v5, v[8:9], off
+    global_load_dword v6, v[10:11], off
+    s_waitcnt vmcnt(0)
+    v_fmac_f32      v4, v5, v6
+    v_add_co_u32    v8, vcc_lo, v8, 4
+    v_add_co_ci_u32 v9, vcc_lo, 0, v9, vcc_lo
+    v_add_co_u32    v10, vcc_lo, v10, 4
+    v_add_co_ci_u32 v11, vcc_lo, 0, v11, vcc_lo
+    s_add_i32       s4, s4, 1
+    s_cmp_lt_i32    s4, 4096
     s_cbranch_scc1  L_GEMM_down_proj
 ; END Linear (down_proj)
-    v_mul_f32       v3, v0
+    v_mul_f32       v7, 1.0, v4
+; BEGIN ABI Epilogue
+; ABI Output Store out <- v7 (s[0:1]+0x0)
+    s_load_dwordx2  s[6:7], s[0:1], 0x0
+    s_waitcnt lgkmcnt(0)
+    global_store_dword v1, v7, s[6:7]
+; END ABI Epilogue
+.L_amdhsa_exit:
     s_endpgm
+.rodata
+.p2align 6, 0x0
 .amdhsa_kernel switcheroo_kernel
-    .amdhsa_next_free_vgpr 8
-    .amdhsa_next_free_sgpr 4
+    .amdhsa_group_segment_fixed_size 0
+    .amdhsa_private_segment_fixed_size 0
+    .amdhsa_kernarg_size 16
+    .amdhsa_user_sgpr_count 2
+    .amdhsa_user_sgpr_kernarg_segment_ptr 1
+    .amdhsa_system_sgpr_workgroup_id_x 1
+    .amdhsa_system_vgpr_workitem_id 0
+    .amdhsa_next_free_vgpr 12
+    .amdhsa_next_free_sgpr 16
+    .amdhsa_wavefront_size32 1
 .end_amdhsa_kernel
+.amdgpu_metadata
+---
+amdhsa.kernels:
+  - .agpr_count: 0
+    .args:
+      - .address_space: global
+        .name: out
+        .offset: 0
+        .size: 8
+        .value_kind: global_buffer
+      - .name: n_elements
+        .offset: 8
+        .size: 4
+        .value_kind: by_value
+      - .name: wg_size_x
+        .offset: 12
+        .size: 4
+        .value_kind: by_value
+    .group_segment_fixed_size: 0
+    .kernarg_segment_align: 8
+    .kernarg_segment_size: 16
+    .max_flat_workgroup_size: 256
+    .name: switcheroo_kernel
+    .private_segment_fixed_size: 0
+    .sgpr_count: 16
+    .symbol: switcheroo_kernel.kd
+    .vgpr_count: 12
+    .wavefront_size: 32
+amdhsa.target: amdgcn-amd-amdhsa--gfx1030
+amdhsa.version:
+  - 1
+  - 2
+...
+.end_amdgpu_metadata
 
 --- Backward ---
 // NVIDIA_SASS Code Generation (Arch: sm_80)
-.headerflags @"EF_CUDA_SM80"
+.headerflags @"EF_CUDA_TEXMODE_UNIFIED EF_CUDA_64BIT_ADDRESS EF_CUDA_SM80 EF_CUDA_VIRTUAL_SM(EF_CUDA_SM80)"
+.section .text.DecompiledNet, "ax", @progbits
+.global DecompiledNet
+.type DecompiledNet, @function
+.other DecompiledNet, @"STO_CUDA_ENTRY STV_DEFAULT"
+DecompiledNet:
+// ABI Prologue (sm_80: c[0x0][0x160])
+    [B------:R-:W-:-:S02] MOV             R1, c[0x0][0x28];
+    [B------:R-:W0:-:S01] S2R             R0, SR_TID.X;
+    [B------:R-:W1:-:S01] S2R             R2, SR_CTAID.X;
+    [B01----:R-:W-:Y:S04] IMAD            R0, R2, c[0x0][0x0], R0;
+    [B------:R-:W-:Y:S05] ISETP.GE.AND    P0, PT, R0, c[0x0][0x168], PT;
+    [B------:R-:W-:-:S05] @P0 EXIT;
+// END ABI Prologue
 // BEGIN Linear (down_proj)
-    MOV             R8, RZ;
-    MOV             R9, RZ;
-    MOV             R12, R0;
-    MOV             R13, R4;
+    [B------:R-:W-:-:S02] MOV             R8, RZ;
+    [B------:R-:W-:-:S02] MOV             R9, RZ;
+    [B------:R-:W-:-:S02] MOV             R12, R4;
+    [B------:R-:W-:-:S02] MOV             R13, R5;
+    [B------:R-:W2:-:S01] ULDC.64         UR6, c[0x0][0x168];
+    [B--2---:R-:W-:-:S01] IMAD.WIDE       R14, R0, 0x4000, UR6;
 L_GEMM_down_proj:
-    LDG.E           R10, [R12];
-    LDG.E           R11, [R13];
-    FFMA            R8, R10, R11, R8;
-    IADD3           R12, R12, 4, RZ;
-    IADD3           R13, R13, 4, RZ;
-    IADD3           R9, R9, 1, RZ;
-    ISETP.LT.AND    P0, PT, R9, 4096, PT;
-    @P0 BRA         L_GEMM_down_proj;
+    [B------:R-:W3:-:S01] LDG.E           R10, [R12.64];
+    [B------:R-:W4:-:S01] LDG.E           R11, [R14.64];
+    [B---34-:R-:W-:-:S01] FFMA            R8, R10, R11, R8;
+    [B------:R-:W-:Y:S04] IADD3           R12, P1, R12, 4, RZ;
+    [B------:R-:W-:-:S01] IADD3.X         R13, R13, RZ, RZ, P1, !PT;
+    [B------:R-:W-:Y:S04] IADD3           R14, P1, R14, 4, RZ;
+    [B------:R-:W-:-:S01] IADD3.X         R15, R15, RZ, RZ, P1, !PT;
+    [B------:R-:W-:Y:S04] IADD3           R9, R9, 1, RZ;
+    [B------:R-:W-:Y:S05] ISETP.LT.AND    P0, PT, R9, 4096, PT;
+    [B------:R-:W-:Y:S05] @P0 BRA         L_GEMM_down_proj;
 // END Linear (down_proj)
-    FMUL            R14, R8;
-    EXIT;
+    [B------:R-:W-:-:S01] FMUL            R16, R8, 1.0;
+// BEGIN ABI Epilogue
+// ABI Output Store out <- R16 (c[0x0][0x160])
+    [B------:R-:W5:-:S01] ULDC.64         UR2, c[0x0][0x160];
+    [B-----5:R-:W-:Y:S04] IMAD.WIDE       R2, R0, 0x4, UR2;
+    [B------:R0:W-:-:S01] STG.E.SYS       [R2.64], R16;
+// END ABI Epilogue
+    [B------:R-:W-:-:S05] EXIT;

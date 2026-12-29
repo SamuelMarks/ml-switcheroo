@@ -58,18 +58,9 @@ from typing_extensions import assert_never
 
 from ml_switcheroo.errors import (
   BatchDomainFault,
-  CliConfigurationFault,
-  CompilerDomainFault,
-  CstSyntaxFault,
-  DialectCapabilityFault,
-  IrDomainFault,
-  OnnxIngestionFault,
-  PluginExecutionFault,
-  SemanticLookupFault,
-  SnapshotDomainFault,
+  IsaBinaryCodecFault,
   SwitcherooDomainError,
-  VerificationDivergenceFault,
-  WeightConversionFault,
+  fold_switcheroo_error,
   format_switcheroo_error,
 )
 
@@ -311,6 +302,41 @@ def _project_compiler_error(
       assert_never(unreachable)
 
 
+def _project_isa_binary_codec_error(
+  fault: IsaBinaryCodecFault,
+  message: str,
+) -> MLSwitcherooError:
+  """Map `IsaBinaryCodecFault` onto `FrontendError` (decode) or `BackendEmissionError` (encode/schedule).
+
+  Args:
+      fault: `IsaBinaryCodecFault` value.
+      message: Pre-rendered diagnostic message.
+
+  Returns:
+      Typed `MLSwitcherooError` boundary exception.
+  """
+  if fault.stage in ("decode_128", "cubin_decode"):
+    return FrontendError(message, domain_error=fault)
+  return BackendEmissionError(message, domain_error=fault)
+
+
+def _project_batch_error(
+  fault: BatchDomainFault,
+  message: str,
+) -> MLSwitcherooError:
+  """Map `BatchDomainFault` onto the exception class of its head error.
+
+  Args:
+      fault: `BatchDomainFault` value.
+      message: Pre-rendered batch diagnostic message.
+
+  Returns:
+      Typed `MLSwitcherooError` boundary exception.
+  """
+  head_exc = to_switcheroo_exception(fault.errors.head)
+  return type(head_exc)(message, domain_error=fault)
+
+
 def to_switcheroo_exception(err: SwitcherooDomainError) -> MLSwitcherooError:
   """Project any pure `SwitcherooDomainError` value into a typed `MLSwitcherooError` boundary exception.
 
@@ -321,34 +347,22 @@ def to_switcheroo_exception(err: SwitcherooDomainError) -> MLSwitcherooError:
       Specific `MLSwitcherooError` subclass carrying `.domain_error == err`.
   """
   msg = format_switcheroo_error(err)
-  match err:
-    case IrDomainFault(error=ir_err):
-      return _project_ir_error(ir_err, msg, err)
-    case SnapshotDomainFault(error=snap_err):
-      return _project_snapshot_error(snap_err, msg, err)
-    case CompilerDomainFault(error=comp_err):
-      return _project_compiler_error(comp_err, msg, err)
-    case CstSyntaxFault():
-      return SyntaxParseError(msg, domain_error=err)
-    case SemanticLookupFault():
-      return SemanticsResolutionError(msg, domain_error=err)
-    case DialectCapabilityFault():
-      return UnsupportedCapabilityError(msg, domain_error=err)
-    case PluginExecutionFault():
-      return PluginExecutionError(msg, domain_error=err)
-    case WeightConversionFault():
-      return TranslationError(msg, domain_error=err)
-    case OnnxIngestionFault():
-      return IngestionParseError(msg, domain_error=err)
-    case VerificationDivergenceFault():
-      return VerificationExecutionError(msg, domain_error=err)
-    case CliConfigurationFault():
-      return ConfigurationError(msg, domain_error=err)
-    case BatchDomainFault(errors=batch):
-      head_exc = to_switcheroo_exception(batch.head)
-      return type(head_exc)(msg, domain_error=err)
-    case _ as unreachable:
-      assert_never(unreachable)
+  return fold_switcheroo_error(
+    err,
+    on_ir=lambda f: _project_ir_error(f.error, msg, f),
+    on_snapshot=lambda f: _project_snapshot_error(f.error, msg, f),
+    on_compiler=lambda f: _project_compiler_error(f.error, msg, f),
+    on_cst_syntax=lambda f: SyntaxParseError(msg, domain_error=f),
+    on_semantic_lookup=lambda f: SemanticsResolutionError(msg, domain_error=f),
+    on_dialect_capability=lambda f: UnsupportedCapabilityError(msg, domain_error=f),
+    on_plugin_execution=lambda f: PluginExecutionError(msg, domain_error=f),
+    on_weight_conversion=lambda f: TranslationError(msg, domain_error=f),
+    on_onnx_ingestion=lambda f: IngestionParseError(msg, domain_error=f),
+    on_verification_divergence=lambda f: VerificationExecutionError(msg, domain_error=f),
+    on_cli_configuration=lambda f: ConfigurationError(msg, domain_error=f),
+    on_isa_binary_codec=lambda f: _project_isa_binary_codec_error(f, msg),
+    on_batch=lambda f: _project_batch_error(f, msg),
+  )
 
 
 @typing.overload

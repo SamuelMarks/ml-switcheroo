@@ -29,7 +29,7 @@ def test_nvidia_sass_cst_render_edge() -> None:
   assert m.to_text() == " [R1]"
 
   m2 = NvidiaSassMemory(base=NvidiaSassRegister(name="R1"), offset=-16)
-  assert m2.to_text() == "[R1 + -0x10]"
+  assert m2.to_text() == "[R1 - 0x10]"
 
   p = NvidiaSassPredicate(name="P0", negated=True, is_guard=True, leading_trivia=[Trivia(text=" ")])
   assert p.to_text() == " @!P0"

@@ -37,6 +37,7 @@ from ml_switcheroo.core.compiler.backends.nvidia_sass.synthesizer import NvidiaS
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_conv2d as rdna_expand_conv2d
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_conv3d as rdna_expand_conv3d
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_gelu as rdna_expand_gelu
+from ml_switcheroo.core.compiler.backends.rdna.macros import expand_generic_norm as rdna_expand_generic_norm
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_layernorm
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_linear as rdna_expand_linear
 from ml_switcheroo.core.compiler.backends.rdna.macros import expand_relu as rdna_expand_relu
@@ -171,18 +172,22 @@ def test_nvidia_sass_fixes_negation_mufu_labelref_cuobjdump_comments_and_escape_
   in_r0 = NvidiaSassRegister(name="R0")
   in_r1 = NvidiaSassRegister(name="R1")
 
-  bn_text = printer.emit(expand_batchnorm2d(alloc, "bn", {"eps": 1e-5}, (in_r0,)))
+  with alloc.temp_scope():
+    bn_text = printer.emit(expand_batchnorm2d(alloc, "bn", {"eps": 1e-5}, (in_r0,)))
   assert "MUFU.RSQ" in bn_text
   assert "-R" in bn_text
 
-  mse_text = printer.emit(expand_mseloss(alloc, "mse", {"elements": 16}, (in_r0, in_r1)))
+  with alloc.temp_scope():
+    mse_text = printer.emit(expand_mseloss(alloc, "mse", {"elements": 16}, (in_r0, in_r1)))
   assert "-R" in mse_text
 
-  ce_text = printer.emit(expand_crossentropyloss(alloc, "ce", {"elements": 16}, (in_r0,)))
+  with alloc.temp_scope():
+    ce_text = printer.emit(expand_crossentropyloss(alloc, "ce", {"elements": 16}, (in_r0,)))
   assert "MUFU.LG2" in ce_text
   assert "-R" in ce_text
 
-  conv_text = printer.emit(sass_expand_conv2d(alloc, "cv", {"k": 3}, (in_r0, in_r1)))
+  with alloc.temp_scope():
+    conv_text = printer.emit(sass_expand_conv2d(alloc, "cv", {"k": 3}, (in_r0, in_r1)))
   assert ", 4," in conv_text
   assert "L_KX_cv;" in conv_text  # no `L_KX_cv:;`
 
@@ -259,7 +264,7 @@ def test_rdna_amdhsa_envelope_dual_alloc_comments_conv_fixes_and_escape_hatches(
   assert "s_endpgm" in asm
   assert "s_cbranch_vccnz" not in asm
   assert "v_add_f32       v" not in asm.split("BEGIN Linear")[0]  # no float pointer math in Conv2d
-  assert EscapeHatch.count_hatches_any_dialect(asm) >= 2
+  assert EscapeHatch.count_hatches_any_dialect(asm) == 0
 
   # Roundtrip parse & lift of full AMDHSA output + `//` and multi-line `/* ... */` comments
   extra_comments = "// C-style RDNA line comment\n/* Multi-line\n   block comment */\n"
@@ -287,8 +292,9 @@ def test_rdna_amdhsa_envelope_dual_alloc_comments_conv_fixes_and_escape_hatches(
   assert "L_KZ_cv3:" in printer.emit(rdna_expand_conv3d(dual, "cv3", {"k": 3}, (in_v0,)))
   assert "global_load_dword" in printer.emit(rdna_expand_linear(dual, "lin", {"bias": True}, (in_v0,)))
   assert "v_max_f32" in printer.emit(rdna_expand_relu(dual, "rl", {}, (in_v0,)))
-  assert "<SWITCHEROO_FAILED_TO_TRANS>" in printer.emit(expand_layernorm(dual, "ln", {}, (in_v0,)))
-  assert "<SWITCHEROO_FAILED_TO_TRANS>" in printer.emit(rdna_expand_gelu(dual, "gl", {}, (in_v0,)))
+  assert "v_add_f32_dpp" in printer.emit(expand_layernorm(dual, "ln", {}, (in_v0,)))
+  assert "v_exp_f32" in printer.emit(rdna_expand_gelu(dual, "gl", {}, (in_v0,)))
+  assert "<SWITCHEROO_FAILED_TO_TRANS>" in printer.emit(rdna_expand_generic_norm(dual, "gn", {}, (in_v0,)))
 
   # Full SASS backend compile check with headerflags and EXIT;
   sass_asm = NvidiaSassBackend().compile(
@@ -301,7 +307,8 @@ def test_rdna_amdhsa_envelope_dual_alloc_comments_conv_fixes_and_escape_hatches(
       edges=[LogicalEdge("x", "r"), LogicalEdge("r", "out")],
     )
   )
-  assert '.headerflags @"EF_CUDA_SM80"' in sass_asm
+  assert '.headerflags @"' in sass_asm
+  assert "EF_CUDA_SM80" in sass_asm
   assert "EXIT;" in sass_asm
   sass_roundtrip = NvidiaSassLifter().lift(NvidiaSassParser(sass_asm).parse().statements)
   assert {"x", "r", "output"} == set(sass_roundtrip.nodes.keys())

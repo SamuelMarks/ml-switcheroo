@@ -333,9 +333,9 @@ Complex multi-node mutations are handled by 36 registered plugin hooks:
 
 ---
 
-## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.11)
+## 🔍 6. Grounding & Compliance Layer (`ml_ecosystem_snapshots` v0.0.12)
 
-`ml-switcheroo` v0.0.7 integrates directly with Tier-0 `ml_switcheroo_types` v0.0.2, `ml_ecosystem_snapshots` v0.0.11, `ml_switcheroo_ir` v0.0.12, and `ml_switcheroo_compiler` v0.0.7 (cumulative `ProvenGraph` and `ProvenSnapshot` witnesses, `NonEmpty` applicative `Validation`, `SNAPSHOT_ENVELOPE_JSON_CODEC`, `GHOST_REF_JSON_CODEC`, and pure `Result[SwitcherooDomainError, ...]`) to prevent hallucinated operations, certify Ghost Protocol v2 snapshots (`EnvelopeValidPhase` → `EnvelopeAndHydratedPhase` → `DeterministicSnapshotPhase` → `FullyCertifiedSnapshotPhase`), validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
+`ml-switcheroo` v0.0.8 integrates directly with Tier-0 `ml_switcheroo_types` v0.0.3, `ml_ecosystem_snapshots` v0.0.12, `ml_switcheroo_ir` v0.0.12, and `ml_switcheroo_compiler` v0.0.7 (cumulative `ProvenGraph` and `ProvenSnapshot` witnesses, `NonEmpty` applicative `Validation`, `SNAPSHOT_ENVELOPE_JSON_CODEC`, `GHOST_REF_JSON_CODEC`, and pure `Result[SwitcherooDomainError, ...]`) to prevent hallucinated operations, certify Ghost Protocol v2 snapshots (`EnvelopeValidPhase` → `EnvelopeAndHydratedPhase` → `DeterministicSnapshotPhase` → `FullyCertifiedSnapshotPhase`), validate signature parity, and model analytical memory constraints across both Python frameworks and low-level hardware targets.
 
 ### Snapshot Discovery & Resolution Hierarchy
 
@@ -363,7 +363,7 @@ sequenceDiagram
 
 ## 🧬 7. Typeclass Matrix, Cumulative `ProvenGraph` Proofs, Contracts & `CompileM`
 
-`ml-switcheroo` decomposes dialect capabilities, bidirectional `CheckedIso` bridges, IR invariants, dataflow lattices/semirings, and compiler effects into orthogonal algebraic structures backed by `ml_switcheroo_types` v0.0.2, `ml_ecosystem_snapshots` v0.0.11, `ml_switcheroo_ir` v0.0.12, and `ml_switcheroo_compiler` v0.0.7:
+`ml-switcheroo` decomposes dialect capabilities, bidirectional `CheckedIso` bridges, IR invariants, dataflow lattices/semirings, and compiler effects into orthogonal algebraic structures backed by `ml_switcheroo_types` v0.0.3, `ml_ecosystem_snapshots` v0.0.12, `ml_switcheroo_ir` v0.0.12, and `ml_switcheroo_compiler` v0.0.7:
 
 ### Orthogonal Dialect Typeclass Matrix & `FrontendDialectContract` (`frameworks/typeclasses.py`, `frameworks/dialect_contracts.py`)
 

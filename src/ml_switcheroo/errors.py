@@ -195,6 +195,27 @@ class CliConfigurationFault:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class IsaBinaryCodecFault:
+  """Domain fault representing an ISA validation, scoreboard/waitcnt, binary codec, or ELF cubin/hsaco error.
+
+  Attributes:
+      dialect: Hardware ISA dialect identifier (e.g. `'nvidia_sass'`, `'rdna'`).
+      sm_arch: Target SM or GFX microarchitecture (e.g. `'sm_80'`..`'sm_100'`, `'gfx1030'`..`'gfx1200'`).
+      stage: Pipeline stage (`'validation'`, `'scoreboard'`, `'waitcnt'`, `'delay_alu'`, `'vopd'`,
+          `'encode_128'`, `'decode_128'`, `'encode_rdna'`, `'decode_rdna'`, `'msgpack_meta'`,
+          `'cubin_elf'`, `'cubin_decode'`, `'hsaco_elf'`, `'hsaco_decode'`).
+      mnemonic: Optional instruction mnemonic or ELF section name associated with the fault.
+      detail: Human-readable hardware diagnostic message.
+  """
+
+  dialect: str
+  sm_arch: str
+  stage: str
+  mnemonic: str | None
+  detail: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class BatchDomainFault:
   """Non-empty batch of `SwitcherooDomainError` values preserving applicative `Validation` errors.
 
@@ -217,6 +238,7 @@ SwitcherooDomainError: typing.TypeAlias = (
   | OnnxIngestionFault
   | VerificationDivergenceFault
   | CliConfigurationFault
+  | IsaBinaryCodecFault
   | BatchDomainFault
 )
 
@@ -236,6 +258,7 @@ class SwitcherooErrorHandlers(typing_extensions.TypedDict, typing.Generic[_R]):
       on_onnx_ingestion: Elimination branch for `OnnxIngestionFault`.
       on_verification_divergence: Elimination branch for `VerificationDivergenceFault`.
       on_cli_configuration: Elimination branch for `CliConfigurationFault`.
+      on_isa_binary_codec: Elimination branch for `IsaBinaryCodecFault`.
       on_batch: Elimination branch for `BatchDomainFault`.
   """
 
@@ -250,6 +273,7 @@ class SwitcherooErrorHandlers(typing_extensions.TypedDict, typing.Generic[_R]):
   on_onnx_ingestion: Callable[[OnnxIngestionFault], _R]
   on_verification_divergence: Callable[[VerificationDivergenceFault], _R]
   on_cli_configuration: Callable[[CliConfigurationFault], _R]
+  on_isa_binary_codec: Callable[[IsaBinaryCodecFault], _R]
   on_batch: Callable[[BatchDomainFault], _R]
 
 
@@ -261,7 +285,7 @@ def fold_switcheroo_error(
 
   Args:
       err: Closed `SwitcherooDomainError` sum type instance.
-      **handlers: Unpacked `SwitcherooErrorHandlers[_R]` eliminators for all 12 variants.
+      **handlers: Unpacked `SwitcherooErrorHandlers[_R]` eliminators for all 13 variants.
 
   Returns:
       Result of applying the matching variant eliminator of type `_R`.
@@ -289,6 +313,8 @@ def fold_switcheroo_error(
       return handlers["on_verification_divergence"](f)
     case CliConfigurationFault() as f:
       return handlers["on_cli_configuration"](f)
+    case IsaBinaryCodecFault() as f:
+      return handlers["on_isa_binary_codec"](f)
     case BatchDomainFault() as f:
       return handlers["on_batch"](f)
     case _ as unreachable:
@@ -346,6 +372,11 @@ def format_switcheroo_error(err: SwitcherooDomainError) -> str:
       else f"[Verification:{f.op_name}] {f.detail}"
     ),
     on_cli_configuration=lambda f: f"[Config:{f.field_name}] {f.detail}",
+    on_isa_binary_codec=lambda f: (
+      f"[ISA:{f.dialect}/{f.sm_arch}:{f.stage} ({f.mnemonic})] {f.detail}"
+      if f.mnemonic is not None
+      else f"[ISA:{f.dialect}/{f.sm_arch}:{f.stage}] {f.detail}"
+    ),
     on_batch=lambda f: (
       f"[Batch ({len(f.errors)} errors)] " + "; ".join(format_switcheroo_error(item) for item in f.errors)
     ),
@@ -386,6 +417,7 @@ def _switcheroo_error_eq(lhs: SwitcherooDomainError, rhs: SwitcherooDomainError)
       | OnnxIngestionFault()
       | VerificationDivergenceFault()
       | CliConfigurationFault()
+      | IsaBinaryCodecFault()
     ):
       return lhs == rhs
     case _ as unreachable:
@@ -404,6 +436,7 @@ __all__ = [
   "CstSyntaxFault",
   "DialectCapabilityFault",
   "IrDomainFault",
+  "IsaBinaryCodecFault",
   "OnnxIngestionFault",
   "PluginExecutionFault",
   "SemanticLookupFault",

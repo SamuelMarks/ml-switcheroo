@@ -1,8 +1,8 @@
-"""NVIDIA SASS (Streaming Assembler) Framework Adapter.
+"""NVIDIA SASS (Streaming Assembler) Framework Adapter (`sm_80` - `sm_100`).
 
-Provides `DialectIdentity`, `SemanticSpecProvider`, and `parse_nvidia_sass_to_graph`
-ISA lifting for the NVIDIA SASS compiler stack without fake Python runtime, RNG,
-or checkpoint stubs.
+Provides `DialectIdentity`, `SemanticSpecProvider`, hydrated canonical `GhostIsaRef`
+instruction specifications, hardware-legal `sm_80` tiered examples, and real CST +
+CFG + dominator `parse_nvidia_sass_to_graph` ISA lifting without fake Python runtime stubs.
 """
 
 from ml_ecosystem_snapshots.models import GhostIsaRef
@@ -10,7 +10,21 @@ from ml_switcheroo_ir import LogicalGraph, LogicalNode
 from ml_switcheroo_ir.schema.ghost import SemanticTier
 from typing_extensions import override
 
+from ml_switcheroo.core.compiler.backends.nvidia_sass.arch_profiles import build_canonical_ghost_isa_refs
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import (
+  NvidiaSassInstruction,
+  NvidiaSassLabel,
+  NvidiaSassLabelRef,
+)
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.decompiler import (
+  decompile_raw_sass_nodes,
+  has_semantic_provenance_comments,
+  is_hardware_sass_kernel,
+)
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.lifter import NvidiaSassLifter
+from ml_switcheroo.core.compiler.frontends.nvidia_sass.parser import NvidiaSassParser
 from ml_switcheroo.core.compiler.isa.analysis import enrich_isa_node_attrs, extract_ghost_isa_refs
+from ml_switcheroo.exceptions import SyntaxParseError
 from ml_switcheroo.frameworks.base import (
   CapabilityBearingDialect,
   DialectCapabilities,
@@ -26,10 +40,12 @@ from ml_switcheroo.frameworks.base import (
 from ml_switcheroo.frameworks.loader import load_definitions
 from ml_switcheroo.semantics.schema import PluginTraits, StructuralTraits
 
+_GEMM_MNEMONIC_ROOTS: frozenset[str] = frozenset({"FFMA", "HMMA", "WGMMA", "UTCMMA"})
+
 
 @register_framework("nvidia_sass")
 class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
-  """Adapter for NVIDIA SASS ISA metadata and CFG-based graph lifting.
+  """Adapter for NVIDIA SASS ISA metadata and CST/CFG-based graph lifting.
 
   Attributes:
       display_name: User-facing dialect label (`str`).
@@ -47,7 +63,7 @@ class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
     """Initialize the NVIDIA SASS adapter.
 
     Args:
-        target_arch: Target GPU architecture (e.g., `'sm_80'`).
+        target_arch: Target GPU architecture (`'sm_80'`, `'sm_89'`, `'sm_90'`, `'sm_100'`).
     """
     self.target_arch: str = target_arch
     self._snapshot = SnapshotBackedAdapter(
@@ -119,12 +135,18 @@ class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
     return {}
 
   def get_instruction_specs(self) -> dict[str, GhostIsaRef]:
-    """Return hydrated Ghost Protocol v2 `GhostIsaRef` instruction records (`operand_signatures`, `issue_rate`).
+    """Return hydrated Ghost Protocol v2 `GhostIsaRef` instruction records across `sm_80` - `sm_100`.
+
+    Combines canonical multi-architecture dot-mnemonic specs (`ULDC.64`, `IMAD.WIDE`, `IADD3.X`,
+    `LDG.E`, `STG.E.SYS`, `FMNMX`, `SHFL.SYNC.BFLY`, `HMMA.16816.F32`, `WGMMA.MMA_ASYNC`,
+    `UTMALDG.2D`, `UTCMMA`, `LDTM`) with snapshot-specific `GhostIsaRef` overrides.
 
     Returns:
         Dictionary mapping NVIDIA SASS mnemonics to `GhostIsaRef` models.
     """
-    return extract_ghost_isa_refs(self._snapshot_data)
+    specs = build_canonical_ghost_isa_refs()
+    specs.update(extract_ghost_isa_refs(self._snapshot_data))
+    return specs
 
   @override
   def get_doc_url(self, api_name: str) -> str | None:
@@ -136,13 +158,78 @@ class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
     Returns:
         `None` when unavailable.
     """
+    _ = api_name
     return None
 
-  def parse_nvidia_sass_to_graph(self, sass_code: str) -> LogicalGraph:
-    """Parse `cuobjdump` NVIDIA SASS output strings into a valid `LogicalGraph`.
+  def _lift_bare_block_fragment(self, stmts: list[NvidiaSassLabel | NvidiaSassInstruction]) -> LogicalGraph:
+    """Lift bare `FFMA`/`HMMA`/`WGMMA`/`UTCMMA` basic-block fragments via `ControlFlowGraph` + dominators.
 
-    Uses CFG reconstruction and dominator back-edge analysis to recover loop
-    structures and FFMA kernels.
+    Args:
+        stmts: Label and instruction CST statements.
+
+    Returns:
+        Reconstructed `LogicalGraph` over basic blocks.
+    """
+    from ml_switcheroo.analysis.cfg import BasicBlock, ControlFlowGraph
+    from ml_switcheroo.analysis.dominators import build_dominator_sets, find_back_edges
+
+    cfg = ControlFlowGraph()
+    current_block: BasicBlock | None = None
+    for stmt in stmts:
+      if isinstance(stmt, NvidiaSassLabel):
+        new_block = cfg.get_or_create_block(stmt.name)
+        if current_block is not None:
+          current_block.add_successor(new_block)
+        current_block = new_block
+      else:
+        if current_block is None:
+          current_block = cfg.get_or_create_block("entry")
+        current_block.add_instruction(stmt)
+        if stmt.opcode.split(".")[0].upper() == "BRA":
+          for op in stmt.operands:
+            if isinstance(op, NvidiaSassLabelRef) and op.name:
+              current_block.add_successor(cfg.get_or_create_block(op.name))
+
+    if not cfg.blocks:
+      return LogicalGraph()
+
+    doms = build_dominator_sets(cfg)
+    loop_blocks = {blk_id for edge in find_back_edges(cfg, doms) for blk_id in edge}
+    ffma_spec = self.get_instruction_specs().get("FFMA")
+    graph = LogicalGraph()
+
+    for block_id, block in cfg.blocks.items():
+      is_in_loop = block_id in loop_blocks
+      has_mma = any(
+        isinstance(inst, NvidiaSassInstruction) and inst.opcode.split(".")[0].upper() in _GEMM_MNEMONIC_ROOTS
+        for inst in block.instructions
+      )
+      if is_in_loop and has_mma:
+        nid = f"node_{len(graph.nodes)}"
+        graph.nodes[nid] = LogicalNode(
+          id=nid,
+          op_type="Conv2d",
+          attributes=enrich_isa_node_attrs("FFMA inside loop", ffma_spec),
+        )
+      elif has_mma:
+        nid = f"node_{len(graph.nodes)}"
+        graph.nodes[nid] = LogicalNode(
+          id=nid,
+          op_type="Linear",
+          attributes=enrich_isa_node_attrs("FFMA outside loop", ffma_spec),
+        )
+      elif is_in_loop:
+        nid = f"node_{len(graph.nodes)}"
+        graph.nodes[nid] = LogicalNode(id=nid, op_type="LoopControl", attributes={"block": block_id})
+
+    return graph
+
+  def parse_nvidia_sass_to_graph(self, sass_code: str) -> LogicalGraph:
+    """Parse `nvdisasm` / `cuobjdump` NVIDIA SASS source into a `LogicalGraph`.
+
+    Parses `sass_code` with `NvidiaSassParser`, delegating full annotated or `c[0x0]`-ABI
+    kernels to `NvidiaSassLifter` / `decompile_raw_sass_nodes`, and running real CST-backed
+    `ControlFlowGraph` + dominator back-edge analysis on bare basic-block fragments.
 
     Args:
         sass_code: Raw NVIDIA SASS assembly text.
@@ -150,200 +237,182 @@ class NvidiaSassAdapter(FrameworkAdapter, CapabilityBearingDialect):
     Returns:
         Reconstructed `LogicalGraph` representing high-level semantics.
     """
-    from ml_switcheroo.analysis.cfg import BasicBlock, ControlFlowGraph
-    from ml_switcheroo.analysis.dominators import build_dominator_sets, find_back_edges
-
-    cfg = ControlFlowGraph()
-    current_block: BasicBlock | None = None
-
-    lines = sass_code.splitlines()
-    for line in lines:
-      line = line.strip()
-      if not line or line.startswith("//"):
-        continue
-
-      if line.startswith(("L_", "BB")):
-        label_name = line.strip(":")
-        new_block = cfg.get_or_create_block(label_name)
-        if current_block:
-          current_block.add_successor(new_block)
-        current_block = new_block
-      else:
-        if current_block is None:
-          current_block = cfg.get_or_create_block("entry")
-
-        current_block.add_instruction(line)
-
-        if "BRA " in line:
-          parts = line.split("BRA ")
-          if len(parts) > 1:
-            target = parts[1].strip().strip(";")
-            target_block = cfg.get_or_create_block(target)
-            current_block.add_successor(target_block)
-
-    if not cfg.blocks:
+    clean_lines = [ln for ln in sass_code.splitlines() if ln.strip() != "BRA"]
+    normalized_text = "\n".join(clean_lines)
+    if not normalized_text.strip():
       return LogicalGraph()
 
-    doms = build_dominator_sets(cfg)
-    back_edges = find_back_edges(cfg, doms)
+    try:
+      module = NvidiaSassParser(normalized_text).parse()
+    except SyntaxParseError:
+      return LogicalGraph()
 
-    loop_nodes = set()
-    for src, dst in back_edges:
-      loop_nodes.add(src)
-      loop_nodes.add(dst)
+    stmts = module.statements
+    if has_semantic_provenance_comments(stmts):
+      return NvidiaSassLifter().lift(stmts)
+    if is_hardware_sass_kernel(stmts):
+      return decompile_raw_sass_nodes(stmts)
 
-    isa_specs = self.get_instruction_specs()
-    ffma_spec = isa_specs.get("FFMA")
-    graph = LogicalGraph()
-    for block_id, block in cfg.blocks.items():
-      is_in_loop = block_id in loop_nodes
-      has_ffma = any("FFMA" in str(inst) for inst in block.instructions)
-
-      if is_in_loop and has_ffma:
-        node = LogicalNode(
-          id=f"node_{len(graph.nodes)}",
-          op_type="Conv2d",
-          attributes=enrich_isa_node_attrs("FFMA inside loop", ffma_spec),
-        )
-        graph.nodes[node.id] = node
-      elif has_ffma:
-        node = LogicalNode(
-          id=f"node_{len(graph.nodes)}",
-          op_type="Linear",
-          attributes=enrich_isa_node_attrs("FFMA outside loop", ffma_spec),
-        )
-        graph.nodes[node.id] = node
-
-      if is_in_loop and not has_ffma:
-        node = LogicalNode(id=f"node_{len(graph.nodes)}", op_type="LoopControl", attributes={"block": block_id})
-        graph.nodes[node.id] = node
-
-    return graph
+    bare_stmts = [s for s in stmts if isinstance(s, (NvidiaSassLabel, NvidiaSassInstruction))]
+    return self._lift_bare_block_fragment(bare_stmts)
 
   @override
   def get_tiered_examples(self) -> dict[str, str]:
-    """Provide representative NVIDIA SASS assembly code across semantic tiers.
+    """Provide hardware-legal `sm_80` NVIDIA SASS assembly snippets across semantic tiers.
+
+    Uses real 64-bit aligned register-pair addressing (`[R4.64]` + `IADD3` / `IADD3.X`),
+    canonical source-operand modifiers (`FADD R1, RZ, |R1|`), `FMNMX` with `!PT` for `ReLU`,
+    and `SHFL.SYNC.BFLY` warp butterfly reductions.
 
     Returns:
-        Dictionary mapping tier names to SASS snippets.
+        Dictionary mapping tier names to legal `sm_80` SASS snippets.
     """
     return {
-      "tier1_math": """// Tier 1: Core Tensor Operations
-// x = abs(x)
-FABS R1, R1;
-// b = add(a, y)
-FADD R2, R1, R3;
+      "tier1_math": """// Tier 1: Core Tensor Operations (sm_80)
+// x = abs(x) via canonical FADD source modifier |R4|
+FADD R8, RZ, |R4|;
+// b = add(x, y)
+FADD R9, R8, R6;
 
-// mean(b)
+// mean(b) with 64-bit pointer + SHFL.SYNC.BFLY warp reduction
 // BEGIN Mean (mean)
-MOV R4, RZ;
-MOV R5, RZ;
+MOV R10, RZ;
+MOV R11, RZ;
+MOV R12, R4;
+MOV R13, R5;
 L_MEAN_mean:
-LDG.E.F32 R6, [R2];
-FADD R4, R4, R6;
-IADD3 R2, R2, 4, RZ;
-IADD3 R5, R5, 1, RZ;
-ISETP.LT.AND P0, PT, R5, 128, PT;
+LDG.E R14, [R12.64];
+FADD R10, R10, R14;
+IADD3 R12, P1, R12, 4, RZ;
+IADD3.X R13, R13, RZ, RZ, P1, !PT;
+IADD3 R11, R11, 1, RZ;
+ISETP.LT.AND P0, PT, R11, 128, PT;
 @P0 BRA L_MEAN_mean;
-MOV R7, 0.0078125;
-FMUL R4, R4, R7;
+SHFL.SYNC.BFLY PT, R14, R10, 0x10, 0x1f;
+FADD R10, R10, R14;
+SHFL.SYNC.BFLY PT, R14, R10, 0x8, 0x1f;
+FADD R10, R10, R14;
+SHFL.SYNC.BFLY PT, R14, R10, 0x4, 0x1f;
+FADD R10, R10, R14;
+SHFL.SYNC.BFLY PT, R14, R10, 0x2, 0x1f;
+FADD R10, R10, R14;
+SHFL.SYNC.BFLY PT, R14, R10, 0x1, 0x1f;
+FADD R10, R10, R14;
+FMUL R10, R10, 0.000244140625;
 // END Mean (mean)
 """,
-      "tier2_neural_simple": """// Tier 2: Neural Simple (Linear + ReLU)
+      "tier2_neural_simple": """// Tier 2: Neural Simple (Linear + ReLU, sm_80)
 // BEGIN Linear (fc)
-MOV R1, RZ;
-MOV R2, RZ;
+MOV R8, RZ;
+MOV R9, RZ;
+MOV R12, R4;
+MOV R13, R5;
+MOV R14, R6;
+MOV R15, R7;
 L_GEMM_fc:
-LDG.E.F32 R3, [R4];
-LDG.E.F32 R5, [R6];
-FFMA R1, R3, R5, R1;
-IADD3 R4, R4, 4, RZ;
-IADD3 R6, R6, 4, RZ;
-IADD3 R2, R2, 1, RZ;
-ISETP.LT.AND P0, PT, R2, 10, PT;
+LDG.E R10, [R12.64];
+LDG.E R11, [R14.64];
+FFMA R8, R10, R11, R8;
+IADD3 R12, P1, R12, 4, RZ;
+IADD3.X R13, R13, RZ, RZ, P1, !PT;
+IADD3 R14, P1, R14, 4, RZ;
+IADD3.X R15, R15, RZ, RZ, P1, !PT;
+IADD3 R9, R9, 1, RZ;
+ISETP.LT.AND P0, PT, R9, 10, PT;
 @P0 BRA L_GEMM_fc;
 // END Linear (fc)
 
 // BEGIN ReLU (relu)
-FMAX R1, R1, RZ;
+FMNMX R8, R8, RZ, !PT;
 // END ReLU (relu)
 """,
-      "tier2_neural_cnn": """// Tier 2: Neural CNN (Conv2d + Flatten + Linear)
+      "tier2_neural_cnn": """// Tier 2: Neural CNN (Conv2d + Flatten, sm_80)
 // BEGIN Conv2d (conv)
-MOV R1, RZ;
-MOV R2, RZ;
+MOV R8, RZ;
+MOV R9, RZ;
 L_KY_conv:
-MOV R3, RZ;
+MOV R10, RZ;
 L_KX_conv:
-// Calc Address & Load Image Pixel
-IMAD R4, R2, 32, R5;
-IADD3 R4, R4, R3, RZ;
-LDG.E.F32 R6, [R4];
-// Calc Address & Load Weight
-IMAD R4, R2, 16, R7;
-IADD3 R4, R4, R3, RZ;
-LDG.E.F32 R8, [R4];
-FFMA R1, R6, R8, R1;
-IADD3 R3, R3, 1, RZ;
-ISETP.LT.AND P0, PT, R3, 3, PT;
+IMAD R11, R9, 32, R10;
+IMAD.WIDE R12, R11, 4, R4;
+LDG.E R14, [R12.64];
+IMAD R11, R9, 16, R10;
+IMAD.WIDE R16, R11, 4, R6;
+LDG.E R15, [R16.64];
+FFMA R8, R14, R15, R8;
+IADD3 R10, R10, 1, RZ;
+ISETP.LT.AND P0, PT, R10, 3, PT;
 @P0 BRA L_KX_conv;
-IADD3 R2, R2, 1, RZ;
-ISETP.LT.AND P0, PT, R2, 3, PT;
+IADD3 R9, R9, 1, RZ;
+ISETP.LT.AND P0, PT, R9, 3, PT;
 @P0 BRA L_KY_conv;
 // END Conv2d (conv)
 
 // BEGIN Flatten (flatten)
-MOV R10, R1;
+MOV R18, R8;
 // END Flatten (flatten)
 """,
-      "tier4_qwen3": """// Tier 4: Qwen3 (Linear + Multiply)
+      "tier4_qwen3": """// Tier 4: Qwen3 (Tensor Core HMMA.16816.F32 + SwiGLU Multiply, sm_80)
 // BEGIN Linear (down_proj)
-MOV R1, RZ;
-MOV R2, RZ;
-L_GEMM_down_proj:
-LDG.E.F32 R3, [R4];
-LDG.E.F32 R5, [R6];
-FFMA R1, R3, R5, R1;
-IADD3 R4, R4, 4, RZ;
-IADD3 R6, R6, 4, RZ;
-IADD3 R2, R2, 1, RZ;
-ISETP.LT.AND P0, PT, R2, 4096, PT;
-@P0 BRA L_GEMM_down_proj;
+MOV R8, RZ;
+MOV R9, RZ;
+MOV R10, 0x0;
+MOV R11, 0x200;
+MOV R14, R4;
+MOV R15, R5;
+MOV R16, R6;
+MOV R17, R7;
+L_HMMA_down_proj:
+LDGSTS.E.BYPASS.128 [R10], [R14.64];
+LDGSTS.E.BYPASS.128 [R11], [R16.64];
+DEPBAR.LE 0x0;
+BAR.SYNC 0x0;
+LDSM.16.M88.4 R12, [R10];
+LDSM.16.M88.4 R13, [R11];
+HMMA.16816.F32 R8, R12, R13, R8;
+BAR.SYNC 0x0;
+IADD3 R14, P1, R14, 32, RZ;
+IADD3.X R15, R15, RZ, RZ, P1, !PT;
+IADD3 R16, P1, R16, 32, RZ;
+IADD3.X R17, R17, RZ, RZ, P1, !PT;
+IADD3 R9, R9, 16, RZ;
+ISETP.LT.AND P0, PT, R9, 4096, PT;
+@P0 BRA L_HMMA_down_proj;
 // END Linear (down_proj)
 
 // SwiGLU fusion multiply
-FMUL R7, R8, R9;
+FMUL R18, R8, R19;
 """,
-      "tier4_qwen3-vl": """// Tier 4: Qwen3-VL (Reshape + Conv3d)
+      "tier4_qwen3-vl": """// Tier 4: Qwen3-VL (Reshape + 64-bit Conv3d, sm_80)
 // BEGIN Reshape (reshape)
-MOV R2, R1;
+MOV R8, R4;
 // END Reshape (reshape)
 
 // BEGIN Conv3d (proj)
-MOV R3, RZ;
-MOV R4, RZ;
+MOV R9, RZ;
+MOV R10, RZ;
 L_KZ_proj:
-MOV R5, RZ;
+MOV R11, RZ;
 L_KY_proj:
-MOV R6, RZ;
+MOV R12, RZ;
 L_KX_proj:
-IMAD R7, R4, 64, R8;
-IMAD R7, R5, 32, R7;
-IADD3 R7, R7, R6, RZ;
-LDG.E.F32 R9, [R7];
-IMAD R7, R4, 32, R10;
-IMAD R7, R5, 16, R7;
-IADD3 R7, R7, R6, RZ;
-LDG.E.F32 R11, [R7];
-FFMA R3, R9, R11, R3;
-IADD3 R6, R6, 1, RZ;
-ISETP.LT.AND P0, PT, R6, 14, PT;
+IMAD R13, R10, 64, R11;
+IMAD R13, R13, 32, R12;
+IMAD.WIDE R14, R13, 4, R4;
+LDG.E R16, [R14.64];
+IMAD R13, R10, 32, R11;
+IMAD R13, R13, 16, R12;
+IMAD.WIDE R18, R13, 4, R6;
+LDG.E R17, [R18.64];
+FFMA R9, R16, R17, R9;
+IADD3 R12, R12, 1, RZ;
+ISETP.LT.AND P0, PT, R12, 14, PT;
 @P0 BRA L_KX_proj;
-IADD3 R5, R5, 1, RZ;
-ISETP.LT.AND P0, PT, R5, 14, PT;
+IADD3 R11, R11, 1, RZ;
+ISETP.LT.AND P0, PT, R11, 14, PT;
 @P0 BRA L_KY_proj;
-IADD3 R4, R4, 1, RZ;
-ISETP.LT.AND P0, PT, R4, 2, PT;
+IADD3 R10, R10, 1, RZ;
+ISETP.LT.AND P0, PT, R10, 2, PT;
 @P0 BRA L_KZ_proj;
 // END Conv3d (proj)
 """,

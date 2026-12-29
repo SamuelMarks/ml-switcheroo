@@ -1,9 +1,11 @@
-"""Facade for NVIDIA SASS macros."""
+"""Facade for NVIDIA SASS hardware macro expanders (`sm_80` - `sm_100`)."""
 
 from ml_switcheroo.core.compiler.backends.nvidia_sass.activation import (
   expand_gelu,
+  expand_leakyrelu,
   expand_relu,
   expand_sigmoid,
+  expand_silu,
   expand_tanh,
 )
 from ml_switcheroo.core.compiler.backends.nvidia_sass.conv import (
@@ -48,7 +50,15 @@ from ml_switcheroo.core.compiler.backends.nvidia_sass.misc import (
 )
 from ml_switcheroo.core.compiler.backends.nvidia_sass.normalization import (
   expand_batchnorm2d,
+  expand_layernorm,
   expand_mean,
+  expand_rmsnorm,
+  expand_softmax,
+)
+from ml_switcheroo.core.compiler.backends.nvidia_sass.tensor_core import (
+  expand_hmma_gemm,
+  expand_utcmma_gemm,
+  expand_wgmma_gemm,
 )
 from ml_switcheroo.core.compiler.frontends.nvidia_sass.cst import NvidiaSassRegister
 from ml_switcheroo.core.compiler.isa.allocator import RegisterAllocatorProtocol
@@ -77,7 +87,10 @@ __all__ = [
   "expand_generic_norm",
   "expand_generic_reduction",
   "expand_gru",
+  "expand_hmma_gemm",
   "expand_l",
+  "expand_layernorm",
+  "expand_leakyrelu",
   "expand_linear",
   "expand_lstm",
   "expand_maxpool2d",
@@ -88,12 +101,17 @@ __all__ = [
   "expand_pool3d",
   "expand_relu",
   "expand_reshape",
+  "expand_rmsnorm",
   "expand_rnn",
   "expand_sigmoid",
+  "expand_silu",
+  "expand_softmax",
   "expand_tanh",
   "expand_transformer",
   "expand_transformerdecoder",
   "expand_transformerencoder",
   "expand_transpose",
+  "expand_utcmma_gemm",
   "expand_variable",
+  "expand_wgmma_gemm",
 ]
