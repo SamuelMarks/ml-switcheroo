@@ -445,3 +445,27 @@ amdhsa.kernels:
   ]
   for snippet in extra_cases:
     _ = decompile_raw_rdna_nodes(RdnaParser(snippet).parse().statements)
+
+
+def test_hermetic_objdump_disassembly_lifting_without_external_llvm() -> None:
+  """Verify `RdnaFrontend` lifts raw `llvm-objdump -d` disassembly text hermetically without host LLVM tools."""
+  objdump_disasm = """\
+  s_load_dwordx2 s[4:5], s[0:1], 0x0 // non-pc header comment
+  s_load_dwordx2 s[6:7], s[0:1], 0x8 // 000000002000: C0060182
+  v_add_co_u32_e64 v0, vcc_lo, s4, v0 // 000000002004: D7006A00
+  v_add_co_u32_e64 v2, vcc_lo, s10, v0 // 000000002008: D7006A02
+  global_load_b32 v5, v0, s[4:5] // 00000000200C: DC508000
+  v_fmac_f32_e32 v4, v5, v6 // 000000002010: 2B080D05
+  s_add_i32 s8, s8, 1 // 000000002014: 81088108
+  s_cmp_lt_i32 s8, 16 // 000000002018: BF029008
+  s_cbranch_scc1 -4 // 00000000201C: BF85FFFC
+  global_store_b32 v2, v4, s[6:7] // 000000002020: DC708000
+  s_endpgm // 000000002024: BF810000
+"""
+  lifted = RdnaFrontend(objdump_disasm).parse_to_graph()
+  linear_nodes = [n for n in lifted.nodes.values() if n.op_type == "Linear"]
+  assert len(linear_nodes) == 1
+  assert linear_nodes[0].attributes == {"in_features": 16}
+  assert "arg_0" in lifted.nodes
+  assert lifted.nodes["arg_0"].op_type == "Input"
+  assert "output" in lifted.nodes

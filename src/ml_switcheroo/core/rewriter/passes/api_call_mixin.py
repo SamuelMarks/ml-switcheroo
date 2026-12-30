@@ -30,7 +30,7 @@ from ml_switcheroo.core.rewriter.interface import TypedMappingLookupHost
 from ml_switcheroo.core.tracer import get_tracer
 from ml_switcheroo.enums import RuntimeTensorOrValue
 from ml_switcheroo.semantics.resolution import query_resolve_operation
-from ml_switcheroo.types import PartialProtocol
+from ml_switcheroo.types import PartialProtocol, has_protocol_attrs
 
 if typing.TYPE_CHECKING:
   from ml_switcheroo.core.rewriter.interface import RewriterHost
@@ -92,14 +92,20 @@ class CallRewriteHandler:
     if not func_name:
       return
     sem_obj = self.host.semantics
+    sem_cand: SemanticsManager | PartialProtocol = sem_obj
     abstract_id = (
-      sem_obj.resolve_op_id(self.host.source_framework, func_name) if isinstance(sem_obj, _ResolveOpIdProtocol) else None
+      sem_obj.resolve_op_id(self.host.source_framework, func_name)
+      if has_protocol_attrs(sem_cand, "resolve_op_id") and isinstance(sem_obj, _ResolveOpIdProtocol)
+      else None
     )
     is_source_prefixed = func_name.startswith(f"{self.host.source_framework}.")
     if abstract_id is None and not (self.host.strict_mode and is_source_prefixed):
       return
-    sem_cand: SemanticsManager | PartialProtocol = sem_obj
-    origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsProtocol) else {}
+    origins = (
+      sem_cand._key_origins
+      if has_protocol_attrs(sem_cand, "_key_origins") and isinstance(sem_cand, _KeyOriginsProtocol)
+      else {}
+    )
     lookup_id = abstract_id if abstract_id else func_name.split(".")[-1]
     tier = origins.get(lookup_id)
 

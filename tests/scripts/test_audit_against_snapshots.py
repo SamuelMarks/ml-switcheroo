@@ -378,6 +378,13 @@ def test_audit_report_checksums_and_loader_helpers(tmp_path: Path, monkeypatch: 
 
   _augment_framework_aliases("numpy", {"numpy.add": {"api_path": "numpy.add"}})
   _augment_framework_aliases("tensorflow", {"tf.add": {"api_path": "tf.add"}})
+  tf_aug: dict[str, dict[str, JsonValue]] = {
+    "tf.convert_to_tensor": {"api_path": "tf.convert_to_tensor"},
+    "tf.data.Dataset": {"api_path": "tf.data.Dataset"},
+  }
+  _augment_framework_aliases("tensorflow", tf_aug)
+  assert "tensorflow.convert_to_tensor" in tf_aug
+  assert "tf.data.Dataset.from_tensor_slices" in tf_aug
   _augment_framework_aliases("keras", {"keras.add": {"api_path": "keras.add"}})
   jax_ufunc_empty: dict[str, dict[str, JsonValue]] = {
     "jax.numpy.ufunc": {"api_path": "jax.numpy.ufunc", "params": []},
