@@ -47,7 +47,7 @@ class _RuntimeConfigContextProtocol(typing.Protocol):
 
 
 class LoopVarReplacer(cst.CSTTransformer):
-  """Support visitor to replace loop variable instances with a constant integer."""
+  """Support visitor to replace loop variable value references with a constant integer."""
 
   def __init__(self, var_name: str, value: int) -> None:
     """Initialize the replacer.
@@ -59,6 +59,61 @@ class LoopVarReplacer(cst.CSTTransformer):
     """
     self.var_name = var_name
     self.value = value
+    self._ignored_name_ids: set[int] = set()
+
+  @override
+  def visit_Attribute(self, node: cst.Attribute) -> bool | None:
+    """Skip replacing attribute suffixes (e.g. ``opt.step`` when loop var is ``step``).
+
+    Args:
+        node: Attribute CST node.
+
+    Returns:
+        ``True`` to continue visiting receiver expression.
+    """
+    self._ignored_name_ids.add(id(node.attr))
+    return True
+
+  @override
+  def visit_Arg(self, node: cst.Arg) -> bool | None:
+    """Skip replacing keyword argument labels (e.g. ``f(i=i)``).
+
+    Args:
+        node: Arg CST node.
+
+    Returns:
+        ``True`` to continue visiting argument value.
+    """
+    if node.keyword is not None:
+      self._ignored_name_ids.add(id(node.keyword))
+    return True
+
+  @override
+  def visit_Lambda(self, node: cst.Lambda) -> bool | None:
+    """Skip replacing inside a ``lambda`` body when a lambda parameter shadows ``self.var_name``.
+
+    Args:
+        node: Lambda CST node.
+
+    Returns:
+        ``False`` when ``self.var_name`` is shadowed by a parameter, else ``True``.
+    """
+    params = (*node.params.posonly_params, *node.params.params, *node.params.kwonly_params)
+    return not any(p.name.value == self.var_name for p in params)
+
+  @override
+  def visit_AssignTarget(self, node: cst.AssignTarget) -> bool | None:
+    """Skip replacing direct assignment target identifiers (preventing ``0 = ...``).
+
+    Args:
+        node: AssignTarget CST node.
+
+    Returns:
+        ``True`` to continue visiting subscript indices if present.
+    """
+    if isinstance(node.target, cst.Name):
+      self._ignored_name_ids.add(id(node.target))
+    return True
 
   @override
   def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.BaseExpression:
@@ -72,9 +127,109 @@ class LoopVarReplacer(cst.CSTTransformer):
         The replaced Integer node if the variable name matches `var_name`,
         otherwise the updated_node itself.
     """
-    if original_node.value == self.var_name:
+    if id(original_node) not in self._ignored_name_ids and original_node.value == self.var_name:
       return cst.Integer(str(self.value))
     return updated_node
+
+
+class _LoopControlHazardScanner(cst.CSTVisitor):
+  """Detect direct ``break``, ``continue``, or loop-variable reassignment inside a loop body."""
+
+  def __init__(self, loop_var: str) -> None:
+    """Initialize the hazard scanner.
+
+    Args:
+        loop_var: Loop target variable name.
+    """
+    self.loop_var = loop_var
+    self.has_hazard = False
+    self._nested_loop_depth = 0
+
+  @override
+  def visit_For(self, node: cst.For) -> bool | None:
+    """Enter a nested ``for`` loop scope.
+
+    Args:
+        node: Nested CST For node.
+
+    Returns:
+        ``True`` to traverse nested body for loop-variable mutation checks.
+    """
+    self._nested_loop_depth += 1
+    if isinstance(node.target, cst.Name) and node.target.value == self.loop_var:
+      self.has_hazard = True
+    return not self.has_hazard
+
+  @override
+  def leave_For(self, node: cst.For) -> None:
+    """Exit a nested ``for`` loop scope.
+
+    Args:
+        node: Nested CST For node.
+    """
+    self._nested_loop_depth -= 1
+
+  @override
+  def visit_While(self, node: cst.While) -> bool | None:
+    """Enter a nested ``while`` loop scope.
+
+    Args:
+        node: Nested CST While node.
+
+    Returns:
+        ``True`` to traverse nested body.
+    """
+    self._nested_loop_depth += 1
+    return not self.has_hazard
+
+  @override
+  def leave_While(self, node: cst.While) -> None:
+    """Exit a nested ``while`` loop scope.
+
+    Args:
+        node: Nested CST While node.
+    """
+    self._nested_loop_depth -= 1
+
+  @override
+  def visit_Break(self, node: cst.Break) -> None:
+    """Flag direct ``break`` statements targeting the unrolled loop.
+
+    Args:
+        node: CST Break node.
+    """
+    if self._nested_loop_depth == 0:
+      self.has_hazard = True
+
+  @override
+  def visit_Continue(self, node: cst.Continue) -> None:
+    """Flag direct ``continue`` statements targeting the unrolled loop.
+
+    Args:
+        node: CST Continue node.
+    """
+    if self._nested_loop_depth == 0:
+      self.has_hazard = True
+
+  @override
+  def visit_AssignTarget(self, node: cst.AssignTarget) -> None:
+    """Flag direct reassignment of ``loop_var``.
+
+    Args:
+        node: CST AssignTarget node.
+    """
+    if isinstance(node.target, cst.Name) and node.target.value == self.loop_var:
+      self.has_hazard = True
+
+  @override
+  def visit_AugAssign(self, node: cst.AugAssign) -> None:
+    """Flag augmented reassignment of ``loop_var``.
+
+    Args:
+        node: CST AugAssign node.
+    """
+    if isinstance(node.target, cst.Name) and node.target.value == self.loop_var:
+      self.has_hazard = True
 
 
 def _extract_static_range_limit(iter_node: cst.BaseExpression) -> int | None:
@@ -166,15 +321,31 @@ def unroll_static_loops(node: cst.For, ctx: HookContext) -> cst.For | cst.Flatte
   if limit is None or not isinstance(node.target, cst.Name) or not isinstance(node.body, cst.IndentedBlock):
     return node
 
-  loop_var = node.target.value
-  original_statements = node.body.body
-  header_comment = node.body.header.comment
   ctx_cand: HookContext | PartialProtocol = ctx
   on_device = (
     bool(ctx_cand._runtime_config.enable_on_device_execution)
     if isinstance(ctx_cand, _RuntimeConfigContextProtocol) and isinstance(ctx_cand._runtime_config, RuntimeConfig)
     else False
   )
+  from ml_switcheroo.semantics.manager import SemanticsManager
+
+  if (
+    not on_device
+    and isinstance(ctx_cand, HookContext)
+    and type(ctx_cand.semantics) is SemanticsManager
+    and bool(ctx_cand.semantics.framework_configs)
+    and not ctx_cand.plugin_traits.requires_functional_control_flow
+  ):
+    return node
+
+  loop_var = node.target.value
+  hazard_scanner = _LoopControlHazardScanner(loop_var)
+  node.body.visit(hazard_scanner)
+  if hazard_scanner.has_hazard:
+    return node
+
+  original_statements = node.body.body
+  header_comment = node.body.header.comment
 
   unrolled_stmts: list[cst.BaseStatement] = []
   for i in range(limit):

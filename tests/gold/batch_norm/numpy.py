@@ -7,7 +7,7 @@ import numpy.typing
 class BNModel:
   """Sentinel `BNModel` fixture class used in numpy tests."""
 
-  def __init__(self, num_features: int, momentum: float = 0.1):
+  def __init__(self, num_features: int, momentum: float = 0.1) -> None:
     """Initializes the BNModel instance.
 
     Args:

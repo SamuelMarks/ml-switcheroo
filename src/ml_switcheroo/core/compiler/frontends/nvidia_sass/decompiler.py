@@ -2,6 +2,7 @@
 
 Lifts unannotated hardware NVIDIA SASS assembly and decoded ELF64 `.cubin` kernels into
 high-level `LogicalGraph` representations by:
+
 1. Stripping `.headerflags`/`.section`/`.global` directives and SIMT thread-indexing prologues
    (`MOV R1, c[0x0][0x28]`, `S2R`/`S2UR` `SR_TID.*`, blockDim `IMAD`, bounds `ISETP.GE` + `@P0 EXIT`).
 2. Recovering `Input` nodes from Constant Bank 0 (`c[0x0][0x160+ / 0x210+ / 0x380+]`) parameter loads

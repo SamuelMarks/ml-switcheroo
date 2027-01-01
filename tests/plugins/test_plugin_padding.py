@@ -29,7 +29,11 @@ def test_padding_coverage() -> None:
   ctx.semantics = MagicMock()
   ctx.semantics.get_framework_config.return_value = {"plugin_traits": {}}
   assert _supports_numpy_padding(ctx) is False
-  ctx.semantics.get_framework_config.return_value = {"plugin_traits": type("Dummy", (), {})}
+
+  class _DummyPluginTraits:
+    """Stub class lacking `has_numpy_compatible_arrays` attribute."""
+
+  ctx.semantics.get_framework_config.return_value = {"plugin_traits": _DummyPluginTraits}
   assert _supports_numpy_padding(ctx) is False
   ctx.semantics.get_framework_config.return_value = {"plugin_traits": {"has_numpy_compatible_arrays": True}}
   ctx.lookup_api.return_value = None

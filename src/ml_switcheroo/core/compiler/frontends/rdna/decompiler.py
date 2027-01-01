@@ -2,6 +2,7 @@
 
 Lifts unannotated hardware AMD RDNA assembly and decoded AMDHSA Code Object v5 ELF64
 `.hsaco` binaries into high-level `LogicalGraph` representations by:
+
 1. Stripping AMDHSA directives, `.amdhsa_kernel` / `.amdgpu_metadata` blocks, Wave32
    thread-indexing prologues (`s_and_saveexec_b32` + `s_cbranch_execz`), and software
    wait/delay interlocks (`s_waitcnt`, `s_wait_*cnt`, `s_delay_alu`).

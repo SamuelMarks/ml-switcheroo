@@ -7,7 +7,7 @@ from flax import nnx
 class AttentionModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, embed_dim: int, num_heads: int, rngs: nnx.Rngs):
+  def __init__(self, embed_dim: int, num_heads: int, rngs: nnx.Rngs) -> None:
     """Initializes the AttentionModel instance.
 
     Args:

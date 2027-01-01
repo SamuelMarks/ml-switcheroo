@@ -7,7 +7,7 @@ import torch.nn as nn
 class FlattenModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, start_dim: int = 1):
+  def __init__(self, start_dim: int = 1) -> None:
     """Initializes the FlattenModel instance.
 
     Args:

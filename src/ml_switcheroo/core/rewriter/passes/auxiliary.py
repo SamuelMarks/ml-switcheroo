@@ -466,16 +466,19 @@ class AuxiliaryTransformer(cst.CSTTransformer):
     if not lookup:
       return updated_node
 
-    _, details = lookup
+    abs_id, details = lookup
     raw_variants = details.get("variants", {})
     if not isinstance(raw_variants, dict):
       return updated_node
     variants = raw_variants
 
-    if self.context.target_framework not in variants:
-      return updated_node
-
-    target_variant = variants[self.context.target_framework]
+    tgt_fw = self.context.target_framework
+    if tgt_fw in variants:
+      target_variant = variants[tgt_fw]
+    else:
+      target_variant = self.context.semantics.resolve_variant(abs_id, tgt_fw)
+      if target_variant is None:
+        return updated_node
 
     # Case: Removal
     if target_variant is None:

@@ -106,6 +106,19 @@ class ImportFixer(cst.CSTTransformer):
     return self.attribute_simplifier.rewrite_attribute(original_node, updated_node)
 
   @override
+  def visit_Import(self, node: cst.Import) -> bool | None:
+    """Skip child attribute simplification inside ``import`` module paths.
+
+    Args:
+        node: Import node being entered.
+
+    Returns:
+        ``False`` so ``leave_Attribute`` does not rewrite module paths inside ``import`` statements.
+    """
+    _ = node
+    return False
+
+  @override
   def leave_Import(self, original_node: cst.Import, updated_node: cst.Import) -> cst.Import | cst.RemovalSentinel:
     """Delegate ``cst.Import`` rewriting and pruning to ``import_rewriter``.
 
@@ -117,6 +130,19 @@ class ImportFixer(cst.CSTTransformer):
         Rewritten ``cst.Import`` or ``cst.RemoveFromParent()``.
     """
     return self.import_rewriter.rewrite_import(original_node, updated_node)
+
+  @override
+  def visit_ImportFrom(self, node: cst.ImportFrom) -> bool | None:
+    """Skip child attribute simplification inside ``from ... import`` module paths.
+
+    Args:
+        node: ImportFrom node being entered.
+
+    Returns:
+        ``False`` so ``leave_Attribute`` does not rewrite module paths inside ``from`` statements.
+    """
+    _ = node
+    return False
 
   @override
   def leave_ImportFrom(

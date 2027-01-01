@@ -51,8 +51,7 @@ class Qwen3VLPatchEmbed(tf.keras.layers.Layer):
         ...
 
 --- Backward ---
-import keras
-import keras.ops as ops
+import tensorflow as tf, keras.ops as ops
 import keras.layers as layers
 
 class Qwen3VLVisionConfig:

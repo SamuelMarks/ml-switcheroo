@@ -266,15 +266,24 @@ class NumpyAdapter:
       "div": "numpy.divide",
       "divide": "numpy.divide",
       "matmul": "numpy.matmul",
+      "dot": "numpy.dot",
       "sum": "numpy.sum",
       "mean": "numpy.mean",
       "exp": "numpy.exp",
       "log": "numpy.log",
       "sin": "numpy.sin",
       "cos": "numpy.cos",
+      "maximum": "numpy.maximum",
+      "minimum": "numpy.minimum",
+      "flatten_range": "numpy.reshape",
+      "flatten_full": "numpy.ravel",
     }
     for op_key, api_path in core_np_ops.items():
       defs.setdefault(op_key, StandardMap(api=api_path))
+    defs.setdefault("flatten", StandardMap(api="numpy.ravel", requires_plugin="flatten_range"))
+    defs.setdefault("Save", StandardMap(api="numpy.save", requires_plugin="io_handler"))
+    defs.setdefault("save", StandardMap(api="numpy.save", requires_plugin="io_handler"))
+    defs.setdefault("load", StandardMap(api="numpy.load", requires_plugin="io_handler"))
     defs.setdefault("relu", StandardMap(api="numpy.maximum", macro_template="np.maximum(0, {input})"))
     return defs
 

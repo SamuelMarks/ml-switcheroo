@@ -218,10 +218,24 @@ def test_emoji_entrypoint_and_pyproject_script_compliance(capsys: pytest.Capture
 
   repo_root = Path(__file__).resolve().parents[2]
   pyproject_data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
-  project_scripts = pyproject_data["project"]["scripts"]
+  project_tbl = pyproject_data["project"]
+  assert isinstance(project_tbl, dict)
+  project_scripts = project_tbl["scripts"]
+  assert isinstance(project_scripts, dict)
   valid_console_script_re = re.compile(r"^[A-Za-z0-9._-]+$")
   for script_name in project_scripts:
     assert valid_console_script_re.match(script_name), f"Non-compliant console_script name: {script_name!r}"
 
-  shared_scripts = pyproject_data["tool"]["hatch"]["build"]["targets"]["wheel"]["shared-scripts"]
+  tool_tbl = pyproject_data["tool"]
+  assert isinstance(tool_tbl, dict)
+  hatch_tbl = tool_tbl["hatch"]
+  assert isinstance(hatch_tbl, dict)
+  build_tbl = hatch_tbl["build"]
+  assert isinstance(build_tbl, dict)
+  targets_tbl = build_tbl["targets"]
+  assert isinstance(targets_tbl, dict)
+  wheel_tbl = targets_tbl["wheel"]
+  assert isinstance(wheel_tbl, dict)
+  shared_scripts = wheel_tbl["shared-scripts"]
+  assert isinstance(shared_scripts, dict)
   assert shared_scripts["src/ml_switcheroo/cli/emoji_entry.py"] == "🔄🦘"

@@ -849,7 +849,7 @@ _CACHED_PARSER = None
 class MlirParser:
   """Parse a stream of MLIR tokens into a Concrete Syntax Tree."""
 
-  def __init__(self, text: str):
+  def __init__(self, text: str) -> None:
     """Initialize the parser.
 
     Args:

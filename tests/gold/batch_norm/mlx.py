@@ -7,7 +7,7 @@ import mlx.nn as nn
 class BNModel:
   """Sentinel `BNModel` fixture class used in MLX tests."""
 
-  def __init__(self, num_features: int):
+  def __init__(self, num_features: int) -> None:
     """Initializes the BNModel instance.
 
     Args:

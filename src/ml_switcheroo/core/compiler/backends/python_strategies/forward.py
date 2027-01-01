@@ -86,6 +86,57 @@ _SHARDING_STYLE_EMITTERS: dict[str, typing.Callable[[str, PartitionSpec], str]] 
 }
 
 
+@typing.runtime_checkable
+class _FrameworkAliasesProtocol(typing.Protocol):
+  """Protocol for semantics objects providing ``get_framework_aliases``."""
+
+  def get_framework_aliases(self) -> dict[str, tuple[str, str]]:
+    """Return mapping of framework keys to ``(module_path, alias_name)`` tuples.
+
+    Returns:
+        Framework alias dictionary.
+    """
+    ...
+
+
+def _collapse_default_imported_alias(
+  func_api: str,
+  framework: str,
+  semantics: "SemanticsManager | None",
+  traits: "StructuralTraits",
+) -> str:
+  """Collapse ``func_api`` to its configured short alias when ``traits.default_imports`` binds that alias.
+
+  For example, converts ``jax.numpy.abs`` -> ``jnp.abs`` when ``import jax.numpy as jnp``
+  is in ``default_imports``, and ``mlx.core.abs`` -> ``mx.abs`` when ``import mlx.core as mx``
+  is in ``default_imports`` (avoiding unbound root ``NameError`` on ``mlx``).
+
+  Args:
+      func_api: Resolved dotted target API string.
+      framework: Target framework identifier.
+      semantics: Optional ``SemanticsManager`` providing alias metadata.
+      traits: Resolved ``StructuralTraits`` carrying ``default_imports``.
+
+  Returns:
+      Alias-collapsed API path string when bound by ``default_imports``, otherwise ``func_api``.
+  """
+  if not isinstance(semantics, _FrameworkAliasesProtocol) or "." not in func_api or not traits.default_imports:
+    return func_api
+  aliases = semantics.get_framework_aliases()
+  if framework not in aliases:
+    return func_api
+  mod_path, alias_name = aliases[framework]
+  if not mod_path or not alias_name or mod_path == alias_name:
+    return func_api
+  prefix = f"{mod_path}."
+  if not func_api.startswith(prefix):
+    return func_api
+  alias_bound = any(imp.endswith((f" as {alias_name}", f" import {alias_name}")) for imp in traits.default_imports)
+  if alias_bound:
+    return f"{alias_name}.{func_api[len(prefix) :]}"
+  return func_api
+
+
 def build_forward(
   nodes: list[LogicalNode],
   framework: str,
@@ -133,6 +184,7 @@ def build_forward(
       call_stmt = cst.ensure_type(cst.parse_statement(line), cst.SimpleStatementLine)
       stmts.append(apply_node_trivia_to_stmt(call_stmt, node, include_runtime_comment=True))
     else:
+      resolved_traits = _resolve_traits(framework, traits)
       func_api: str = op_type
       if semantics is not None:
         from ml_switcheroo.semantics.resolution import query_resolve_operation, query_variant
@@ -147,6 +199,7 @@ def build_forward(
             resolved_var = query_variant(semantics, abstract_id, framework)
             if resolved_var is not None and resolved_var.api is not None:
               func_api = resolved_var.api
+      func_api = _collapse_default_imported_alias(func_api, framework, semantics, resolved_traits)
 
       args_str = current_var
       filtered_attrs = (

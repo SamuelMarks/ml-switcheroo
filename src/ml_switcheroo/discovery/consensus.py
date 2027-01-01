@@ -37,7 +37,7 @@ class ConsensusEngine:
       vocabulary: Map of normalized token to original qualified paths.
   """
 
-  def __init__(self, frameworks: list[str]):
+  def __init__(self, frameworks: list[str]) -> None:
     """Initialize the engine with a list of framework names to scan.
 
     Args:

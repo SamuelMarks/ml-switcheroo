@@ -200,7 +200,7 @@ class IsaBinaryCodecFault:
 
   Attributes:
       dialect: Hardware ISA dialect identifier (e.g. `'nvidia_sass'`, `'rdna'`).
-      sm_arch: Target SM or GFX microarchitecture (e.g. `'sm_80'`..`'sm_100'`, `'gfx1030'`..`'gfx1200'`).
+      sm_arch: Target SM or GFX microarchitecture (e.g. ``'sm_80'`` .. ``'sm_100'``, ``'gfx1030'`` .. ``'gfx1200'``).
       stage: Pipeline stage (`'validation'`, `'scoreboard'`, `'waitcnt'`, `'delay_alu'`, `'vopd'`,
           `'encode_128'`, `'decode_128'`, `'encode_rdna'`, `'decode_rdna'`, `'msgpack_meta'`,
           `'cubin_elf'`, `'cubin_decode'`, `'hsaco_elf'`, `'hsaco_decode'`).

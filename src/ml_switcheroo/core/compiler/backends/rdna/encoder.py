@@ -2,10 +2,11 @@
 
 Encodes and decodes little-endian AMD RDNA2 (`gfx1030`), RDNA3/3.5 (`gfx1100`, `gfx1150`),
 and RDNA4 (`gfx1200`) machine code across all hardware instruction formats:
+
 - 32-bit / 64-bit (+ `0xff` literal) `SOP1`, `SOP2`, `SOPK`, `SOPC`, `SOPP`, `VOP1`, `VOP2`, `VOPC`
 - 64-bit `VOP_DPP` (`src0 = 0xfa` + DPP16 control word), `VOP3` / `VOP3SD` (`0xd4..0xd7`),
   `VOP3P` / `WMMA` (`0xcc`), `VOPD` (`0xc8..0xcb`), `SMEM` (`0xf4`), `DS` (`0xd8..0xdb`),
-  and `GLOBAL` (`0xdc` on `gfx1030`..`gfx1150`)
+  and `GLOBAL` (`0xdc` on ``gfx1030..gfx1150``)
 - 96-bit (12-byte) `VGLOBAL` (`0xee` on `gfx1200`)
 
 Every bitfield layout is verified byte-for-byte against `llvm-mc --show-encoding` and

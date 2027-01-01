@@ -6,7 +6,7 @@ import tensorflow as tf
 class MLP:
   """Test double `MLP` implementing `call` for tensorflow tests."""
 
-  def __init__(self, in_features: int, hidden_features: int, out_features: int):
+  def __init__(self, in_features: int, hidden_features: int, out_features: int) -> None:
     """Initializes the MLP instance.
 
     Args:

@@ -400,6 +400,9 @@ class SemanticsManager:
       traits = self.get_framework_traits(current)
       if traits.alias is not None and traits.alias.module:
         ecosystem.add(traits.alias.module.split(".")[0])
+      for src_path, (owner_fw, _) in self._source_registry.items():
+        if owner_fw == current:
+          ecosystem.add(src_path.split(".")[0])
 
       current = self._resolve_inheritance(current)
       if current:

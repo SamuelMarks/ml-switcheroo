@@ -7,7 +7,7 @@ import numpy.typing
 class MaxPoolModel:
   """Sentinel `MaxPoolModel` fixture class used in numpy tests."""
 
-  def __init__(self, kernel_size: int = 2, stride: int = 2):
+  def __init__(self, kernel_size: int = 2, stride: int = 2) -> None:
     """Initializes the MaxPoolModel instance.
 
     Args:

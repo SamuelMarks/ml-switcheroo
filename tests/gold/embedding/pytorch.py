@@ -7,7 +7,7 @@ import torch.nn as nn
 class EmbeddingModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, num_embeddings: int, embedding_dim: int):
+  def __init__(self, num_embeddings: int, embedding_dim: int) -> None:
     """Initializes the EmbeddingModel instance.
 
     Args:

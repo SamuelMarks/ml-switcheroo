@@ -7,7 +7,7 @@ from flax import nnx
 class ConvModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3, rngs: nnx.Rngs | None = None):
+  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3, rngs: nnx.Rngs | None = None) -> None:
     """Initializes the ConvModel instance.
 
     Args:

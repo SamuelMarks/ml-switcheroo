@@ -1,36 +1,23 @@
 --- Forward ---
-import numpy as np
-from flax import nnx
+import keras
+import keras.layers as layers
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
-# <SWITCHEROO_FAILED_TO_TRANS>
-# Reason: Target framework 'numpy' does not support Neural Network classes.
-# Hint: Pure 'numpy' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed:
+class Qwen3VLPatchEmbed(keras.Layer):
     '''3D Convolutional patch embedding for vision input using nnx.Conv.'''
-    def __init__(self, config: Qwen3VLVisionConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: Qwen3VLVisionConfig):
+        super().__init__()
         self.config = config
         kernel = (config.temporal_patch_size, config.patch_size, config.patch_size)
-        # <SWITCHEROO_FAILED_TO_TRANS>
-        # Reason: Cannot map neural network abstraction 'flax.nnx.Conv' directly to pure math backend 'numpy'. Use a framework like Flax or Keras.
-        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'numpy' functions instead of stateful 'flax.nnx.Conv'.
-        self.proj = nnx.Conv(
-            in_features=config.in_channels,
-            out_features=config.hidden_size,
-            kernel_size=kernel,
-            strides=kernel,
-            padding="VALID",
-            use_bias=True,
-            rngs=rngs)
-        # </SWITCHEROO_FAILED_TO_TRANS>
-        ...
+        self.proj = layers.Conv2D(
+            filters=config.hidden_size, kernel_size=kernel, strides=kernel, padding="VALID", use_bias=True)
 
-    def __call__(self, hidden_states: np.ndarray) -> np.ndarray:
+    def call(self, hidden_states: keras.KerasTensor) -> keras.KerasTensor:
         cfg = self.config
         seq_len = hidden_states.shape[0]
 
@@ -40,34 +27,24 @@ class Qwen3VLPatchEmbed:
         hidden_states = hidden_states.transpose(0, 2, 3, 4, 1)
 
         return self.proj(hidden_states).reshape(seq_len, cfg.hidden_size)
-# </SWITCHEROO_FAILED_TO_TRANS>
-...
 
 --- Backward ---
-import jax.numpy as jnp
-from flax import nnx
+import jax
+import flax.nnx as nnx
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
-# <SWITCHEROO_FAILED_TO_TRANS>
-# Reason: Target framework 'numpy' does not support Neural Network classes.
-# Hint: Pure 'numpy' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed:
+class Qwen3VLPatchEmbed(nnx.Module):
     '''3D Convolutional patch embedding for vision input using nnx.Conv.'''
-    def __init__(self, config: Qwen3VLVisionConfig, *, rngs: nnx.Rngs):
+    def __init__(self, rngs: nnx.Rngs, config: Qwen3VLVisionConfig):
         self.config = config
         kernel = (config.temporal_patch_size, config.patch_size, config.patch_size)
-        # <SWITCHEROO_FAILED_TO_TRANS>
-        # Reason: Cannot map neural network abstraction 'flax.nnx.Conv' directly to pure math backend 'numpy'. Use a framework like Flax or Keras.
-        # Hint: Pass explicit weight/bias arrays or PyTree parameters to pure 'numpy' functions instead of stateful 'flax.nnx.Conv'.
         self.proj = nnx.Conv(
-            kernel_size=kernel, in_features=config.in_channels, out_features=config.hidden_size, strides=kernel, padding="VALID", use_bias=True, rngs=rngs)
-        # </SWITCHEROO_FAILED_TO_TRANS>
-        ...
+            out_features=config.hidden_size, kernel_size=kernel, strides=kernel, padding="VALID", use_bias=True, rngs=rngs)
 
     def __call__(self, hidden_states: jax.Array) -> jax.Array:
         cfg = self.config
@@ -79,5 +56,3 @@ class Qwen3VLPatchEmbed:
         hidden_states = hidden_states.transpose(0, 2, 3, 4, 1)
 
         return self.proj(hidden_states).reshape(seq_len, cfg.hidden_size)
-# </SWITCHEROO_FAILED_TO_TRANS>
-...

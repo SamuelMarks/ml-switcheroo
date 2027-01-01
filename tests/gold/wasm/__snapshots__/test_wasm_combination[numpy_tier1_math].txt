@@ -1,5 +1,4 @@
 --- Forward ---
-import keras
 import keras.ops as ops
 
 def linear_algebra_ops(a, b):
@@ -15,7 +14,6 @@ def linear_algebra_ops(a, b):
     return dot, norm
 
 --- Backward ---
-import numpy
 import numpy as np
 
 def linear_algebra_ops(a, b):

@@ -7,7 +7,7 @@ from flax import nnx
 class LayerNormModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, normalized_shape: int, rngs: nnx.Rngs):
+  def __init__(self, normalized_shape: int, rngs: nnx.Rngs) -> None:
     """Initializes the LayerNormModel instance.
 
     Args:

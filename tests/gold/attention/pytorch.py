@@ -7,7 +7,7 @@ import torch.nn as nn
 class AttentionModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, embed_dim: int, num_heads: int):
+  def __init__(self, embed_dim: int, num_heads: int) -> None:
     """Initializes the AttentionModel instance.
 
     Args:

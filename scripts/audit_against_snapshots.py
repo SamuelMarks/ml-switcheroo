@@ -95,7 +95,7 @@ def main() -> int:
 
   explicit_dirs = [Path(p) for p in args.snapshots_dir]
   snapshot_dirs = _resolve_snapshot_search_dirs(explicit_dirs or None)
-  snapshots = load_snapshots_multi(snapshot_dirs)
+  snapshots = load_snapshots_multi(explicit_dirs or None)
 
   grounding_engine: GroundingEngine | None = None
   try:

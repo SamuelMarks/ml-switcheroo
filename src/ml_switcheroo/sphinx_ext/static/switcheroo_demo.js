@@ -832,8 +832,8 @@ function swapContext() {
     syncFlavourDropdown("tgt");
     updateRenderTabVisibility();
 
-    if (tfVisibleVal && sf) setSelectValue(sf, tfVisibleVal);
-    if (sfVisibleVal && tf) setSelectValue(tf, sfVisibleVal);
+    if (tfVisibleVal !== null && sf) setSelectValue(sf, tfVisibleVal);
+    if (sfVisibleVal !== null && tf) setSelectValue(tf, sfVisibleVal);
 
     if (srcEditor && tgtEditor) {
         const tgtCode = tgtEditor.getValue();

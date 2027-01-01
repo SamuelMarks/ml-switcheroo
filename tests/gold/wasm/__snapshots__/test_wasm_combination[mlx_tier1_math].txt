@@ -134,7 +134,7 @@ class GeneratedNet(mlx.nn.Module):
         super().__init__()
 
     def __call__(self, x):
-        x = mlx.core.abs(x)
-        x = mlx.core.add(x, a, y)
-        x = mlx.core.mean(x, b, axis=0)
+        x = mx.abs(x)
+        x = mx.add(x, a, y)
+        x = mx.mean(x, b, axis=0)
         return x

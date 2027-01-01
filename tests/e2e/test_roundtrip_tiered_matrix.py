@@ -19,8 +19,8 @@ _PYTHON_FRAMEWORKS: set[str] = {"torch", "jax", "flax_nnx", "keras", "tensorflow
 
 _TARGET_IDIOM_MARKERS: dict[str, tuple[str, ...]] = {
   "torch": ("torch", "nn."),
-  "jax": ("jnp.", "jax", "SWITCHEROO_FAILED_TO_TRANS"),
-  "flax_nnx": ("nnx", "jnp.", "jax", "optax", "SWITCHEROO_FAILED_TO_TRANS"),
+  "jax": ("jnp.", "jax", "optax", "orbax", "SWITCHEROO_FAILED_TO_TRANS"),
+  "flax_nnx": ("nnx", "jnp.", "jax", "optax", "orbax", "SWITCHEROO_FAILED_TO_TRANS"),
   "keras": ("keras", "ops.", "layers.", "import numpy as np"),
   "tensorflow": ("tf.", "tensorflow", "keras", "layers"),
   "mlx": ("mx.", "mlx", "nn.", "SWITCHEROO_FAILED_TO_TRANS"),

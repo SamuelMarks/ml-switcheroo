@@ -718,6 +718,20 @@ def test_companion_scripts_and_defensive_auditor_branches(tmp_path: Path, monkey
   ):
     assert sib_snap.resolve() in snap_loader._resolve_snapshot_search_dirs(None)
 
+  (sib_snap / "torch_v1.0.0.json").write_text(json.dumps({"functions": {"torch.from_sib": {}}}), encoding="utf-8")
+  (sib_snap / "tensorflow_v2.22.0.json").write_text(json.dumps({"functions": {"tf.add": {}}}), encoding="utf-8")
+  primary_dir = tmp_path / "primary_wheel_snaps"
+  primary_dir.mkdir()
+  (primary_dir / "torch_v2.0.0.json").write_text(json.dumps({"functions": {"torch.from_wheel": {}}}), encoding="utf-8")
+  with (
+    patch.object(snap_loader, "_resolve_snapshot_search_dirs", return_value=[primary_dir]),
+    patch.object(snap_loader, "__file__", str(fake_loader)),
+  ):
+    merged_default = load_snapshots_multi(None)
+    assert "torch.from_wheel" in merged_default["torch"]
+    assert "torch.from_sib" not in merged_default["torch"]
+    assert "tf.add" in merged_default["tensorflow"]
+
   assert isinstance(compute_snapshot_checksums(None), dict)
   cs_dir = tmp_path / "cs_dir"
   cs_dir.mkdir()

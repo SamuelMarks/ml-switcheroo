@@ -58,10 +58,12 @@ Args:
     alpha (int): First factor mentioning delta in prose.
         Continuation line for alpha.
     beta: Second factor.
+    empty_desc:
     stale_param: No longer in signature.
 """
   assert is_arg_documented(doc, "alpha") is True
   assert is_arg_documented(doc, "_beta") is True
+  assert is_arg_documented(doc, "empty_desc") is False
   assert is_arg_documented(doc, "gamma") is False
   assert is_arg_documented(doc, "delta") is False
   assert is_arg_documented(doc, "___") is False
@@ -73,7 +75,7 @@ Args:
   empty_args_doc = chr(10).join(["Summary.", "", "Args:", "   ", "Returns:", "    int: Value."])
   assert find_stale_args(empty_args_doc, []) == []
 
-  assert find_stale_args(doc, ["alpha", "_beta"]) == ["stale_param"]
+  assert find_stale_args(doc, ["alpha", "_beta", "empty_desc"]) == ["stale_param"]
 
 
 def test_generator_and_uncaught_raise_detection() -> None:
@@ -158,6 +160,18 @@ def test_has_non_none_return_branches() -> None:
   fn_int = ast.parse("def f() -> int: return 1").body[0]
   assert isinstance(fn_int, ast.FunctionDef)
   assert has_non_none_return(fn_int) is True
+
+  fn_never = ast.parse("def f() -> Never: raise RuntimeError('x')").body[0]
+  assert isinstance(fn_never, ast.FunctionDef)
+  assert has_non_none_return(fn_never) is False
+
+  fn_attr_never = ast.parse("def f() -> te.NoReturn: raise RuntimeError('x')").body[0]
+  assert isinstance(fn_attr_never, ast.FunctionDef)
+  assert has_non_none_return(fn_attr_never) is False
+
+  fn_attr_val = ast.parse("def f() -> te.LiteralString: return 'ok'").body[0]
+  assert isinstance(fn_attr_val, ast.FunctionDef)
+  assert has_non_none_return(fn_attr_val) is True
 
 
 def test_check_file_clean_and_violations(tmp_path: Path) -> None:

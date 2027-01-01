@@ -1,20 +1,19 @@
 --- Forward ---
-from praxis import layers
+import keras
+import keras.layers as layers
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
-# <SWITCHEROO_FAILED_TO_TRANS>
-# Reason: Target framework 'numpy' does not support Neural Network classes.
-# Hint: Pure 'numpy' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed:
+class Qwen3VLPatchEmbed(keras.Layer):
     '''3D Convolutional patch embedding for vision input.'''
     config: Qwen3VLVisionConfig = Qwen3VLVisionConfig()
 
-    def setup(self):
+    def __init__(self):
+        super().__init__()
         cfg = self.config
         kernel = (cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size)
         self.create_child('proj', layers.Conv3D(
@@ -25,30 +24,29 @@ class Qwen3VLPatchEmbed:
             padding="VALID"
         ))
 
-    def __call__(self, hidden_states):
+    def call(self, hidden_states):
         return self.proj(hidden_states)
-# </SWITCHEROO_FAILED_TO_TRANS>
-...
 
 --- Backward ---
-from praxis import layers
+import praxis.base_layer as base_layer
+import keras.layers as layers
 
 class Qwen3VLVisionConfig:
     in_channels: int = 3
     hidden_size: int = 1280
     temporal_patch_size: int = 2
     patch_size: int = 14
-# <SWITCHEROO_FAILED_TO_TRANS>
-# Reason: Target framework 'numpy' does not support Neural Network classes.
-# Hint: Pure 'numpy' has no stateful Module class hierarchy; refactor layer attributes into explicit parameter arrays/PyTrees passed to pure functions.
 
-class Qwen3VLPatchEmbed:
+class Qwen3VLPatchEmbed(base_layer.BaseLayer):
     '''3D Convolutional patch embedding for vision input.'''
     config: Qwen3VLVisionConfig = Qwen3VLVisionConfig()
 
     def setup(self):
         cfg = self.config
         kernel = (cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size)
+        # <SWITCHEROO_FAILED_TO_TRANS>
+        # Reason: No mapping available for 'keras.layers.Conv3D' -> 'paxml'
+        # Hint: Replace 'keras.layers.Conv3D' with an explicit 'paxml' implementation.
         self.create_child('proj', layers.Conv3D(
             input_dims=cfg.in_channels,
             filter_dims=cfg.hidden_size,
@@ -56,8 +54,8 @@ class Qwen3VLPatchEmbed:
             filter_stride=kernel,
             padding="VALID"
         ))
+        # </SWITCHEROO_FAILED_TO_TRANS>
+        ...
 
     def __call__(self, hidden_states):
         return self.proj(hidden_states)
-# </SWITCHEROO_FAILED_TO_TRANS>
-...

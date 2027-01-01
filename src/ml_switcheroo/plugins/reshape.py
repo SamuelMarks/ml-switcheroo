@@ -15,7 +15,25 @@ Plugin Logic:
 import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
-from ml_switcheroo.plugins.utils import create_dotted_name
+from ml_switcheroo.plugins.utils import create_dotted_name, is_framework_module_node
+
+
+def _is_signed_int_cst(expr: cst.BaseExpression) -> bool:
+  """Return whether ``expr`` is an integer literal or unary ``-`` integer literal.
+
+  Args:
+      expr: Candidate CST expression node.
+
+  Returns:
+      ``True`` if ``expr`` represents a signed integer literal.
+  """
+  if isinstance(expr, cst.Integer):
+    return True
+  return (
+    isinstance(expr, cst.UnaryOperation)
+    and isinstance(expr.operator, cst.Minus)
+    and isinstance(expr.expression, cst.Integer)
+  )
 
 
 def _create_dotted_name(name_str: str) -> cst.BaseExpression:
@@ -60,32 +78,41 @@ def transform_view_semantics(node: cst.Call, ctx: HookContext) -> cst.Call:
     return node
 
   # 1. Normalize Arguments (Pack Varargs -> Tuple)
-  input_tensor = None
-  orig_args = []
+  input_tensor: cst.BaseExpression
+  orig_args: list[cst.Arg]
+  is_method_call = isinstance(node.func, cst.Attribute) and not is_framework_module_node(node.func.value, ctx)
 
-  if isinstance(node.func, cst.Attribute):
+  if is_method_call and isinstance(node.func, cst.Attribute):
     # Method call x.view(...)
     input_tensor = node.func.value
     orig_args = list(node.args)
   else:
-    # Function call view(x, ...)
+    # Function call view(x, ...) or torch.reshape(x, ...)
     if not node.args:
       return node
     input_tensor = node.args[0].value
     orig_args = list(node.args[1:])
 
-  # Check if args need packing (multiple args or single int arg)
+  # Check if args need packing (multiple args or single int arg, including -1)
   needs_tuple = False
   if len(orig_args) > 1:
     needs_tuple = True
   elif len(orig_args) == 1:
     val = orig_args[0].value
-    if isinstance(val, cst.Integer):
+    if _is_signed_int_cst(val):
       needs_tuple = True
 
   if needs_tuple:
     # Pack
-    elements = [cst.Element(value=arg.value) for arg in orig_args]
+    elements = [
+      cst.Element(
+        value=arg.value,
+        comma=(
+          cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")) if idx < len(orig_args) - 1 else cst.MaybeSentinel.DEFAULT
+        ),
+      )
+      for idx, arg in enumerate(orig_args)
+    ]
     shape_arg_val = cst.Tuple(elements=elements)
     new_args = [
       cst.Arg(value=input_tensor, comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" "))),
@@ -94,7 +121,7 @@ def transform_view_semantics(node: cst.Call, ctx: HookContext) -> cst.Call:
   else:
     # Args are already likely a tuple or singular var.
     # Just ensure input tensor is first arg if converting method->func
-    if isinstance(node.func, cst.Attribute):
+    if is_method_call:
       # method x.view(shape) -> func(x, shape)
       new_args = [cst.Arg(value=input_tensor, comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")))]
       if orig_args:

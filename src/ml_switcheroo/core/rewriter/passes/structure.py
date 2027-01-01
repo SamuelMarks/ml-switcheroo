@@ -89,6 +89,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     self.context = context
     self._attribute_depth = 0
     self._cached_target_traits: StructuralTraits | None = None
+    self._cached_source_traits: StructuralTraits | None = None
     self._known_module_bases: set[str] | None = None
 
   @property
@@ -110,6 +111,23 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     self.context._lexical_env_stack[-1] = dataclasses.replace(self.context.lexical_env, in_annotation=value)
 
   # --- Properties & Helpers ---
+
+  @property
+  def source_traits(self) -> StructuralTraits:
+    """Lazily load structural traits for the source framework.
+
+    Returns:
+        The structural traits of the source framework configuration, or default traits
+        if not specified.
+    """
+    if self._cached_source_traits:
+      return self._cached_source_traits
+
+    from ml_switcheroo.semantics.resolution import query_framework_traits
+
+    fw_traits = query_framework_traits(self.context.semantics, self.context.source_framework)
+    self._cached_source_traits = fw_traits.traits if fw_traits.traits is not None else StructuralTraits()
+    return self._cached_source_traits
 
   @property
   def target_traits(self) -> StructuralTraits:
@@ -322,6 +340,17 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
       if resolved_tensor_type:
         return {"api": resolved_tensor_type}
 
+    if "." in name and self._is_framework_base(name):
+      tgt_adapter = get_adapter(self.context.target_framework)
+      adapter_base = (
+        tgt_adapter.structural_traits.module_base or tgt_adapter.structural_traits.fallback_module_base
+        if isinstance(tgt_adapter, StructuralTraitsBearing)
+        else None
+      )
+      resolved_base = self.target_traits.module_base or self.target_traits.fallback_module_base or adapter_base
+      if resolved_base:
+        return {"api": resolved_base}
+
     lookup = self.context.semantics.get_definition(name)
     if not lookup:
       return None
@@ -395,6 +424,32 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     _ = node
     self.context.push_lexical_env(lambda env: dataclasses.replace(env, in_annotation=True))
     return True
+
+  @override
+  @override
+  def leave_Param(self, original_node: cst.Param, updated_node: cst.Param) -> cst.Param:
+    """Strip unmapped framework ``Module`` parameter annotations when targeting stateless math backends.
+
+    Args:
+        original_node: Original ``cst.Param`` node.
+        updated_node: Transformed ``cst.Param`` node.
+
+    Returns:
+        ``cst.Param`` with unmapped framework ``Module`` annotation removed on stateless targets.
+    """
+    if original_node.annotation is not None:
+      ann_name = self._get_qualified_name(original_node.annotation.annotation)
+      if ann_name and "." in ann_name and self._is_framework_base(ann_name):
+        tgt_adapter = get_adapter(self.context.target_framework)
+        adapter_base = (
+          tgt_adapter.structural_traits.module_base or tgt_adapter.structural_traits.fallback_module_base
+          if isinstance(tgt_adapter, StructuralTraitsBearing)
+          else None
+        )
+        resolved_base = self.target_traits.module_base or self.target_traits.fallback_module_base or adapter_base
+        if resolved_base is None:
+          return updated_node.with_changes(annotation=None)
+    return updated_node
 
   @override
   def leave_Annotation(self, original_node: cst.Annotation, updated_node: cst.Annotation) -> cst.Annotation:
@@ -545,7 +600,7 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     if not is_module:
       for base in node.bases:
         raw_name = self._cst_to_string(base.value)
-        if raw_name and self._is_framework_base(raw_name):
+        if raw_name and ("." in raw_name or raw_name not in self.context.alias_map) and self._is_framework_base(raw_name):
           is_module = True
           break
 
@@ -642,12 +697,12 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     """
     self.context.scope_stack.append(set())
 
-    existing_args = set()
-    for param in node.params.params:
-      if isinstance(param.name, cst.Name):
-        existing_args.add(param.name.value)
+    existing_args = {
+      param.name.value for param in (*node.params.posonly_params, *node.params.params, *node.params.kwonly_params)
+    }
 
-    is_init = node.name.value == "__init__"
+    src_init_name = self.source_traits.init_method_name or "__init__"
+    is_init = node.name.value in ("__init__", src_init_name)
     sig_ctx = SignatureContext(
       existing_args=existing_args,
       is_init=is_init,
@@ -683,8 +738,9 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
     target_fwd = traits.forward_method
     if target_fwd and curr_name in self._get_source_inference_methods() and curr_name != target_fwd:
       updated_node = updated_node.with_changes(name=cst.Name(target_fwd))
-    if sig_ctx.is_init and traits.init_method_name and traits.init_method_name != "__init__":
-      updated_node = updated_node.with_changes(name=cst.Name(traits.init_method_name))
+    target_init = traits.init_method_name or "__init__"
+    if sig_ctx.is_init and curr_name != target_init:
+      updated_node = updated_node.with_changes(name=cst.Name(target_init))
     return updated_node
 
   @staticmethod
@@ -699,7 +755,10 @@ class StructuralTransformer(cst.CSTTransformer, StructuralTransformerHelpersMixi
         Updated ``cst.FunctionDef`` with ``param_name``'s annotation removed.
     """
     new_params = [p.with_changes(annotation=None) if p.name.value == param_name else p for p in func_node.params.params]
-    return func_node.with_changes(params=func_node.params.with_changes(params=new_params))
+    new_kwonly = [
+      p.with_changes(annotation=None) if p.name.value == param_name else p for p in func_node.params.kwonly_params
+    ]
+    return func_node.with_changes(params=func_node.params.with_changes(params=new_params, kwonly_params=new_kwonly))
 
   def _reconcile_init_magic_and_super(
     self,

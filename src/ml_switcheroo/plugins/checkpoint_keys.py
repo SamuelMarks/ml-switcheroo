@@ -45,17 +45,17 @@ class KeyMapper:
     if "bn" in name or "norm" in name:
       name = name.replace("kernel", "scale")
 
-      # 2. Separators: layer.0 -> layer_0
-      parts = name.split(".")
-      new_parts = []
-      for i, p in enumerate(parts):
-        if p.isdigit() and i > 0:
-          # Merge with previous: layer.0 -> layer_0
-          prev = new_parts.pop()
-          new_parts.append(f"{prev}_{p}")
-        else:
-          new_parts.append(p)
-      return ".".join(new_parts)
+    # 2. Separators: layer.0 -> layer_0
+    parts = name.split(".")
+    new_parts = []
+    for i, p in enumerate(parts):
+      if p.isdigit() and i > 0:
+        # Merge with previous: layer.0 -> layer_0
+        prev = new_parts.pop()
+        new_parts.append(f"{prev}_{p}")
+      else:
+        new_parts.append(p)
+    return ".".join(new_parts)
 
   @staticmethod
   def map_value(key, val):

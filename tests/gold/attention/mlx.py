@@ -7,7 +7,7 @@ import mlx.nn as nn
 class AttentionModel:
   """Sentinel `AttentionModel` fixture class used in MLX tests."""
 
-  def __init__(self, embed_dim: int, num_heads: int):
+  def __init__(self, embed_dim: int, num_heads: int) -> None:
     """Initializes the AttentionModel instance.
 
     Args:

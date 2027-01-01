@@ -157,8 +157,8 @@ class Qwen3VLPatchEmbed(mlx.nn.Module):
 
     def __call__(self, hidden_states):
         hidden_states = config(hidden_states)
-        hidden_states = mlx.core.reshape(hidden_states, [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size])
-        hidden_states = mlx.core.transpose(hidden_states, (0, 2, 3, 4, 1))
+        hidden_states = mx.reshape(hidden_states, [seq_len, cfg.in_channels, cfg.temporal_patch_size, cfg.patch_size, cfg.patch_size])
+        hidden_states = mx.transpose(hidden_states, (0, 2, 3, 4, 1))
         hidden_states = self.proj(hidden_states)
-        hidden_states = mlx.core.reshape(hidden_states, out, [seq_len, cfg.hidden_size])
+        hidden_states = mx.reshape(hidden_states, out, [seq_len, cfg.hidden_size])
         return hidden_states

@@ -7,7 +7,7 @@ import mlx.nn as nn
 class ResidualBlock:
   """Sentinel `ResidualBlock` fixture class used in MLX tests."""
 
-  def __init__(self, channels: mx.array):
+  def __init__(self, channels: mx.array) -> None:
     """Initializes the ResidualBlock instance.
 
     Args:

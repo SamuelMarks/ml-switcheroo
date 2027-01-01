@@ -1,6 +1,7 @@
 """Tier-3 AMD RDNA Compiler Backend (`gfx1030`, `gfx1100`, `gfx1150`, `gfx1200`).
 
 Orchestrates the end-to-end AMDHSA Code Object v5 hardware compilation pipeline:
+
 1. `s[0:1]` kernarg segment ABI planning and Wave32 `s_and_saveexec_b32` bounds prologue.
 2. Scalar `s_load_*` + SGPR-base `global_load_*` / 64-bit `v[2m:2m+1]` input pointer marshaling.
 3. Hardware-legal VALU, Wave32 DPP butterfly reduction, 64-bit carry convolution, and WMMA v1/v2 synthesis.
@@ -90,7 +91,7 @@ class RdnaBackend(CompilerBackend):
 
   Attributes:
       target_arch: Target GFX microarchitecture (`'gfx1030'`, `'gfx1100'`, `'gfx1150'`, `'gfx1200'`).
-      apply_vopd: Whether Wave32 VOPD dual-issue packing (`v_dual_* :: v_dual_*`) is enabled on `gfx1100`+.
+      apply_vopd: Whether Wave32 VOPD dual-issue packing (`v_dual_* :: v_dual_*`) is enabled on ``gfx1100+``.
       kernel_name: Default AMDHSA kernel symbol name (default `'switcheroo_kernel'`).
       synthesizer: Middle-end `RdnaSynthesizer`.
       emitter: Textual `RdnaEmitter`.
@@ -109,7 +110,7 @@ class RdnaBackend(CompilerBackend):
     Args:
         semantics: Optional `SemanticsManager` instance (lazily constructed when `None`).
         target_arch: Target AMD RDNA GFX architecture (`'gfx1030'`, `'gfx1100'`, `'gfx1150'`, `'gfx1200'`).
-        apply_vopd: Whether to enable Wave32 VOPD dual-issue packing on `gfx1100`+.
+        apply_vopd: Whether to enable Wave32 VOPD dual-issue packing on ``gfx1100+``.
         kernel_name: Default ELF/AMDHSA kernel symbol name (`'switcheroo_kernel'`).
     """
     if semantics is None:

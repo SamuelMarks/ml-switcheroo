@@ -7,7 +7,7 @@ import torch.nn as nn
 class TransformerBlock(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, embed_dim: int, num_heads: int, ff_dim: int, dropout: float = 0.1):
+  def __init__(self, embed_dim: int, num_heads: int, ff_dim: int, dropout: float = 0.1) -> None:
     """Initializes the TransformerBlock instance.
 
     Args:

@@ -7,7 +7,7 @@ import mlx.nn as nn
 class DropoutModel:
   """Sentinel `DropoutModel` fixture class used in MLX tests."""
 
-  def __init__(self, p: float = 0.5):
+  def __init__(self, p: float = 0.5) -> None:
     """Initializes the DropoutModel instance.
 
     Args:

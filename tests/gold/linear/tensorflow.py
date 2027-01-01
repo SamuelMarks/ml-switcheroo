@@ -6,7 +6,7 @@ import tensorflow as tf
 class Model:
   """Test double `Model` implementing `call` for tensorflow tests."""
 
-  def __init__(self, in_features: int, out_features: int):
+  def __init__(self, in_features: int, out_features: int) -> None:
     """Initializes the Model instance.
 
     Args:

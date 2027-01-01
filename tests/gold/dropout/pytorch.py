@@ -7,7 +7,7 @@ import torch.nn as nn
 class DropoutModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, p: float = 0.5):
+  def __init__(self, p: float = 0.5) -> None:
     """Initializes the DropoutModel instance.
 
     Args:

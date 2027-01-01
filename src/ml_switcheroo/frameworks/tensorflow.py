@@ -284,12 +284,20 @@ class TensorFlowAdapter:
     defs.setdefault("mul", StandardMap(api="tf.multiply"))
     defs.setdefault("div", StandardMap(api="tf.divide"))
     defs.setdefault("matmul", StandardMap(api="tf.linalg.matmul"))
+    defs.setdefault("dot", StandardMap(api="tf.linalg.matmul"))
+    defs.setdefault("Save", StandardMap(api="", requires_plugin="io_handler"))
+    defs.setdefault("save", StandardMap(api="", requires_plugin="io_handler"))
+    defs.setdefault("load", StandardMap(api="", requires_plugin="io_handler"))
     defs.setdefault("mean", StandardMap(api="tf.reduce_mean", args={"dim": "axis", "keepdim": "keepdims"}))
     defs.setdefault("sum", StandardMap(api="tf.reduce_sum", args={"dim": "axis", "keepdim": "keepdims"}))
     defs.setdefault("zeros", StandardMap(api="tf.zeros"))
     defs.setdefault("ones", StandardMap(api="tf.ones"))
     defs.setdefault("relu", StandardMap(api="tf.nn.relu"))
     defs.setdefault("matmul", StandardMap(api="tf.linalg.matmul"))
+    defs.setdefault("dot", StandardMap(api="tf.linalg.matmul"))
+    defs.setdefault("Save", StandardMap(api="", requires_plugin="io_handler"))
+    defs.setdefault("save", StandardMap(api="", requires_plugin="io_handler"))
+    defs.setdefault("load", StandardMap(api="", requires_plugin="io_handler"))
     if "Conv2d" not in defs:
       defs["Conv2d"] = StandardMap(
         api="tf.keras.layers.Conv2D",

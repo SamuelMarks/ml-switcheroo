@@ -3,12 +3,13 @@
 Because AMD RDNA GPUs (`gfx1030`, `gfx1100`, `gfx1150`, `gfx1200`) have no hardware memory
 dependency scoreboard, this module statically solves software wait counters and ALU hazard
 interlocks over a `ControlFlowGraph`:
+
 1. Strips pre-existing placeholder `s_waitcnt` / `s_wait_*cnt` / `s_delay_alu` instructions.
 2. Propagates in-flight `(RdnaCounterKind, reg_name)` queue bindings across branches and loop
    back-edges via `solve_forward_dataflow` (`BoundedLattice` may-analysis), tracking intra-block
    FIFO depths to emit minimal `s_waitcnt vmcnt(v) lgkmcnt(l)` (`gfx1030`-`gfx1150`) or split
    `s_wait_loadcnt` / `s_wait_kmcnt` / `s_wait_dscnt` / `s_wait_storecnt` (`gfx1200`) waits.
-3. Inserts `s_delay_alu instid0(VALU_DEP_1)` / `instid0(TRANS32_DEP_1)` (`gfx1100`+) and
+3. Inserts `s_delay_alu instid0(VALU_DEP_1)` / `instid0(TRANS32_DEP_1)` (``gfx1100+``) and
    `s_waitcnt_depctr 0xffe3` hazard guards.
 4. Optionally packs independent Wave32 VALU pairs into `RdnaDualInstruction` (`v_dual_* :: v_dual_*`).
 5. Proves zero unawaited RAW/WAW queue hazards or VOPD conflicts via `verify_rdna_schedule_hazard_free`.
@@ -525,7 +526,7 @@ def _insert_alu_delays_and_depctr(
   nodes: typing.Sequence[RdnaNode],
   profile: GfxArchProfileSpec,
 ) -> list[RdnaNode]:
-  """Insert `s_delay_alu` (`gfx1100`+) and `s_waitcnt_depctr` VALU->SALU/SGPR hazard guards.
+  """Insert `s_delay_alu` (``gfx1100+``) and `s_waitcnt_depctr` VALU->SALU/SGPR hazard guards.
 
   Args:
       nodes: Waitcnt-scheduled `RdnaNode` sequence.
@@ -652,7 +653,7 @@ def schedule_rdna_nodes(
   Args:
       nodes: Unscheduled or macro-emitted `RdnaNode` sequence.
       gfx_arch: Target GFX microarchitecture (`'gfx1030'`, `'gfx1100'`, `'gfx1150'`, `'gfx1200'`).
-      apply_vopd: Whether to pack independent Wave32 VALU pairs into `RdnaDualInstruction` (`gfx1100`+).
+      apply_vopd: Whether to pack independent Wave32 VALU pairs into `RdnaDualInstruction` (``gfx1100+``).
 
   Returns:
       Scheduled `list[RdnaNode]` with hardware-accurate memory/LDS waits and ALU interlocks.

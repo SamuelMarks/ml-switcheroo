@@ -54,6 +54,26 @@ class SimpleNameScanner(cst.CSTVisitor):
     self.target_name = target_name
     self.found = False
     self._in_import = False
+    self._ignored_name_ids: set[int] = set()
+
+  @override
+  def visit_Attribute(self, node: cst.Attribute) -> None:
+    """Ignore attribute suffixes (``x.attr``) so only root variables match.
+
+    Args:
+        node: The CST Attribute node being visited.
+    """
+    self._ignored_name_ids.add(id(node.attr))
+
+  @override
+  def visit_Arg(self, node: cst.Arg) -> None:
+    """Ignore keyword argument labels (``f(kw=val)``) so only value references match.
+
+    Args:
+        node: The CST Arg node being visited.
+    """
+    if node.keyword is not None:
+      self._ignored_name_ids.add(id(node.keyword))
 
   @override
   def visit_Import(self, node: cst.Import) -> None:
@@ -108,7 +128,9 @@ class SimpleNameScanner(cst.CSTVisitor):
         node: The name node being visited.
 
     """
-    if not self._in_import and not self.found and node.value == self.target_name:
+    if (
+      not self._in_import and not self.found and id(node) not in self._ignored_name_ids and node.value == self.target_name
+    ):
       self.found = True
 
   def should_traverse(self, _node: cst.CSTNode) -> bool:
@@ -136,6 +158,26 @@ class GlobalUsageScanner(cst.CSTVisitor):
     """Initialize the GlobalUsageScanner."""
     self.used_names: set[str] = set()
     self._in_import = False
+    self._ignored_name_ids: set[int] = set()
+
+  @override
+  def visit_Attribute(self, node: cst.Attribute) -> None:
+    """Ignore attribute suffixes (``x.attr``) so only referenced root identifiers are recorded.
+
+    Args:
+        node: The CST Attribute node being visited.
+    """
+    self._ignored_name_ids.add(id(node.attr))
+
+  @override
+  def visit_Arg(self, node: cst.Arg) -> None:
+    """Ignore keyword argument labels (``f(kw=val)``) so keyword names do not masquerade as variables.
+
+    Args:
+        node: The CST Arg node being visited.
+    """
+    if node.keyword is not None:
+      self._ignored_name_ids.add(id(node.keyword))
 
   @override
   def visit_Import(self, node: cst.Import) -> None:
@@ -180,5 +222,5 @@ class GlobalUsageScanner(cst.CSTVisitor):
     Args:
         node: The name node.
     """
-    if not self._in_import:
+    if not self._in_import and id(node) not in self._ignored_name_ids:
       self.used_names.add(node.value)

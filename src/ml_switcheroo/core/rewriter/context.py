@@ -103,7 +103,7 @@ class RewriterContext:
     preamble_injector: typing.Callable[[str], None] | None = None,
     runtime_trace: RuntimeTraceReport | None = None,
     hook_registry: HookRegistry | None = None,
-  ):
+  ) -> None:
     """Initialize the context.
 
     Args:

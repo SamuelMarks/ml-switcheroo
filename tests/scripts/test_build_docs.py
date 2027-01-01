@@ -415,6 +415,8 @@ def test_build_not_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Mo
   """
   _, docs_dir, build_dir = mock_env
 
+  mock_integrity: mock.MagicMock = mock.Mock()
+  monkeypatch.setattr(build_docs, "ensure_venv_integrity", mock_integrity)
   mock_calc: mock.MagicMock = mock.Mock()
   monkeypatch.setattr(build_docs, "calculate_unique_variants", mock_calc)
   mock_wheel: mock.MagicMock = mock.Mock()
@@ -462,6 +464,7 @@ def test_build_all(mock_env: tuple[Path, Path, Path], monkeypatch: pytest.Monkey
   """
   _, docs_dir, build_dir = mock_env
 
+  monkeypatch.setattr(build_docs, "ensure_venv_integrity", mock.Mock())
   monkeypatch.setattr(build_docs, "calculate_unique_variants", mock.Mock())
   monkeypatch.setattr(build_docs, "build_wheel", mock.Mock())
   monkeypatch.setattr(build_docs, "stage_mermaid", mock.Mock())
@@ -608,3 +611,108 @@ def test_stage_mermaid_delegation(mock_env: tuple[Path, Path, Path], monkeypatch
   monkeypatch.setattr("ml_switcheroo.sphinx_ext.hooks.stage_mermaid_bundle", fake_stage)
   build_docs.stage_mermaid()
   assert calls == [(project_root, docs_dir / "_static", True)]
+
+
+def test_find_corrupted_venv_packages(tmp_path: Path) -> None:
+  """Verify `find_corrupted_venv_packages` detects missing RECORD files while ignoring bytecode and editable pkg.
+
+  Args:
+      tmp_path: Temporary pytest directory.
+  """
+  missing_sp = tmp_path / "nonexistent-site-packages"
+  sp = tmp_path / "site-packages"
+  sp.mkdir()
+
+  # 1. dist-info without RECORD
+  (sp / "norecord-1.0.dist-info").mkdir()
+
+  # 2. Editable ml_switcheroo dist-info (skipped even if RECORD has missing path)
+  self_dist = sp / "ml_switcheroo-0.0.8.dist-info"
+  self_dist.mkdir()
+  (self_dist / "METADATA").write_text("Metadata-Version: 2.1\nName: ml-switcheroo\n", encoding="utf-8")
+  (self_dist / "RECORD").write_text("missing_self.py,,\n", encoding="utf-8")
+
+  # 3. Healthy package (with blank lines and missing .pyc/__pycache__ entries that must be ignored)
+  ok_pkg = sp / "healthy_pkg"
+  ok_pkg.mkdir()
+  (ok_pkg / "__init__.py").write_text("", encoding="utf-8")
+  ok_dist = sp / "healthy_pkg-1.2.0.dist-info"
+  ok_dist.mkdir()
+  (ok_dist / "METADATA").write_text("Metadata-Version: 2.1\nName: healthy-pkg\n", encoding="utf-8")
+  (ok_dist / "RECORD").write_text(
+    "\nhealthy_pkg/__init__.py,,\nhealthy_pkg/__pycache__/__init__.cpython-313.pyc,,\nhealthy_pkg/mod.pyc,,\n",
+    encoding="utf-8",
+  )
+
+  # 4. Corrupted package with METADATA Name
+  torn_pkg = sp / "libcst"
+  torn_pkg.mkdir()
+  (torn_pkg / "__init__.py").write_text("", encoding="utf-8")
+  torn_dist = sp / "libcst-1.8.6.dist-info"
+  torn_dist.mkdir()
+  (torn_dist / "METADATA").write_text("Metadata-Version: 2.1\nName: libcst\n", encoding="utf-8")
+  (torn_dist / "RECORD").write_text("libcst/__init__.py,,\nlibcst/_flatten_sentinel.py,,\n", encoding="utf-8")
+
+  # 5. Corrupted package with blank Name header falling back to dist-info stem
+  fallback_dist = sp / "fallbackpkg-0.1.0.dist-info"
+  fallback_dist.mkdir()
+  (fallback_dist / "METADATA").write_text("Metadata-Version: 2.1\nName:   \n", encoding="utf-8")
+  (fallback_dist / "RECORD").write_text("fallbackpkg/core.py,,\n", encoding="utf-8")
+
+  # 6. Corrupted package without METADATA file falling back to dist-info stem
+  nometa_dist = sp / "nometapkg-0.2.0.dist-info"
+  nometa_dist.mkdir()
+  (nometa_dist / "RECORD").write_text("nometapkg/core.py,,\n", encoding="utf-8")
+
+  result = build_docs.find_corrupted_venv_packages([missing_sp, sp])
+  assert result == ["fallbackpkg", "libcst", "nometapkg"]
+
+
+def test_ensure_venv_integrity(
+  mock_env: tuple[Path, Path, Path],
+  monkeypatch: pytest.MonkeyPatch,
+  capsys: pytest.CaptureFixture[str],
+) -> None:
+  """Verify `ensure_venv_integrity` skips system Python/healthy venvs and repairs corrupted venv packages.
+
+  Args:
+      mock_env: Mock project environment paths.
+      monkeypatch: Pytest monkeypatch fixture.
+      capsys: Pytest stdout/stderr capture fixture.
+  """
+  project_root, _, _ = mock_env
+  sp_dir = project_root / ".venv" / "lib" / "python3.13" / "site-packages"
+  sp_dir.mkdir(parents=True)
+
+  # 1. Outside a virtualenv (sys.prefix == sys.base_prefix): immediate no-op
+  monkeypatch.setattr(sys, "base_prefix", "/usr")
+  monkeypatch.setattr(sys, "prefix", "/usr")
+  mock_run = mock.Mock()
+  monkeypatch.setattr(subprocess, "run", mock_run)
+  build_docs.ensure_venv_integrity()
+  mock_run.assert_not_called()
+
+  # 2. Inside a healthy virtualenv: scans site-packages and does not invoke uv
+  monkeypatch.setattr(sys, "prefix", str(project_root / ".venv"))
+  monkeypatch.setattr(sys, "path", [str(project_root / "src"), str(sp_dir)])
+  build_docs.ensure_venv_integrity()
+  mock_run.assert_not_called()
+
+  # 3. Inside a corrupted virtualenv: runs `uv sync --all-extras --reinstall-package=...`
+  torn_dist = sp_dir / "libcst-1.8.6.dist-info"
+  torn_dist.mkdir()
+  (torn_dist / "METADATA").write_text("Name: libcst\n", encoding="utf-8")
+  (torn_dist / "RECORD").write_text("libcst/_flatten_sentinel.py,,\n", encoding="utf-8")
+
+  invalidated: list[bool] = []
+  monkeypatch.setattr("importlib.invalidate_caches", lambda: invalidated.append(True))
+
+  build_docs.ensure_venv_integrity()
+  mock_run.assert_called_once_with(
+    ["uv", "sync", "--all-extras", "--reinstall-package=libcst"],
+    cwd=project_root,
+    check=True,
+  )
+  assert invalidated == [True]
+  out, _ = capsys.readouterr()
+  assert "Repairing torn virtualenv packages (libcst)" in out

@@ -7,7 +7,7 @@ from flax import nnx
 class GNModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, num_groups: int, num_channels: int, rngs: jnp.ndarray):
+  def __init__(self, num_groups: int, num_channels: int, rngs: jnp.ndarray) -> None:
     """Initializes the GNModel instance.
 
     Args:

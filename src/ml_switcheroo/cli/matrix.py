@@ -27,7 +27,7 @@ class CompatibilityMatrix:
   a grid of [Operations x Frameworks].
   """
 
-  def __init__(self, semantics: SemanticsManager):
+  def __init__(self, semantics: SemanticsManager) -> None:
     """Initialize the Matrix generator.
 
     Args:

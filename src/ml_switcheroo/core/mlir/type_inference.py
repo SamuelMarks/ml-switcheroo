@@ -42,7 +42,7 @@ class TypeInferencePass(cst.CSTVisitor):
   environment of known types.
   """
 
-  def __init__(self, initial_env: dict[str, MLIRType] | None = None):
+  def __init__(self, initial_env: dict[str, MLIRType] | None = None) -> None:
     """Initialize the type inference pass.
 
     Args:

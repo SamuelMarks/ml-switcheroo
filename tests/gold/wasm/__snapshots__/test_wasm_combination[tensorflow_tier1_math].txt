@@ -1,17 +1,11 @@
 --- Forward ---
-import mlx
 import mlx.core as mx
 
 def math_ops(x, y):
   # Tier 1: Core TensorFlow Math
   a = mx.abs(x)
-  # <SWITCHEROO_FAILED_TO_TRANS>
-  # Reason: No mapping available for 'tensorflow.math.add' -> 'mlx'
-  # Hint: Replace 'tensorflow.math.add' with an explicit 'mlx' implementation.
-  b = tf.math.add(a, y)
-  # </SWITCHEROO_FAILED_TO_TRANS>
-  ...
-  return tf.math.reduce_mean(b)
+  b = mx.add(a, y)
+  return mx.mean(b)
 
 --- Backward ---
 import tensorflow as tf
@@ -19,14 +13,5 @@ import tensorflow as tf
 def math_ops(x, y):
   # Tier 1: Core TensorFlow Math
   a = tf.abs(x)
-  # <SWITCHEROO_FAILED_TO_TRANS>
-  # Reason: Macro expansion failed: Macro template requires argument 'input' but it was missing/unresolvable.
-  # <SWITCHEROO_FAILED_TO_TRANS>
-  # Reason: No mapping available for 'tensorflow.math.add' -> 'mlx'
-  # Hint: Replace 'tensorflow.math.add' with an explicit 'mlx' implementation.
-  b = tf.math.add(a, y)
-  # </SWITCHEROO_FAILED_TO_TRANS>
-  ...
-  # </SWITCHEROO_FAILED_TO_TRANS>
-  ...
-  return tf.math.reduce_mean(b)
+  b = tf.add(a, y)
+  return tf.reduce_mean(b)

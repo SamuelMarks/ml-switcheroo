@@ -8,7 +8,7 @@ from flax import nnx
 class ResidualBlock(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, channels: int, rngs: nnx.Rngs):
+  def __init__(self, channels: int, rngs: nnx.Rngs) -> None:
     """Initializes the ResidualBlock instance.
 
     Args:

@@ -6,7 +6,7 @@ import tensorflow as tf
 class EmbeddingModel:
   """Test double `EmbeddingModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, num_embeddings: int, embedding_dim: int):
+  def __init__(self, num_embeddings: int, embedding_dim: int) -> None:
     """Initializes the EmbeddingModel instance.
 
     Args:

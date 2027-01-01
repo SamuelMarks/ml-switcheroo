@@ -2,6 +2,7 @@
 
 Constructs and parses spec-compliant 64-bit little-endian NVIDIA CUDA `.cubin` ELF binaries
 (`EM_CUDA = 190`, `ELFOSABI_CUDA = 0x33`, `ELFABIVERSION_CUDA_V1 = 7`) containing:
+
 - `.shstrtab`, `.strtab`, and `.symtab` (global `STT_FUNC` kernel entry with `STO_CUDA_ENTRY = 0x10`)
 - `.nv.info` and `.nv.info.<kernel>` (`SHT_CUDA_INFO = 0x70000000`) TLV metadata attributes:
   `EIATTR_REGCOUNT`, `EIATTR_MAXREG_COUNT`, `EIATTR_PARAM_CBANK`, `EIATTR_CBANK_PARAM_SIZE`,

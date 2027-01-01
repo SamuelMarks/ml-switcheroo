@@ -12,7 +12,7 @@ import libcst as cst
 
 from ml_switcheroo.core.hooks import HookContext, register_hook
 from ml_switcheroo.enums import RuntimeTensorOrValue
-from ml_switcheroo.plugins.utils import create_dotted_name
+from ml_switcheroo.plugins.utils import create_dotted_name, is_framework_module_node
 
 
 @typing.runtime_checkable
@@ -196,11 +196,17 @@ def transform_flatten(node: cst.Call, ctx: HookContext) -> cst.Call:
       API was found or transformation is not applicable.
   """
   args = list(node.args)
-  if not args:
-    return node
+  is_method_call = isinstance(node.func, cst.Attribute) and not is_framework_module_node(node.func.value, ctx)
+  if is_method_call and isinstance(node.func, cst.Attribute):
+    input_arg = cst.Arg(value=node.func.value)
+    effective_args = [input_arg, *args]
+  else:
+    if not args:
+      return node
+    input_arg = args[0]
+    effective_args = args
 
-  input_arg = args[0]
-  start_dim, end_dim = _extract_flatten_dims(args)
+  start_dim, end_dim = _extract_flatten_dims(effective_args)
 
   target_api = ctx.lookup_api(ctx.current_op_id) if ctx.current_op_id else None
   if not target_api:

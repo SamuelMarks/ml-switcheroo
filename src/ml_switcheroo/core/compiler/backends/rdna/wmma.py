@@ -2,6 +2,7 @@
 
 Synthesizes LDS-staged (`global_load_b128` -> `ds_store_b128` -> barrier -> `ds_load_b128`)
 16x16x16 FP16->FP32 matrix multiply-accumulate loops matching hardware generation rules:
+
 - RDNA3 / RDNA3.5 (`gfx1100`, `gfx1150`, WMMA v1): 8-VGPR `A`/`B` slices (`v[a:a+7]`, `v[b:b+7]`)
   and 8-VGPR `C`/`D` accumulators (`v[acc:acc+7]`), synchronized with `s_barrier`.
 - RDNA4 (`gfx1200`, WMMA v2): packed 4-VGPR `A`/`B` slices (`v[a:a+3]`, `v[b:b+3]`) and 8-VGPR

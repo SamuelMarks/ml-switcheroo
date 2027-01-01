@@ -37,7 +37,7 @@ class StructuralTransformerHelpersMixin:
       ...
 
   def _strip_argument_from_signature(self, node: cst.FunctionDef, arg_name: str) -> cst.FunctionDef:
-    """Remove an argument by name from the function definition signature.
+    """Remove an argument by name from positional and keyword-only function parameters.
 
     Args:
         node: The original `cst.FunctionDef` node whose signature is to be modified.
@@ -46,9 +46,21 @@ class StructuralTransformerHelpersMixin:
     Returns:
         A new `cst.FunctionDef` node with the specified argument removed and proper comma spacing.
     """
-    params = list(node.params.params)
-    new_params = [p for p in params if p.name.value != arg_name]
-    return self._fix_comma(node, new_params)
+    params = [p for p in node.params.params if p.name.value != arg_name]
+    kwonly = [p for p in node.params.kwonly_params if p.name.value != arg_name]
+    if len(kwonly) != len(node.params.kwonly_params):
+      for i in range(len(kwonly) - 1):
+        if kwonly[i].comma == cst.MaybeSentinel.DEFAULT:
+          kwonly[i] = kwonly[i].with_changes(comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")))
+      if kwonly and node.params.star_kwarg is None and kwonly[-1].comma != cst.MaybeSentinel.DEFAULT:
+        kwonly[-1] = kwonly[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+      star_arg = (
+        cst.MaybeSentinel.DEFAULT
+        if (not kwonly and isinstance(node.params.star_arg, cst.ParamStar))
+        else node.params.star_arg
+      )
+      node = node.with_changes(params=node.params.with_changes(kwonly_params=kwonly, star_arg=star_arg))
+    return self._fix_comma(node, params)
 
   def _inject_argument_to_signature(
     self, node: cst.FunctionDef, arg_name: str, annotation: str | None
@@ -95,9 +107,17 @@ class StructuralTransformerHelpersMixin:
       if params[i].comma == cst.MaybeSentinel.DEFAULT:
         params[i] = params[i].with_changes(comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")))
 
+    has_following_params = (
+      isinstance(node.params.star_arg, (cst.Param, cst.ParamStar))
+      or bool(node.params.kwonly_params)
+      or node.params.star_kwarg is not None
+    )
     if len(params) > 0:
       last = params[-1]
-      if last.comma != cst.MaybeSentinel.DEFAULT:
+      if has_following_params:
+        if last.comma == cst.MaybeSentinel.DEFAULT:
+          params[-1] = last.with_changes(comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")))
+      elif last.comma != cst.MaybeSentinel.DEFAULT:
         params[-1] = last.with_changes(comma=cst.MaybeSentinel.DEFAULT)
 
     new_params_node = node.params.with_changes(params=params)
@@ -227,6 +247,8 @@ class StructuralTransformerHelpersMixin:
       return node
 
     new_body = [s for s in node.body.body if not self._is_super_init_call(s)]
+    if not new_body:
+      new_body = [cst.SimpleStatementLine(body=[cst.Pass()])]
     return node.with_changes(body=node.body.with_changes(body=new_body))
 
   def _has_super_init(self, node: cst.FunctionDef) -> bool:

@@ -6,7 +6,7 @@ import tensorflow as tf
 class MaxPoolModel:
   """Test double `MaxPoolModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, pool_size: int = 2, strides: int = 2):
+  def __init__(self, pool_size: int = 2, strides: int = 2) -> None:
     """Initializes the MaxPoolModel instance.
 
     Args:

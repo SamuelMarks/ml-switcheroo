@@ -1,6 +1,7 @@
 """Static `SB0..SB5` Scoreboard Scheduler, Fixed-Pipe Stall Solver, and `.reuse` Pass for NVIDIA SASS.
 
 Solves hardware warp-scheduler control words (`NvidiaSassControlCode`) over a `ControlFlowGraph`:
+
 1. Allocates scoreboard dependency barriers (`SB0..SB5`) to variable-latency memory, MUFU, warp-shuffle,
    and Tensor Core instructions, propagating in-flight `(barrier_id, reg_name)` pairs across branches
    and loop back-edges via `solve_forward_dataflow` (`BoundedLattice` may-analysis).

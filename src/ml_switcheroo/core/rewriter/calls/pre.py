@@ -110,24 +110,8 @@ def handle_pre_checks(
   # 2. Plugin Check (Explicit Requirement or ODL In-Place Metadata)
   plugin_claim, is_inplace = _resolve_plugin_and_inplace_flags(rewriter, func_name)
 
-  # 2b. Heuristic: In-Place Unrolling
-  leaf_attr = (
-    original.func.attr.value
-    if isinstance(original.func, cst.Attribute) and isinstance(original.func.attr, cst.Name)
-    else (func_name or "")
-  )
-  should_unroll = is_inplace or (
-    not plugin_claim and leaf_attr.endswith("_") and leaf_attr != "_" and not leaf_attr.startswith("__")
-  )
-  if should_unroll:
-    hook = get_hook("unroll_inplace_ops")
-    if hook:
-      new_node = hook(updated, rewriter.ctx)
-      if isinstance(new_node, cst.BaseExpression) and new_node != updated:
-        log_diff("In-place Unroll", updated, new_node)
-        return True, new_node
-
-  # 3. Lifecycle Method Handling (Strip/Warn)
+  # 3. Lifecycle Method Handling (Strip/Warn) — runs before heuristic '_'-suffix unrolling
+  # so lifecycle methods like `.requires_grad_()` and `.share_memory_()` strip cleanly.
   strip_set, warn_set = rewriter._get_source_lifecycle_lists()
   if not plugin_claim and isinstance(original.func, cst.Attribute) and isinstance(original.func.attr, cst.Name):
     method_name = original.func.attr.value
@@ -143,6 +127,23 @@ def handle_pre_checks(
       result_node = updated.func.value
       log_diff("Lifecycle Warn", original, result_node)
       return True, result_node
+
+  # 3b. Heuristic: In-Place Unrolling
+  leaf_attr = (
+    original.func.attr.value
+    if isinstance(original.func, cst.Attribute) and isinstance(original.func.attr, cst.Name)
+    else (func_name or "")
+  )
+  should_unroll = is_inplace or (
+    not plugin_claim and leaf_attr.endswith("_") and leaf_attr != "_" and not leaf_attr.startswith("__")
+  )
+  if should_unroll:
+    hook = get_hook("unroll_inplace_ops")
+    if hook:
+      new_node = hook(updated, rewriter.ctx)
+      if isinstance(new_node, cst.BaseExpression) and new_node != updated:
+        log_diff("In-place Unroll", updated, new_node)
+        return True, new_node
 
   # 4. Stateful Call
   if func_name and rewriter._is_stateful(func_name):

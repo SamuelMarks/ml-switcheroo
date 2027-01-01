@@ -7,7 +7,7 @@ from flax import nnx
 class DropoutModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, p: float = 0.5, rngs: nnx.Rngs | None = None):
+  def __init__(self, p: float = 0.5, rngs: nnx.Rngs | None = None) -> None:
     """Initializes the DropoutModel instance.
 
     Args:

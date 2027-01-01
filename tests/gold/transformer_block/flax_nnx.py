@@ -15,7 +15,7 @@ class TransformerBlock(nnx.Module):
     ff_dim: int,
     dropout: float = 0.1,
     rngs: nnx.Rngs | None = None,
-  ):
+  ) -> None:
     """Initializes the TransformerBlock instance.
 
     Args:

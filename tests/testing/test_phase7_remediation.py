@@ -175,10 +175,20 @@ def test_live_scanners_harness_rng_and_weight_layout_composition(monkeypatch: py
       monkeypatch: Pytest monkeypatch fixture.
   """
   assert _scan_torch_module_classes(None, "torch.nn", lambda _n: True) == []
+
+  class _FakeLinear:
+    """Stub `Linear` layer class for live module scanner verification."""
+
+  class _FakeOther:
+    """Stub `Other` class for live module scanner filter verification."""
+
+  class _FakePrivate:
+    """Stub `_Private` class for live module scanner private-name skip verification."""
+
   fake_torch_nn = types.ModuleType("fake_torch_nn")
-  monkeypatch.setattr(fake_torch_nn, "Linear", type("Linear", (), {}), raising=False)
-  monkeypatch.setattr(fake_torch_nn, "Other", type("Other", (), {}), raising=False)
-  monkeypatch.setattr(fake_torch_nn, "_Private", type("_Private", (), {}), raising=False)
+  monkeypatch.setattr(fake_torch_nn, "Linear", _FakeLinear, raising=False)
+  monkeypatch.setattr(fake_torch_nn, "Other", _FakeOther, raising=False)
+  monkeypatch.setattr(fake_torch_nn, "_Private", _FakePrivate, raising=False)
   monkeypatch.setattr(fake_torch_nn, "not_a_type", 123, raising=False)
   scanned_torch = _scan_torch_module_classes(fake_torch_nn, "torch.nn", lambda n: n == "Linear")
   assert [g.api_path for g in scanned_torch] == ["torch.nn.Linear"]

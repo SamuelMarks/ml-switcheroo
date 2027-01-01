@@ -1,6 +1,5 @@
 --- Forward ---
 import tensorflow as tf
-import tensorflow.keras.layers as layers
 
 def math_ops(x, y):
   # Tier 1: Keras Core Operations
@@ -9,9 +8,7 @@ def math_ops(x, y):
   return tf.reduce_mean(b)
 
 --- Backward ---
-import keras
 import keras.ops as ops
-import keras.layers as layers
 
 def math_ops(x, y):
   # Tier 1: Keras Core Operations

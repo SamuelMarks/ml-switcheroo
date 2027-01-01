@@ -4,26 +4,32 @@ Enforces zero usage of:
 - ``getattr``, ``setattr``, ``hasattr``, ``delattr``, ``vars``, ``globals``, ``locals``, ``eval``, ``exec``, ``compile``, ``__import__``, ``cast``
 - ``object`` and ``Hashable`` (as catch-all type annotations, base classes, or builtin references)
 - ``operator.attrgetter``, ``operator.itemgetter``, ``operator.methodcaller``
-- ``object.__setattr__``, ``object.__getattribute__``, ``object.__delattr__``, ``.__dict__``, ``.__mro__``, ``.__subclasses__``, ``.__class__``
+- ``object.__setattr__``, ``object.__getattribute__``, ``object.__delattr__``, ``.__dict__``, ``.__mro__``, ``.__subclasses__``, ``.__class__``, ``.__globals__``, ``.__code__``, ``.__closure__``
 - Direct dunder method invocations ``obj.__<name>__(...)`` (only ``super().__<name>__(...)`` is permitted)
-- Dynamic ``def __getattr__`` / ``async def __getattr__`` definitions
+- Dynamic ``def __getattr__``, ``def __getattribute__``, ``def __setattr__``, and ``def __delattr__`` definitions
+- Missing explicit parameter or return type annotations on any function or method
+- Dynamic 3-argument ``type(name, bases, namespace)`` class synthesis in production code
 - ``typing.Any``, ``typing_extensions.Any``, ``typing.Hashable``, ``collections.abc.Hashable``
 - ``typing.cast``, ``typing_extensions.cast``
 - Python 3.11+ ``typing.*`` symbols (``assert_never``, ``Self``, ``Never``, ``Unpack``, ``Required``, ``NotRequired``, ``TypeVarTuple``, ``LiteralString``, ``override``, ``ReadOnly``, ``TypeIs``, ``TypeAliasType``) and multi-base ``typing.TypedDict`` subclasses (must use ``typing_extensions`` for Python 3.10 compatibility)
 - Standalone ``except AttributeError:`` and ``contextlib.suppress(AttributeError)`` duck-typing probes
 - Module or symbol import aliases attempting to disguise any of the above
 - ``# type: ignore`` comments
-- ``# pragma: no cover`` comments inside production ``src/``, ``scripts/``, and ``docs/`` files
+- ``# pragma: no cover`` and ``# pragma: no branch`` comments inside production ``src/``, ``scripts/``, and ``docs/`` files
 """
 
 import ast
 import io
+import re
 import sys
 import tokenize
 from pathlib import Path
 from typing import Sequence
 
 from typing_extensions import override
+
+_TYPE_IGNORE_RE: re.Pattern[str] = re.compile(r"type\s*:\s*ignore")
+_PRAGMA_NO_COVER_RE: re.Pattern[str] = re.compile(r"pragma\s*:\s*no\s*(?:cover|branch)", re.IGNORECASE)
 
 _FORBIDDEN_BUILTIN_CALLS: frozenset[str] = frozenset(
   {
@@ -62,6 +68,9 @@ _FORBIDDEN_DUNDER_ATTRS: frozenset[str] = frozenset(
     "__getattribute__",
     "__delattr__",
     "__class__",
+    "__globals__",
+    "__code__",
+    "__closure__",
   }
 )
 
@@ -69,6 +78,8 @@ _FORBIDDEN_DUNDER_DEFS: frozenset[str] = frozenset(
   {
     "__getattr__",
     "__getattribute__",
+    "__setattr__",
+    "__delattr__",
   }
 )
 
@@ -146,8 +157,29 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
     """
     self.violations.append(f"{self.file_path}:{lineno}:{col_offset + 1}: {message}")
 
+  def _check_func_annotations(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+    """Require explicit return and parameter type annotations on every function and method.
+
+    Args:
+        node: Sync or async function AST definition node.
+    """
+    if node.returns is None:
+      self._record(node.lineno, node.col_offset, f"Missing explicit return type annotation on '{node.name}'")
+    positional_args = [*node.args.posonlyargs, *node.args.args]
+    for idx, arg in enumerate(positional_args):
+      if arg.annotation is None and not (idx == 0 and arg.arg in ("self", "cls")):
+        self._record(arg.lineno, arg.col_offset, f"Missing type annotation for parameter '{arg.arg}' in '{node.name}'")
+    extra_args = [
+      *node.args.kwonlyargs,
+      *([node.args.vararg] if node.args.vararg is not None else []),
+      *([node.args.kwarg] if node.args.kwarg is not None else []),
+    ]
+    for arg in extra_args:
+      if arg.annotation is None:
+        self._record(arg.lineno, arg.col_offset, f"Missing type annotation for parameter '{arg.arg}' in '{node.name}'")
+
   def _check_func_def(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-    """Check sync or async function definitions for forbidden dynamic dunders.
+    """Check sync or async function definitions for forbidden dynamic dunders and missing annotations.
 
     Args:
         node: Sync or async function AST definition node.
@@ -159,6 +191,7 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
         node.col_offset,
         f"Forbidden dynamic method definition '{prefix} {node.name}'",
       )
+    self._check_func_annotations(node)
     self.generic_visit(node)
 
   @override
@@ -417,6 +450,12 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
           node.col_offset,
           "Forbidden 'suppress(AttributeError)' duck-typing fallback; use typing.Protocol or ADT match",
         )
+      elif self.is_production and node.func.id == "type" and len(node.args) == 3:
+        self._record(
+          node.lineno,
+          node.col_offset,
+          "Forbidden dynamic 3-argument 'type()' class synthesis in production code",
+        )
     elif isinstance(node.func, ast.Attribute):
       attr = node.func.attr
       if (
@@ -429,6 +468,17 @@ class _TypingAndReflectionVisitor(ast.NodeVisitor):
           node.lineno,
           node.col_offset,
           "Forbidden 'suppress(AttributeError)' duck-typing fallback; use typing.Protocol or ADT match",
+        )
+      elif (
+        self.is_production
+        and attr == "type"
+        and self._resolve_module_expr(node.func.value) == "builtins"
+        and len(node.args) == 3
+      ):
+        self._record(
+          node.lineno,
+          node.col_offset,
+          "Forbidden dynamic 3-argument 'builtins.type()' class synthesis in production code",
         )
       elif len(attr) > 4 and attr.startswith("__") and attr.endswith("__"):
         is_super = (
@@ -469,9 +519,9 @@ def check_source(source: str, file_path: Path) -> list[str]:
   tokens = tokenize.generate_tokens(io.StringIO(source).readline)
   for tok in tokens:
     if tok.type == tokenize.COMMENT:
-      if "type: ignore" in tok.string:
+      if _TYPE_IGNORE_RE.search(tok.string):
         visitor._record(tok.start[0], tok.start[1], "Forbidden '# type: ignore' comment")
-      if visitor.is_production and "pragma: no cover" in tok.string:
+      if visitor.is_production and _PRAGMA_NO_COVER_RE.search(tok.string):
         visitor._record(tok.start[0], tok.start[1], "Forbidden '# pragma: no cover' comment in production code")
 
   return visitor.violations

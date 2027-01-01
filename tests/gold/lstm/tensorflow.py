@@ -6,7 +6,7 @@ import tensorflow as tf
 class LSTMModel:
   """Test double `LSTMModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, hidden_size: int):
+  def __init__(self, hidden_size: int) -> None:
     """Initializes the LSTMModel instance.
 
     Args:

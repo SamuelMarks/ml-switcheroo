@@ -122,6 +122,7 @@ patch*.js
 universal_mapping.json
 coverage_*.txt
 interrogate_*.txt
+interrogate_badge.svg
 
 test_script*.py
 test_env*/

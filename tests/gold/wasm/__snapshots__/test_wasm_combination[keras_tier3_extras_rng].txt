@@ -13,7 +13,6 @@ def generate_noise(shape):
 
 --- Backward ---
 import keras
-import keras.layers as layers
 
 def generate_noise(shape):
   # <SWITCHEROO_FAILED_TO_TRANS>

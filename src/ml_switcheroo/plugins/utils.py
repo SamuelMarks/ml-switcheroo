@@ -289,6 +289,10 @@ def is_framework_module_node(node: cst.CSTNode, ctx: "HookContext") -> bool:
   name = _extract_root_name(node)
   if not name:
     return False
+  from ml_switcheroo.frameworks.base import available_frameworks
+
+  if name in available_frameworks():
+    return True
   if (ctx.source_framework and name == ctx.source_framework) or (ctx.target_framework and name == ctx.target_framework):
     return True
   return _matches_semantics_namespace(name, ctx)

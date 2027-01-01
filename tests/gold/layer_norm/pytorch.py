@@ -7,7 +7,7 @@ import torch.nn as nn
 class LayerNormModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, normalized_shape: int):
+  def __init__(self, normalized_shape: int) -> None:
     """Initializes the LayerNormModel instance.
 
     Args:

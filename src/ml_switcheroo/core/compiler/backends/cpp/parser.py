@@ -416,7 +416,7 @@ _CACHED_PARSER = None
 class CppParser:
   """A parser for C++ source code using Lark."""
 
-  def __init__(self, text: str):
+  def __init__(self, text: str) -> None:
     """Initialize the parser with the given source code.
 
     Args:

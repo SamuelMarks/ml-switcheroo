@@ -3,6 +3,7 @@ r"""Pure-Python AMDHSA Code Object v5 ELF64 `.hsaco` Container Builder & Disasse
 Constructs and parses spec-compliant 64-bit little-endian AMD ROCm / HSA `.hsaco` ELF binaries
 (`EM_AMDGPU = 224`, `ELFOSABI_AMDGPU_HSA = 64`, `ELFABIVERSION_AMDGPU_HSA_V5 = 3`, `ET_DYN = 3`)
 with zero non-stdlib binary dependencies:
+
 - `.shstrtab`, `.strtab`, and `.symtab` (`<kernel>` `STB_GLOBAL | STT_FUNC` and `<kernel>.kd`
   `STB_GLOBAL | STT_OBJECT` size `64`).
 - `.note` (`SHT_NOTE = 7`, `SHF_ALLOC`) carrying `NT_AMDGPU_METADATA = 32` (`"AMDGPU\\0"`) serialized

@@ -7,7 +7,7 @@ import mlx.nn as nn
 class LSTMModel:
   """Sentinel `LSTMModel` fixture class used in MLX tests."""
 
-  def __init__(self, input_size: int, hidden_size: int):
+  def __init__(self, input_size: int, hidden_size: int) -> None:
     """Initializes the LSTMModel instance.
 
     Args:

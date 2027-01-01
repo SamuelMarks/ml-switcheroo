@@ -7,7 +7,7 @@ import tensorflow_addons as tfa
 class WNModel:
   """Test double `WNModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, in_features: int, out_features: int):
+  def __init__(self, in_features: int, out_features: int) -> None:
     """Initializes the WNModel instance.
 
     Args:

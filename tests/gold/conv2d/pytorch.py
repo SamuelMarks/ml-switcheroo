@@ -7,7 +7,7 @@ import torch.nn as nn
 class ConvModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
+  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3) -> None:
     """Initializes the ConvModel instance.
 
     Args:

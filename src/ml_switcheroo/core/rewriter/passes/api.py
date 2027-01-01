@@ -72,6 +72,8 @@ class ApiTransformer(cst.CSTTransformer):
     self.attr_handler: AttributeRewriteHandler = AttributeRewriteHandler(self)
     self.call_handler: CallRewriteHandler = CallRewriteHandler(self)
     self._elif_node_ids: set[int] = set()
+    self._active_call_func_ids: set[int] = set()
+    self._parent_attr_value_ids: set[int] = set()
 
   @property
   def _cached_source_traits(self) -> StructuralTraits | None:
@@ -429,6 +431,19 @@ class ApiTransformer(cst.CSTTransformer):
     return self.attr_handler.rewrite_assign(original_node, updated_node)
 
   @override
+  def visit_Attribute(self, node: cst.Attribute) -> bool | None:
+    """Record parent ``Attribute.value`` node IDs so standalone attributes are distinguishable.
+
+    Args:
+        node: ``cst.Attribute`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    self._parent_attr_value_ids.add(id(node.value))
+    return True
+
+  @override
   def leave_Attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
     """Delegate ``cst.Attribute`` rewriting to ``self.attr_handler``.
 
@@ -439,7 +454,24 @@ class ApiTransformer(cst.CSTTransformer):
     Returns:
         Transformed ``cst.BaseExpression``.
     """
-    return self.attr_handler.rewrite_attribute(original_node, updated_node)
+    self._parent_attr_value_ids.discard(id(original_node.value))
+    is_standalone = (
+      id(original_node) not in self._active_call_func_ids and id(original_node) not in self._parent_attr_value_ids
+    )
+    return self.attr_handler.rewrite_attribute(original_node, updated_node, is_standalone=is_standalone)
+
+  @override
+  def visit_Call(self, node: cst.Call) -> bool | None:
+    """Record ``Call.func`` node IDs so direct call targets defer to ``leave_Call``.
+
+    Args:
+        node: ``cst.Call`` node being visited.
+
+    Returns:
+        ``True`` to traverse child nodes.
+    """
+    self._active_call_func_ids.add(id(node.func))
+    return True
 
   @override
   def leave_Call(self, original_node: cst.Call, updated_node: cst.Call) -> cst.BaseExpression:
@@ -452,6 +484,7 @@ class ApiTransformer(cst.CSTTransformer):
     Returns:
         Transformed ``cst.BaseExpression``.
     """
+    self._active_call_func_ids.discard(id(original_node.func))
     return self.call_handler.rewrite_call(original_node, updated_node)
 
   @override
@@ -546,7 +579,7 @@ class ApiTransformer(cst.CSTTransformer):
     if not is_module:
       for base in node.bases:
         raw_name = self._cst_to_string(base.value)
-        if raw_name and self._is_framework_base(raw_name):
+        if raw_name and raw_name.split(".")[0] not in self.context.alias_map and self._is_framework_base(raw_name):
           is_module = True
           break
 

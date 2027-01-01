@@ -7,7 +7,7 @@ import mlx.nn as nn
 class MLP:
   """Sentinel `MLP` fixture class used in MLX tests."""
 
-  def __init__(self, in_features: int, hidden_features: int, out_features: int):
+  def __init__(self, in_features: int, hidden_features: int, out_features: int) -> None:
     """Initializes the MLP instance.
 
     Args:

@@ -7,7 +7,7 @@ import torch.nn as nn
 class ResidualBlock(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, channels: int):
+  def __init__(self, channels: int) -> None:
     """Initializes the ResidualBlock instance.
 
     Args:

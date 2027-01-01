@@ -6,7 +6,7 @@ import tensorflow as tf
 class FlattenModel:
   """Test double `FlattenModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, start_dim: int = 1):
+  def __init__(self, start_dim: int = 1) -> None:
     """Initializes the FlattenModel instance.
 
     Args:

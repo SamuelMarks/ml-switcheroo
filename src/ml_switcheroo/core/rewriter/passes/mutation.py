@@ -258,25 +258,36 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
 
     bin_op_cls = AUG_OP_MAP[op_type]
 
-    # Special case: x[indices] += values -> x = x.at[indices].add(values)
+    # Special case: x[indices] <op>= values -> x = x.at[indices].<method>(...)
     if isinstance(updated_node.target, cst.Subscript):
       base_var = updated_node.target.value
       if isinstance(base_var, cst.BaseAssignTargetExpression):
-        slice_elements = list(updated_node.target.slice)
-        call_node = cst.Call(
-          func=cst.Attribute(
-            value=cst.Subscript(
-              value=cst.Attribute(value=base_var, attr=cst.Name("at")),
-              slice=slice_elements,
+        at_method_map: dict[type[cst.BaseAugOp], tuple[str, bool]] = {
+          cst.AddAssign: ("add", False),
+          cst.SubtractAssign: ("add", True),
+          cst.MultiplyAssign: ("multiply", False),
+          cst.DivideAssign: ("divide", False),
+        }
+        if op_type in at_method_map:
+          at_method, negate_rhs = at_method_map[op_type]
+          rhs_expr: cst.BaseExpression = (
+            cst.UnaryOperation(operator=cst.Minus(), expression=updated_node.value) if negate_rhs else updated_node.value
+          )
+          slice_elements = list(updated_node.target.slice)
+          call_node = cst.Call(
+            func=cst.Attribute(
+              value=cst.Subscript(
+                value=cst.Attribute(value=base_var, attr=cst.Name("at")),
+                slice=slice_elements,
+              ),
+              attr=cst.Name(at_method),
             ),
-            attr=cst.Name("add"),
-          ),
-          args=[cst.Arg(value=updated_node.value)],
-        )
-        return cst.Assign(
-          targets=[cst.AssignTarget(target=base_var)],
-          value=call_node,
-        )
+            args=[cst.Arg(value=rhs_expr)],
+          )
+          return cst.Assign(
+            targets=[cst.AssignTarget(target=base_var)],
+            value=call_node,
+          )
 
     # General case: x += y -> x = x + y
     bin_op = cst.BinaryOperation(
@@ -323,21 +334,27 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
           )
 
     # 2. Target is Eager (PyTorch, MLX, Keras): Reverse desugaring
-    # x = x.at[indices].set(values) -> x[indices] = values
-    if not self._is_functional_target() and isinstance(updated_node.value, cst.Call):
+    # x = x.at[indices].set(values) -> x[indices] = values (only when LHS matches base_expr)
+    if not self._is_functional_target() and len(updated_node.targets) == 1 and isinstance(updated_node.value, cst.Call):
       match = self._match_at_call(updated_node.value)
       if match:
         base_expr, slice_elements, method_name, val_expr = match
-        if isinstance(base_expr, cst.BaseAssignTargetExpression):
+        lhs_target = updated_node.targets[0].target
+        if lhs_target.deep_equals(base_expr):
           subscript_target = cst.Subscript(value=base_expr, slice=slice_elements)
           if method_name == "set":
             return updated_node.with_changes(
               targets=[cst.AssignTarget(target=subscript_target)],
               value=val_expr,
             )
+          rev_aug_ops: dict[str, cst.BaseAugOp] = {
+            "add": cst.AddAssign(),
+            "multiply": cst.MultiplyAssign(),
+            "divide": cst.DivideAssign(),
+          }
           return cst.AugAssign(
             target=subscript_target,
-            operator=cst.AddAssign(),
+            operator=rev_aug_ops[method_name],
             value=val_expr,
           )
 
@@ -414,6 +431,9 @@ class FunctionalMutationTransformer(cst.CSTTransformer):
       for part in parts[1:]:
         func_expr = cst.Attribute(value=func_expr, attr=cst.Name(part))
       return cst.Call(func_expr, args=[cst.Arg(value=seed_arg)])
+
+    if fn_name in ("sorted", "min", "max"):
+      return updated_node
 
     cleaned_args = [
       arg for arg in updated_node.args if not (arg.keyword and arg.keyword.value in ("key", "rng", "subkey"))

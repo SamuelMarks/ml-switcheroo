@@ -46,5 +46,5 @@ class GeneratedNet(mlx.nn.Module):
         super().__init__()
 
     def __call__(self, x):
-        x = mlx.core.eval(x, y)
+        x = mx.eval(x, y)
         return x

@@ -311,6 +311,12 @@ class PaxmlAdapter(JAXStackMixin):
         api="praxis.layers.Conv2D",
         args={"out_channels": "filters", "kernel_size": "filter_dims", "in_channels": None},
       )
+    if "Dropout" not in defs:
+      defs["Dropout"] = StandardMap(
+        api="praxis.layers.Dropout",
+        args={"p": "keep_prob"},
+        macro_template="praxis.layers.Dropout(keep_prob=1.0-{p})",
+      )
     return defs
 
   @property

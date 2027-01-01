@@ -271,6 +271,26 @@ class DummySemantics(SemanticsManager):
     return self.verified
 
 
+class _MockHookContext:
+  """Typed hook-context stub capturing injected preamble statements.
+
+  Attributes:
+      preamble_stmts_mock: Captured preamble statement strings (`list[str]`).
+  """
+
+  def __init__(self) -> None:
+    """Initialize empty preamble capture list."""
+    self.preamble_stmts_mock: list[str] = []
+
+  def inject_preamble(self, stmt: str) -> None:
+    """Record an injected preamble statement string.
+
+    Args:
+        stmt: Preamble Python snippet string.
+    """
+    self.preamble_stmts_mock.append(stmt)
+
+
 def get_transformer() -> tuple[ApiTransformer, DummySemantics, RewriterContext]:
   """Gets transformer.
 
@@ -280,9 +300,14 @@ def get_transformer() -> tuple[ApiTransformer, DummySemantics, RewriterContext]:
   semantics = DummySemantics()
   config = RuntimeConfig(source_framework="torch", target_framework="jax", strict_mode=True, source_flavour="torch.nn")
   ctx = RewriterContext(semantics, config)
-  ctx.hook_context = type(
-    "MockHook", (), {"preamble_stmts_mock": [], "inject_preamble": lambda self, s: self.preamble_stmts_mock.append(s)}
-  )()
+  from ml_switcheroo.core.hooks import HookContext
+
+  mock_hook: HookContext = HookContext(
+    semantics=semantics,
+    config=config,
+    preamble_injector=_MockHookContext().inject_preamble,
+  )
+  ctx.hook_context = mock_hook
   transformer = ApiTransformer(ctx)
   return (transformer, semantics, ctx)
 
@@ -635,12 +660,24 @@ def test_normalize_arguments_reconstruct_defaults_error(monkeypatch: pytest.Monk
   """
   (t, _, _) = get_transformer()
   monkeypatch.setattr(t, "_is_module_alias", lambda x: False, raising=False)
+
+  class _RaiseStr:
+    """Stub default value raising `ValueError` on `__str__` conversion."""
+
+    @override
+    def __str__(self) -> str:
+      """Raise `ValueError` to test default reconstruction error guard.
+
+      Returns:
+          Never returns normally; typed as `str` to satisfy `__str__`.
+
+      Raises:
+          ValueError: Always raised for error-handling verification.
+      """
+      raise ValueError("bad default")
+
   original_node = cst.Call(func=cst.Name("func"), args=[])
-  op_details = {
-    "std_args": [
-      {"name": "input", "default": type("RaiseStr", (), {"__str__": lambda self: (_ for _ in ()).throw(ValueError)})()}
-    ]
-  }
+  op_details = {"std_args": [{"name": "input", "default": _RaiseStr()}]}
   args: list[cst.Arg] = normalize_arguments(original_node, original_node, op_details, {}, "torch", t._is_module_alias)
   assert len(args) == 0
 

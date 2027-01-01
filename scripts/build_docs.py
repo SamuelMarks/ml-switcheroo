@@ -7,10 +7,13 @@ This script orchestrates the Sphinx documentation build process, including:
 3.  Building a pure-Python Wheel for the WASM demo.
 """
 
+import csv
+import importlib
 import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 # Configuration
@@ -194,6 +197,96 @@ def calculate_unique_variants() -> None:
     print(f"⚠️ Failed to calculate variants: {e}")
 
 
+def _extract_dist_package_name(dist_info_dir: Path) -> str:
+  """Extract the canonical package name from a ``*.dist-info`` directory.
+
+  Args:
+      dist_info_dir: Path to an installed ``*.dist-info`` metadata directory.
+
+  Returns:
+      Package name declared in ``METADATA`` (or the normalized ``dist-info`` prefix fallback).
+  """
+  metadata_path = dist_info_dir / "METADATA"
+  if metadata_path.is_file():
+    for raw_line in metadata_path.read_text(encoding="utf-8", errors="replace").splitlines():
+      if raw_line.startswith("Name:"):
+        name = raw_line.split(":", 1)[1].strip()
+        if name:
+          return name
+  return dist_info_dir.stem.split("-", 1)[0]
+
+
+def _dist_has_missing_files(site_packages_dir: Path, record_path: Path) -> bool:
+  """Check whether any non-bytecode file listed in ``record_path`` is missing on disk.
+
+  Args:
+      site_packages_dir: Enclosing ``site-packages`` directory for relative ``RECORD`` paths.
+      record_path: Path to a distribution's ``RECORD`` CSV file.
+
+  Returns:
+      ``True`` when at least one recorded non-``.pyc`` file does not exist on disk.
+  """
+  with record_path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+    for row in csv.reader(handle):
+      if not row:
+        continue
+      rel_entry = row[0]
+      if rel_entry.endswith((".pyc", ".pyo")) or "__pycache__" in rel_entry:
+        continue
+      if not (site_packages_dir / rel_entry).exists():
+        return True
+  return False
+
+
+def find_corrupted_venv_packages(site_packages_dirs: Sequence[Path]) -> list[str]:
+  """Identify installed distributions whose ``RECORD`` files reference missing files on disk.
+
+  Interrupted cross-filesystem ``uv`` syncs can leave ``*.dist-info`` directories intact while
+  omitting package modules (such as ``libcst/_flatten_sentinel.py``), which subsequent ``uv sync``
+  runs skip unless ``--reinstall-package`` is supplied.
+
+  Args:
+      site_packages_dirs: Candidate ``site-packages`` directories to audit.
+
+  Returns:
+      Sorted unique package names requiring reinstallation.
+  """
+  corrupted: set[str] = set()
+  for sp_dir in site_packages_dirs:
+    if not sp_dir.is_dir():
+      continue
+    for dist_dir in sorted(sp_dir.glob("*.dist-info")):
+      record_path = dist_dir / "RECORD"
+      if not record_path.is_file():
+        continue
+      pkg_name = _extract_dist_package_name(dist_dir)
+      if pkg_name.lower().replace("-", "_") == "ml_switcheroo":
+        continue
+      if _dist_has_missing_files(sp_dir, record_path):
+        corrupted.add(pkg_name)
+  return sorted(corrupted)
+
+
+def ensure_venv_integrity() -> None:
+  """Detect and repair torn packages inside the active virtual environment via ``uv sync``.
+
+  No-op when running outside a virtual environment (e.g., system Python in release CI) or when all
+  ``*.dist-info/RECORD`` entries are intact.
+  """
+  if sys.prefix == sys.base_prefix:
+    return
+
+  sp_dirs = [Path(entry) for entry in sys.path if "site-packages" in entry]
+  corrupted = find_corrupted_venv_packages(sp_dirs)
+  if not corrupted:
+    return
+
+  print(f"🔧 Repairing torn virtualenv packages ({', '.join(corrupted)})...")
+  cmd = ["uv", "sync", "--all-extras", *(f"--reinstall-package={pkg}" for pkg in corrupted)]
+  subprocess.run(cmd, cwd=PROJECT_ROOT, check=True)
+  importlib.invalidate_caches()
+
+
 def build(build_all: bool = False) -> int:
   """Execute the Sphinx build process.
 
@@ -203,6 +296,7 @@ def build(build_all: bool = False) -> int:
   Returns:
       The return code from the sphinx-build command.
   """
+  ensure_venv_integrity()
   calculate_unique_variants()
   build_wheel()
   copy_external_wheels()

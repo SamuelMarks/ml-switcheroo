@@ -6,7 +6,7 @@ import tensorflow as tf
 class LayerNormModel:
   """Test double `LayerNormModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, normalized_shape: int):
+  def __init__(self, normalized_shape: int) -> None:
     """Initializes the LayerNormModel instance.
 
     Args:

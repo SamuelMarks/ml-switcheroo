@@ -7,7 +7,7 @@ from flax import nnx
 class FlattenModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, start_dim: int = 1):
+  def __init__(self, start_dim: int = 1) -> None:
     """Initializes the FlattenModel instance.
 
     Args:

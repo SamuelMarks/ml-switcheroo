@@ -44,7 +44,7 @@ WeightRule = dict[str, str | tuple[int, ...] | None]
 class WeightScriptGenerator:
   """Generate a Python script to migrate weights between frameworks."""
 
-  def __init__(self, semantics: SemanticsManager, config: RuntimeConfig):
+  def __init__(self, semantics: SemanticsManager, config: RuntimeConfig) -> None:
     """Initialize the generator.
 
     Args:
@@ -478,7 +478,6 @@ def convert_rng_between_dialects(
 if typing.TYPE_CHECKING:
   from ml_switcheroo_compiler.contracts.conversion_pipeline import DialectConversionOutput
   from ml_switcheroo_compiler.core.errors import CompilerDomainError
-  from ml_switcheroo_ir import Result
 
   from ml_switcheroo.core.monad import CompileM
   from ml_switcheroo.errors import SwitcherooDomainError

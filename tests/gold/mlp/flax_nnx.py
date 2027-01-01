@@ -8,7 +8,7 @@ from flax import nnx
 class MLP(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, in_features: int, hidden_features: int, out_features: int, rngs: nnx.Rngs):
+  def __init__(self, in_features: int, hidden_features: int, out_features: int, rngs: nnx.Rngs) -> None:
     """Initializes the MLP instance.
 
     Args:

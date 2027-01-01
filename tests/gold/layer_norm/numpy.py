@@ -7,7 +7,7 @@ import numpy.typing
 class LayerNormModel:
   """Sentinel `LayerNormModel` fixture class used in numpy tests."""
 
-  def __init__(self, normalized_shape: int, eps: float = 1e-05):
+  def __init__(self, normalized_shape: int, eps: float = 1e-05) -> None:
     """Initializes the LayerNormModel instance.
 
     Args:

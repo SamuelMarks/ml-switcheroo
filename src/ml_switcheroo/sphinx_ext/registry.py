@@ -267,7 +267,9 @@ def _collect_adapter_examples(
   display_fw = str(adapter.display_name) if adapter.display_name else key.title()
 
   for tier_name, code in adapter.get_tiered_examples().items():
-    req_tier = "array" if "math" in tier_name else ("neural" if "neural" in tier_name else "extras")
+    adapter_tiers = (tier_metadata or {}).get(key, [])
+    is_neural_tier = "neural" in tier_name or ("tier4" in tier_name and "neural" in adapter_tiers)
+    req_tier = "array" if "math" in tier_name else ("neural" if is_neural_tier else "extras")
     tgt_fw, tgt_flavour = _resolve_default_target(
       src_fw,
       parent_key,

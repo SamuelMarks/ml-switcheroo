@@ -7,7 +7,7 @@ import torch.nn as nn
 class BNModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, num_features: int):
+  def __init__(self, num_features: int) -> None:
     """Initializes the BNModel instance.
 
     Args:

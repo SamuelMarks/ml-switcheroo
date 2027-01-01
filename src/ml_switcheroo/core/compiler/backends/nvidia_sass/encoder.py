@@ -2,6 +2,7 @@
 
 Encodes and decodes 128-bit SM80/SM89/SM90/SM100 SASS machine words `(word_lo: u64, word_hi: u64)`
 with exact bitfield layout:
+
 - `word_hi[63:41]` (bits `[127:105]`, 23 bits): Hardware Warp-Scheduler Control Word
   (`stall_count` `[44:41]`, `yield_flag` `[45]`, `write_barrier` `[48:46]`, `read_barrier` `[51:49]`,
   `wait_barrier_mask` `[57:52]`, `reuse_mask` `[61:58]`, `sm_gen_tag` `[63:62]`).
@@ -444,6 +445,7 @@ def _encode_form1_payload(
   """Encode a Form-1 (32-bit immediate / constant-bank / memory-offset / branch) 72-bit payload.
 
   Subform selector in `hi40[39:38]` (`2 bits`):
+
   - `0` (`<= 4` operands, general 32-bit immediate / cbank / memory offset / branch):
     `hi40[37:36]` = `imm_slot_idx` (`0..3`), `hi40[35:32]` = `imm_kind` (`0..15`),
     and 3 non-imm slots x 10 bits in `hi40[29:0]`.
@@ -1169,7 +1171,7 @@ def decode_instruction_128(
       word_lo: Low 64-bit little-endian instruction word (`[63:0]`).
       word_hi: High 64-bit little-endian instruction word (`[127:64]`).
       pc: Byte offset of this instruction inside `.text.<kernel>`.
-      sm_arch: Target SM architecture context (`'sm_80'`..`'sm_100'`).
+      sm_arch: Target SM architecture context (``'sm_80'`` .. ``'sm_100'``).
 
   Returns:
       `Ok(NvidiaSassInstruction)` with decoded control codes and operands, or `Err(SwitcherooDomainError)`.
@@ -1288,7 +1290,7 @@ def decode_sass_program_128(
 
   Args:
       text_bytes: Raw `.text.<kernel>` machine code bytes (must be a multiple of 16 bytes).
-      sm_arch: Target SM architecture (`'sm_80'`..`'sm_100'`).
+      sm_arch: Target SM architecture (``'sm_80'`` .. ``'sm_100'``).
 
   Returns:
       `Ok(list[NvidiaSassNode])` or `Err(SwitcherooDomainError)`.

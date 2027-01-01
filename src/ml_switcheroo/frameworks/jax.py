@@ -274,10 +274,46 @@ class JaxCoreAdapter(JAXStackMixin):
     defs = load_definitions("jax")
     defs["zeros"] = StandardMap(api="jax.numpy.zeros", args={})
     defs["ones"] = StandardMap(api="jax.numpy.ones", args={})
+    defs["div"] = StandardMap(api="jax.numpy.divide", args={"input": "x1", "other": "x2"})
+    defs["dot"] = StandardMap(api="jax.numpy.dot", args={"input": "a", "tensor": "b"})
+    defs["round"] = StandardMap(api="jax.numpy.round", args={"input": "a", "decimals": "decimals"})
+    core_jnp_ops: dict[str, str] = {
+      "abs": "jax.numpy.abs",
+      "add": "jax.numpy.add",
+      "sub": "jax.numpy.subtract",
+      "mul": "jax.numpy.multiply",
+      "sin": "jax.numpy.sin",
+      "cos": "jax.numpy.cos",
+      "tan": "jax.numpy.tan",
+      "asin": "jax.numpy.arcsin",
+      "acos": "jax.numpy.arccos",
+      "atan": "jax.numpy.arctan",
+      "sinh": "jax.numpy.sinh",
+      "cosh": "jax.numpy.cosh",
+      "tanh": "jax.numpy.tanh",
+      "exp": "jax.numpy.exp",
+      "expm1": "jax.numpy.expm1",
+      "log": "jax.numpy.log",
+      "log1p": "jax.numpy.log1p",
+      "sqrt": "jax.numpy.sqrt",
+      "square": "jax.numpy.square",
+      "floor": "jax.numpy.floor",
+      "ceil": "jax.numpy.ceil",
+    }
+    for op_key, api_path in core_jnp_ops.items():
+      defs[op_key] = StandardMap(api=api_path)
+    defs.setdefault("subtract", StandardMap(api="jax.numpy.subtract"))
+    defs.setdefault("multiply", StandardMap(api="jax.numpy.multiply"))
+    defs.setdefault("divide", StandardMap(api="jax.numpy.divide"))
+    defs.setdefault("maximum", StandardMap(api="jax.numpy.maximum"))
+    defs.setdefault("minimum", StandardMap(api="jax.numpy.minimum"))
     defs.setdefault("full", StandardMap(api="jax.numpy.full"))
     defs.setdefault("empty", StandardMap(api="jax.numpy.empty"))
     defs.setdefault("matmul", StandardMap(api="jax.numpy.matmul"))
     defs.setdefault("relu", StandardMap(api="jax.nn.relu"))
+    defs.setdefault("Save", StandardMap(api="jax.numpy.save", requires_plugin="io_handler"))
+    defs.setdefault("save", StandardMap(api="jax.numpy.save", requires_plugin="io_handler"))
+    defs.setdefault("load", StandardMap(api="jax.numpy.load", requires_plugin="io_handler"))
     return defs
 
   def _collect_ghost(self, category: SemanticTier) -> list[GhostRef]:

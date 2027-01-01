@@ -633,7 +633,7 @@ class RdnaDualInstruction(RdnaNode):
 
   @override
   def to_text(self) -> str:
-    """Render the VOPD dual-issue instruction pair joined with ` :: `.
+    """Render the VOPD dual-issue instruction pair joined with ``"::"``.
 
     Returns:
         Rendered VOPD dual-issue line.

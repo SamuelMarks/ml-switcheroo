@@ -1,6 +1,7 @@
 """AMDHSA Code Object v5 (`s[0:1]` Kernarg) ABI, Wave32 Prologue/Epilogue, and Pure-Python MsgPack Metadata.
 
-Synthesizes authentic ROCm / AMDHSA Code Object v5 kernel ABIs across `gfx1030`..`gfx1200`:
+Synthesizes authentic ROCm / AMDHSA Code Object v5 kernel ABIs across ``gfx1030`` .. ``gfx1200``:
+
 1. 8-byte aligned `global_buffer` pointers in the `s[0:1]` kernarg segment + `n_elements` + `wg_size_x`.
 2. Wave32 thread-indexing prologue (`v1 = (s2 * wg_size_x + v0) << 2`) and `s_and_saveexec_b32` bounds guard.
 3. Scalar `s_load_dwordx2`/`s_load_b64` kernarg loads + SGPR-base `global_load_*` or 64-bit `v[2m:2m+1]` pointers.

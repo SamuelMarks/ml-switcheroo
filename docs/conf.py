@@ -38,9 +38,9 @@ def _is_inspectable(
       obj: Candidate object.
 
   Returns:
-      True if non-None and not a scalar primitive.
+      True if non-None and not a scalar primitive or property descriptor.
   """
-  return obj is not None and not isinstance(obj, (int, float, bool))
+  return obj is not None and not isinstance(obj, (str, int, float, bool, property))
 
 
 # -- Warning Suppression -----------------------------------------------------
@@ -51,7 +51,19 @@ warnings.filterwarnings("ignore", category=FutureWarning, module="keras.src.expo
 # -- Path setup --------------------------------------------------------------
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__)), "src")))
 
-from ml_switcheroo import __version__ as _pkg_version  # noqa: E402
+
+def _load_package_version() -> str:
+  """Load `ml_switcheroo.__version__` after configuring `sys.path`.
+
+  Returns:
+      Package version string.
+  """
+  from ml_switcheroo import __version__
+
+  return __version__
+
+
+_pkg_version = _load_package_version()
 
 # -- Project information -----------------------------------------------------
 project = "ml-switcheroo"

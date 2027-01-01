@@ -7,7 +7,7 @@ import torch.nn as nn
 class LSTMModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, input_size: int, hidden_size: int):
+  def __init__(self, input_size: int, hidden_size: int) -> None:
     """Initializes the LSTMModel instance.
 
     Args:

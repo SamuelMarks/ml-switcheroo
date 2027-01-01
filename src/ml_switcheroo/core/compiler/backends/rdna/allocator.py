@@ -1,6 +1,7 @@
 """Multi-Bank Aligned Register Allocator & 64-Bit Carry-Propagating Pointer Helpers for AMD RDNA.
 
 Coordinates physical register allocation across:
+
 - Wave32 Vector GPR file (`v0..v255`, reserving `v0 = workitem_id_x`, `v1 = global_byte_offset`,
   and `v[2:3]` = 64-bit prologue/epilogue scratch address pair, supporting `1`, `2`, `4`, and `8`-VGPR
   aligned blocks for global pointers, `ds_load_b128`, and `v_wmma_f32_16x16x16_f16` Matrix Cores).

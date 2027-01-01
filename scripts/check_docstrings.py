@@ -165,7 +165,7 @@ def is_arg_documented(doc: str, arg_name: str) -> bool:
   stripped = arg_name.lstrip("_")
   if stripped and stripped != arg_name:
     candidates.append(re.escape(stripped))
-  pattern = rf"(?:^|{_NL})\s*\*{{0,2}}(?:{'|'.join(candidates)})\s*(?:\([^:{_NL}]*\))?\s*:"
+  pattern = rf"(?:^|{_NL})\s*\*{{0,2}}(?:{'|'.join(candidates)})\s*(?:\([^:{_NL}]*\))?\s*:[ \t]*\S"
   return bool(re.search(pattern, target))
 
 
@@ -216,20 +216,27 @@ def is_generator_function(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
   return False
 
 
+_NON_RETURNING_TYPE_NAMES: frozenset[str] = frozenset({"None", "NoReturn", "Never"})
+
+
 def has_non_none_return(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-  """Check whether a function AST node has a non-`None` return annotation.
+  """Check whether a function AST node has a value-producing return annotation.
+
+  Exempts ``None``, ``NoReturn``, and ``Never`` return annotations.
 
   Args:
       node: Function or async function AST definition node.
 
   Returns:
-      True if `node.returns` is present and not `None`.
+      True if `node.returns` is present and not `None` / `NoReturn` / `Never`.
   """
   if node.returns is None:
     return False
   if isinstance(node.returns, ast.Constant) and node.returns.value is None:
     return False
-  return not (isinstance(node.returns, ast.Name) and node.returns.id == "None")
+  if isinstance(node.returns, ast.Name) and node.returns.id in _NON_RETURNING_TYPE_NAMES:
+    return False
+  return not (isinstance(node.returns, ast.Attribute) and node.returns.attr in _NON_RETURNING_TYPE_NAMES)
 
 
 def is_return_documented(doc: str) -> bool:

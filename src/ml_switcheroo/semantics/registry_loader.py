@@ -685,8 +685,10 @@ class RegistryLoader:
         if tier not in self.mgr._providers[fw_name]:
           self.mgr._providers[fw_name][tier] = provider_rec.to_provider_dict()
 
-        # 2. Register SOURCE identification
-        self.mgr._source_registry[path] = (fw_name, tier)
+        # 2. Register SOURCE identification (do not steal root namespace of another registered framework)
+        path_root = path.split(".")[0]
+        if path_root == fw_name or path_root not in available_frameworks():
+          self.mgr._source_registry[path] = (fw_name, tier)
 
   def _apply_wiring(self, fw_name: str, adapter: FrameworkAdapter | RegisteredAdapterObject) -> None:
     """Execute manual wiring callback on the adapter.

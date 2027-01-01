@@ -41,7 +41,7 @@ class SimulatedReflection:
   find the best candidate.
   """
 
-  def __init__(self, framework: str):
+  def __init__(self, framework: str) -> None:
     """Initialize the reflection engine.
 
     Args:

@@ -6,7 +6,7 @@ import tensorflow as tf
 class ConvModel:
   """Test double `ConvModel` implementing `call` for tensorflow tests."""
 
-  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3):
+  def __init__(self, in_channels: int, out_channels: int, kernel_size: int = 3) -> None:
     """Initializes the ConvModel instance.
 
     Args:

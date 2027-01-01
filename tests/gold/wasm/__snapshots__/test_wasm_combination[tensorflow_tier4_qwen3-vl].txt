@@ -1,5 +1,4 @@
 --- Forward ---
-import mlx
 import mlx.nn as nn
 import mlx.core as mx
 
@@ -32,7 +31,6 @@ class Qwen3VLPatchEmbed(nn.Module):
         return tf.reshape(out, [seq_len, cfg.hidden_size])
 
 --- Backward ---
-import tensorflow.keras.layers as layers
 import tensorflow as tf
 
 class Qwen3VLVisionConfig:

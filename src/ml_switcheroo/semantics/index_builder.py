@@ -20,6 +20,41 @@ _TIER_SCORE_OFFSETS: dict[str, int] = {
   SemanticTier.EXTRAS.value: -100,
 }
 
+_TF_MATH_TOPLEVEL_ALIASES: frozenset[str] = frozenset(
+  {
+    "abs",
+    "add",
+    "cos",
+    "divide",
+    "exp",
+    "log",
+    "maximum",
+    "minimum",
+    "multiply",
+    "negative",
+    "pow",
+    "reduce_all",
+    "reduce_any",
+    "reduce_max",
+    "reduce_mean",
+    "reduce_min",
+    "reduce_prod",
+    "reduce_sum",
+    "sigmoid",
+    "sin",
+    "sqrt",
+    "square",
+    "subtract",
+    "tanh",
+  }
+)
+
+_SUPPLEMENTAL_MODULE_ALIASES: tuple[tuple[str, str], ...] = (
+  ("keras.ops.", "ops."),
+  ("jax.nn.", "jnn."),
+  ("praxis.layers.", "pl."),
+)
+
 
 @typing.runtime_checkable
 class _ReverseIndexBearing(typing.Protocol):
@@ -216,15 +251,55 @@ class IndexBuilder:
     return int(score + len(raw_vars))
 
   @staticmethod
+  def _should_index_variant_api(api_name: str, abstract_id: str, macro_template: str | None) -> bool:
+    """Return whether ``api_name`` should be registered as a reverse-lookup key for ``abstract_id``.
+
+    Variants backed by a composite ``macro_template`` whose helper ``api_name`` leaf differs
+    from ``abstract_id`` (such as ``relu -> numpy.maximum`` or ``Addcdiv -> tf.math.add``)
+    must not hijack reverse lookup for the helper function itself.
+
+    Args:
+        api_name: Concrete variant API path string.
+        abstract_id: Canonical abstract operation identifier.
+        macro_template: Optional macro expansion template string on the variant.
+
+    Returns:
+        ``True`` if ``api_name`` is a valid reverse-lookup key for ``abstract_id``.
+    """
+    if not macro_template:
+      return True
+    return api_name.rsplit(".", 1)[-1].lower() == abstract_id.lower()
+
+  @staticmethod
+  def _score_for_candidate(cand: str, abs_id: str, base_score: int) -> int:
+    """Adjust ``base_score`` for a specific reverse-index candidate ``cand`` against ``abs_id``.
+
+    Penalizes trailing-underscore in-place operation IDs (e.g. ``Sigmoid_``, ``Cos_``)
+    when ``cand`` itself is not an in-place ``*_`` method.
+
+    Args:
+        cand: Candidate reverse-index API string.
+        abs_id: Abstract operation identifier string.
+        base_score: Operation-level base priority score from ``_get_priority``.
+
+    Returns:
+        Candidate-specific disambiguation score.
+    """
+    api_leaf = cand.rsplit(".", 1)[-1].lstrip("; ").removeprefix("Macro.")
+    if abs_id.endswith("_") and not api_leaf.endswith("_"):
+      return base_score - 500
+    return base_score
+
+  @staticmethod
   def _expand_alias_candidates(api_name: str, alias_map: typing.Mapping[str, str]) -> list[str]:
-    """Expand ``api_name`` across bidirectional module/alias rewrites.
+    """Expand ``api_name`` across bidirectional module/alias and canonical submodule rewrites.
 
     Args:
         api_name: Concrete API path string.
         alias_map: Mapping from short import aliases to canonical module paths.
 
     Returns:
-        Ordered list of candidate API lookup strings.
+        Deduplicated ordered list of candidate API lookup strings.
     """
     candidates = [api_name]
     parts = api_name.split(".")
@@ -233,7 +308,29 @@ class IndexBuilder:
     for alias_name, module_path in alias_map.items():
       if api_name.startswith(module_path + "."):
         candidates.append(alias_name + api_name[len(module_path) :])
-    return candidates
+
+    for full_prefix, short_prefix in _SUPPLEMENTAL_MODULE_ALIASES:
+      for item in list(candidates):
+        if item.startswith(full_prefix):
+          candidates.append(short_prefix + item[len(full_prefix) :])
+        elif item.startswith(short_prefix):
+          candidates.append(full_prefix + item[len(short_prefix) :])
+
+    for item in list(candidates):
+      if item in ("tf.linalg.matmul", "tensorflow.linalg.matmul"):
+        candidates.extend(("tf.matmul", "tensorflow.matmul"))
+      elif item == "torch.nn.functional.relu":
+        candidates.append("torch.relu")
+      else:
+        for tf_root in ("tf.", "tensorflow."):
+          if item.startswith(tf_root):
+            suffix = item[len(tf_root) :]
+            if suffix in _TF_MATH_TOPLEVEL_ALIASES:
+              candidates.append(f"{tf_root}math.{suffix}")
+            elif suffix.startswith("math.") and suffix[5:] in _TF_MATH_TOPLEVEL_ALIASES:
+              candidates.append(f"{tf_root}{suffix[5:]}")
+
+    return list(dict.fromkeys(candidates))
 
   @classmethod
   def _register_typed_operation_api(
@@ -259,11 +356,13 @@ class IndexBuilder:
     """
     projected_details = manager.data[abstract_id]
     for cand in cls._expand_alias_candidates(api_name, alias_map):
+      cand_score = cls._score_for_candidate(cand, abstract_id, score)
       if cand in manager._typed_reverse_index:
         existing_id, existing_op = manager._typed_reverse_index[cand]
         existing_tier = manager._key_origins.get(existing_id)
-        existing_score = cls._get_priority(existing_id, existing_op, existing_tier, priority_scores)
-        if score > existing_score:
+        existing_base = cls._get_priority(existing_id, existing_op, existing_tier, priority_scores)
+        existing_score = cls._score_for_candidate(cand, existing_id, existing_base)
+        if cand_score > existing_score:
           manager._typed_reverse_index[cand] = (abstract_id, op_def)
           manager._reverse_index[cand] = (abstract_id, projected_details)
       else:
@@ -298,11 +397,13 @@ class IndexBuilder:
     )
 
     for cand in cls._expand_alias_candidates(api_name, alias_map):
+      cand_score = cls._score_for_candidate(cand, abstract_id, score)
       if cand in manager._reverse_index:
         existing_id, existing_details = manager._reverse_index[cand]
         existing_tier = manager._key_origins.get(existing_id)
-        existing_score = cls._get_priority(existing_id, existing_details, existing_tier, priority_scores)
-        if score > existing_score:
+        existing_base = cls._get_priority(existing_id, existing_details, existing_tier, priority_scores)
+        existing_score = cls._score_for_candidate(cand, existing_id, existing_base)
+        if cand_score > existing_score:
           manager._reverse_index[cand] = (abstract_id, details)
           if op_model is not None:
             manager._typed_reverse_index[cand] = (abstract_id, op_model)
@@ -373,7 +474,9 @@ class IndexBuilder:
       for impl in variants.values():
         if isinstance(impl, dict):
           api_name = impl.get("api")
-          if isinstance(api_name, str) and api_name:
+          raw_macro = impl.get("macro_template")
+          macro_str = raw_macro if isinstance(raw_macro, str) else None
+          if isinstance(api_name, str) and api_name and cls._should_index_variant_api(api_name, abstract_id, macro_str):
             cls._register_api_candidates(manager, api_name, abstract_id, details, score, alias_map, priority_scores)
 
   @classmethod
@@ -409,7 +512,11 @@ class IndexBuilder:
 
       indexed_canonical.add(abstract_id)
       for variant in op_def.variants.values():
-        if variant is not None and variant.api:
+        if (
+          variant is not None
+          and variant.api
+          and cls._should_index_variant_api(variant.api, abstract_id, variant.macro_template)
+        ):
           cls._register_typed_operation_api(
             manager,
             variant.api,

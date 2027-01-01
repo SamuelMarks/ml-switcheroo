@@ -7,7 +7,7 @@ from flax import nnx
 class LSTMModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, input_size: int, hidden_size: int, rngs: nnx.Rngs):
+  def __init__(self, input_size: int, hidden_size: int, rngs: nnx.Rngs) -> None:
     """Initializes the LSTMModel instance.
 
     Args:

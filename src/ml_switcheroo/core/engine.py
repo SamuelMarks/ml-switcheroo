@@ -225,6 +225,16 @@ class ASTEngine:
               strict_mode=self.strict_mode,
               hook_registry=self.hook_registry,
             )
+            if isinstance(engine_to_ir, ASTEngine):
+              engine_to_ir.config = self.config.model_copy(
+                update={
+                  "source_framework": self.source,
+                  "source_flavour": None,
+                  "target_framework": "ir",
+                  "target_flavour": None,
+                  "intermediate": None,
+                }
+              )
             return lift_domain_conversion_result(engine_to_ir.run(src_code, execution_context=exec_ctx))
 
           def _ir_hop_from(ir_code: str) -> CompileM[CompileEnv, str, SwitcherooDomainError]:
@@ -243,6 +253,16 @@ class ASTEngine:
               strict_mode=self.strict_mode,
               hook_registry=self.hook_registry,
             )
+            if isinstance(engine_from_ir, ASTEngine):
+              engine_from_ir.config = self.config.model_copy(
+                update={
+                  "source_framework": "ir",
+                  "source_flavour": None,
+                  "target_framework": self.target,
+                  "target_flavour": None,
+                  "intermediate": None,
+                }
+              )
             return lift_domain_conversion_result(engine_from_ir.run(ir_code, execution_context=exec_ctx))
 
           ir_pipeline = kleisli_pipeline([_ir_hop_to, _ir_hop_from])
@@ -708,12 +728,18 @@ class ASTEngine:
 
     # 4. Import Fixing
     if self.config.enable_import_fixer:
-      usage_scanner = GlobalUsageScanner()
-      tree.visit(usage_scanner)
-      used_names = usage_scanner.used_names
-
       resolver = ImportResolver(self.semantics)
       resolution_plan = resolver.resolve(tree, self.target)
+
+      usage_scanner = GlobalUsageScanner()
+      tree.visit(usage_scanner)
+      used_names = set(usage_scanner.used_names)
+      from ml_switcheroo.core.import_fixer.resolution import ResolutionPlan
+
+      if isinstance(resolution_plan, ResolutionPlan):
+        for mod_prefix, alias_name in resolution_plan.path_to_alias.items():
+          if resolver._is_path_used(tree, mod_prefix):
+            used_names.add(alias_name)
 
       source_frameworks = self.semantics.get_framework_ecosystem(self.config.source_framework)
       source_frameworks.update(self.semantics.get_framework_ecosystem(self.config.effective_source))
@@ -737,7 +763,10 @@ class ASTEngine:
 
     if self.strict_mode:
       tracer.start_phase("Structural Linter", "Safety Verification")
-      struct_diags = lint_structure(tree, self.target, forbidden_roots={self.source})
+      src_eco = self.semantics.get_framework_ecosystem(self.source)
+      src_eco.update(self.semantics.get_framework_ecosystem(self.config.source_framework))
+      tgt_eco = self.semantics.get_framework_ecosystem(self.target)
+      struct_diags = lint_structure(tree, self.target, forbidden_roots=(src_eco - tgt_eco) or {self.source})
       list_errors = [d.message for d in struct_diags]
       if list_errors:
         tracer.log_warning(f"Linter errors: {list_errors}")

@@ -6,11 +6,12 @@ class SimpleMLP(keras.Layer):
     # Tier 2: Praxis Layer Definition
     # Note the use of 'setup()' instead of '__init__'
 
-    def setup(self):
+    def __init__(self):
+        super().__init__()
         # Layers are instantiated in setup()
         self.fc1 = layers.Dense(units=128)
         self.fc2 = layers.Dense(units=10)
-        self.dropout = layers.AlphaDropout(p=0.5)
+        self.dropout = layers.Dropout(rate=0.5)
 
     def call(self, x):
         x = self.fc1(x)
@@ -19,6 +20,7 @@ class SimpleMLP(keras.Layer):
         return self.fc2(x)
 
 --- Backward ---
+import jax
 import praxis.base_layer as base_layer
 import praxis.layers as pl
 

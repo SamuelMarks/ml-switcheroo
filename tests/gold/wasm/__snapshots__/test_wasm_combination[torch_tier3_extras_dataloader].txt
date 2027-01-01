@@ -1,5 +1,4 @@
 --- Forward ---
-import jax.numpy as jnp
 from torch.utils.data import DataLoader, TensorDataset
 
 def create_loader(data, targets):
@@ -19,7 +18,6 @@ def create_loader(data, targets):
 
 --- Backward ---
 import torch
-from torch.utils.data import DataLoader, TensorDataset
 
 def create_loader(data, targets):
     # <SWITCHEROO_FAILED_TO_TRANS>

@@ -1,23 +1,43 @@
 --- Forward ---
-import keras.ops as ops
+import numpy as np
 
 def serialize_data(arr, filename):
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'numpy.save' -> 'keras'
+    # Hint: Replace 'numpy.save' with an explicit 'keras' implementation.
     # Tier 3: IO Persistence
     # Use standard binary format (.npy)
     np.save(file=filename, arr=arr)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'numpy.load' -> 'keras'
+    # Hint: Replace 'numpy.load' with an explicit 'keras' implementation.
 
     # Reload
     loaded = np.load(file=filename)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
     return loaded
 
 --- Backward ---
 import numpy as np
 
 def serialize_data(arr, filename):
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'numpy.save' -> 'keras'
+    # Hint: Replace 'numpy.save' with an explicit 'keras' implementation.
     # Tier 3: IO Persistence
     # Use standard binary format (.npy)
     np.save(file=filename, arr=arr)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
+    # <SWITCHEROO_FAILED_TO_TRANS>
+    # Reason: No mapping available for 'numpy.load' -> 'keras'
+    # Hint: Replace 'numpy.load' with an explicit 'keras' implementation.
 
     # Reload
     loaded = np.load(file=filename)
+    # </SWITCHEROO_FAILED_TO_TRANS>
+    ...
     return loaded

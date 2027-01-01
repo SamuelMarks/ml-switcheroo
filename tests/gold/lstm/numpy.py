@@ -7,7 +7,7 @@ import numpy.typing
 class LSTMModel:
   """Sentinel `LSTMModel` fixture class used in numpy tests."""
 
-  def __init__(self, input_size: int, hidden_size: int):
+  def __init__(self, input_size: int, hidden_size: int) -> None:
     """Initializes the LSTMModel instance.
 
     Args:

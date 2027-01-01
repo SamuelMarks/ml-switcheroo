@@ -5,16 +5,12 @@ Provides lifecycle hooks to:
 2. Copy the distribution wheel to the static directory for the WASM demo.
 """
 
-import typing
-
-if typing.TYPE_CHECKING:
-  pass
-
 import json
 import logging
 import os
 import re
 import shutil
+import typing
 from pathlib import Path
 
 ON_DEVICE_WHEEL_PACKAGES: tuple[str, ...] = (

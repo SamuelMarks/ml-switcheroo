@@ -7,7 +7,7 @@ import mlx.nn as nn
 class EmbeddingModel:
   """Sentinel `EmbeddingModel` fixture class used in MLX tests."""
 
-  def __init__(self, num_embeddings: int, embedding_dim: int):
+  def __init__(self, num_embeddings: int, embedding_dim: int) -> None:
     """Initializes the EmbeddingModel instance.
 
     Args:

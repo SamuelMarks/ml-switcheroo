@@ -61,7 +61,7 @@ def rewrite_as_inline_lambda(lambda_str: str, args: list[cst.Arg]) -> cst.Call:
 class MacroSubstitutionTransformer(cst.CSTTransformer):
   """Substitute variables inside a parsed macro expression with CST nodes."""
 
-  def __init__(self, arg_map: dict[str, cst.BaseExpression]):
+  def __init__(self, arg_map: dict[str, cst.BaseExpression]) -> None:
     """Initialize the transformer with an argument map.
 
     Args:

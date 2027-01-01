@@ -1,5 +1,4 @@
 --- Forward ---
-import numpy as np
 import jax.lax as lax
 
 # Pure JAX representation of VisionFrontEnd
@@ -23,7 +22,6 @@ class VisionFrontEnd:
         ...
 
 --- Backward ---
-import jax.numpy as jnp
 import jax.lax as lax
 
 # Pure JAX representation of VisionFrontEnd

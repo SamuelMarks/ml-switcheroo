@@ -1,6 +1,7 @@
 """NVIDIA SASS Compiler Backend implementation (`sm_80`, `sm_89`, `sm_90`, `sm_100`).
 
 Orchestrates the full Tier-3 hardware compilation pipeline from `ProvenGraph[AcyclicSortedPhase]`:
+
 1. Constant Bank 0 (`c[0x0][0x160+ / 0x210+ / 0x380+]`) ABI planning and SIMT thread-indexed prologue.
 2. Hardware-legal 64-bit pointer, warp-shuffle, and multi-arch Tensor Core (`HMMA`/`WGMMA`/`UTCMMA`) synthesis.
 3. Global DRAM `STG.E.SYS` output writeback epilogue and `EXIT;`.

@@ -7,7 +7,7 @@ import numpy.typing
 class FlattenModel:
   """Sentinel `FlattenModel` fixture class used in numpy tests."""
 
-  def __init__(self, start_dim: int = 1):
+  def __init__(self, start_dim: int = 1) -> None:
     """Initializes the FlattenModel instance.
 
     Args:

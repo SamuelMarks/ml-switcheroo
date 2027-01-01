@@ -1,5 +1,4 @@
 --- Forward ---
-import mlx
 import mlx.core as mx
 
 class Model(tf.Module):
@@ -10,10 +9,9 @@ class Model(tf.Module):
     self.b = tf.Variable(mx.zeros([out_features]))
 
   def __call__(self, x):
-    return tf.matmul(x, self.w) + self.b
+    return mx.matmul(x, self.w) + self.b
 
 --- Backward ---
-import tensorflow.keras.layers as layers
 import tensorflow as tf
 
 class Model(tf.keras.layers.Layer):
@@ -24,4 +22,4 @@ class Model(tf.keras.layers.Layer):
     self.b = tf.Variable(tf.zeros([out_features]))
 
   def call(self, x):
-    return tf.matmul(x, self.w) + self.b
+    return tf.linalg.matmul(x, self.w) + self.b

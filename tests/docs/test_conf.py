@@ -147,8 +147,11 @@ def test_linkcode_resolve_no_source_file(monkeypatch: pytest.MonkeyPatch) -> Non
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
+  def _no_src_target() -> None:
+    """Stub callable used to verify `linkcode_resolve` when `getsourcefile` returns `None`."""
+
   mock_mod = types.ModuleType("test_mod")
-  monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
+  monkeypatch.setattr(mock_mod, "my_attr", _no_src_target, raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
   monkeypatch.setattr(inspect, "getsourcefile", lambda o: None)
@@ -166,14 +169,19 @@ def test_linkcode_resolve_outside_repo(monkeypatch: pytest.MonkeyPatch) -> None:
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
+  def _sample_ext_target() -> None:
+    """Stub callable used to verify `linkcode_resolve` on external file paths."""
+
   mock_mod = types.ModuleType("test_mod")
-  monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
+  monkeypatch.setattr(mock_mod, "my_attr", _sample_ext_target, raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
   monkeypatch.setattr(inspect, "getsourcefile", lambda o: "/usr/lib/python3.10/os.py")
   monkeypatch.setattr(inspect, "getsourcelines", lambda o: (["line"], 1))
 
   assert linkcode_resolve("py", {"module": "test_mod", "fullname": "my_attr"}) is None
+  monkeypatch.setattr(mock_mod, "str_attr", "some_val", raising=False)
+  assert linkcode_resolve("py", {"module": "test_mod", "fullname": "str_attr"}) is None
 
 
 def test_linkcode_resolve_success(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,8 +193,11 @@ def test_linkcode_resolve_success(monkeypatch: pytest.MonkeyPatch) -> None:
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
+  def _sample_ok_target() -> None:
+    """Stub callable used to verify `linkcode_resolve` URL formatting."""
+
   mock_mod = types.ModuleType("test_mod")
-  monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
+  monkeypatch.setattr(mock_mod, "my_attr", _sample_ok_target, raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
   project_root = docs_dir.parent
@@ -209,8 +220,11 @@ def test_linkcode_resolve_value_error(monkeypatch: pytest.MonkeyPatch) -> None:
   namespace = runpy.run_path(str(docs_dir / "conf.py"))
   linkcode_resolve = namespace["linkcode_resolve"]
 
+  def _sample_err_target() -> None:
+    """Stub callable used to verify `linkcode_resolve` cross-drive handling."""
+
   mock_mod = types.ModuleType("test_mod")
-  monkeypatch.setattr(mock_mod, "my_attr", "some_val", raising=False)
+  monkeypatch.setattr(mock_mod, "my_attr", _sample_err_target, raising=False)
   monkeypatch.setitem(sys.modules, "test_mod", mock_mod)
 
   monkeypatch.setattr(inspect, "getsourcefile", lambda o: "C:\\Windows\\System32")

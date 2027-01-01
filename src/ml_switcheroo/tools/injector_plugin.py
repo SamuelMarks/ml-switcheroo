@@ -79,7 +79,7 @@ class BodyExtractor(cst.CSTVisitor):
   Used to preserve user implementation logic during scaffolding updates.
   """
 
-  def __init__(self, func_name: str):
+  def __init__(self, func_name: str) -> None:
     """Initialize the extractor to look for a function by name.
 
     Args:
@@ -113,7 +113,7 @@ class BodyExtractor(cst.CSTVisitor):
 class PluginGenerator:
   """Write Python plugin files to disk based on scaffold definitions."""
 
-  def __init__(self, plugins_dir: Path):
+  def __init__(self, plugins_dir: Path) -> None:
     """Initialize the generator.
 
     Args:

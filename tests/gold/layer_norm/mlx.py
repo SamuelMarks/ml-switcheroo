@@ -7,7 +7,7 @@ import mlx.nn as nn
 class LayerNormModel:
   """Sentinel `LayerNormModel` fixture class used in MLX tests."""
 
-  def __init__(self, normalized_shape: int):
+  def __init__(self, normalized_shape: int) -> None:
     """Initializes the LayerNormModel instance.
 
     Args:

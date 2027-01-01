@@ -7,7 +7,7 @@ import numpy.typing
 class ResidualBlock:
   """Sentinel `ResidualBlock` fixture class used in numpy tests."""
 
-  def __init__(self, channels: int):
+  def __init__(self, channels: int) -> None:
     """Initializes the ResidualBlock instance.
 
     Args:

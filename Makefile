@@ -15,7 +15,7 @@ help:
 	@echo "  test               - Run the full test suite with 100% line, branch, and function coverage"
 	@echo "  check              - Execute lint, typecheck, doccheck, and test gates"
 
-PYTHON ?= $(shell test -f .venv/bin/python && echo .venv/bin/python || echo python3)
+PYTHON ?= $(shell test -f .venv/bin/python && echo "uv run --all-extras python" || echo python3)
 
 build:
 	uv pip install -e .
@@ -36,8 +36,8 @@ docs_all:
 lint:
 	uvx ruff check src scripts docs tests typings
 	uvx ruff format --check src scripts docs tests typings
-	uv run python scripts/lint_typing.py src scripts docs tests typings
-	uv run python scripts/lint_architecture.py src scripts
+	uv run --all-extras python scripts/lint_typing.py src scripts docs tests typings
+	uv run --all-extras python scripts/lint_architecture.py src scripts
 	uv run --all-extras python scripts/check_frontend.py
 
 typecheck:
@@ -46,10 +46,10 @@ typecheck:
 
 doccheck:
 	uv run --all-extras interrogate -c pyproject.toml --fail-under=100 -vv src scripts docs tests
-	uv run python scripts/check_docstrings.py src scripts docs tests typings
+	uv run --all-extras python scripts/check_docstrings.py src scripts docs tests typings
 
 test:
 	uv run --all-extras pytest -n auto --cov=src --cov=scripts --cov=docs --cov-branch --cov-fail-under=100 --cov-report=json --cov-report=term-missing:skip-covered -W error::DeprecationWarning tests
-	uv run python scripts/check_function_coverage.py
+	uv run --all-extras python scripts/check_function_coverage.py --json-file coverage.json
 
 check: lint typecheck doccheck test

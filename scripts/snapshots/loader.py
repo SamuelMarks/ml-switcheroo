@@ -872,6 +872,8 @@ def _load_directory_into_snapshots(
   snapshot_dir: Path,
   flat_snapshots: dict[str, dict[str, dict[str, JsonValue]]],
   alias_praxis: bool = False,
+  *,
+  only_missing: bool = False,
 ) -> None:
   """Scan ``snapshot_dir`` for JSON snapshot artifacts and flatten into ``flat_snapshots``.
 
@@ -879,6 +881,7 @@ def _load_directory_into_snapshots(
       snapshot_dir: Directory containing snapshot JSON files.
       flat_snapshots: Mutable multi-framework snapshot dictionary.
       alias_praxis: Whether ``praxis`` should also be aliased to ``paxml``.
+      only_missing: When ``True``, skip frameworks already loaded in ``flat_snapshots``.
   """
   candidates = (
     list(snapshot_dir.glob("*_v*.json"))
@@ -890,6 +893,8 @@ def _load_directory_into_snapshots(
     if file_path.name.endswith("_map.json") or "_vunknown" in file_path.name:
       continue
     fw = _canonicalize_snapshot_fw_key(file_path)
+    if only_missing and fw in flat_snapshots:
+      continue
     with open(file_path, "r", encoding="utf-8") as f:
       snap = json.load(f)
       _flatten_single_framework(fw, snap, flat_snapshots)
@@ -911,6 +916,25 @@ def load_snapshots(snapshot_dir: Path) -> dict[str, dict[str, dict[str, JsonValu
   flat_snapshots: dict[str, dict[str, dict[str, JsonValue]]] = {}
   _load_directory_into_snapshots(snapshot_dir, flat_snapshots, alias_praxis=False)
   return flat_snapshots
+
+
+def _sibling_snapshot_dirs() -> list[Path]:
+  """Locate sibling ``ml-ecosystem-snapshots`` directories adjacent to the repository root.
+
+  Returns:
+      Existing sibling snapshot and framework directory paths.
+  """
+  repo_parent = Path(__file__).resolve().parents[3]
+  parent_snap = repo_parent / "ml-ecosystem-snapshots" / "src" / "ml_ecosystem_snapshots"
+  return [
+    candidate
+    for candidate in (
+      parent_snap / "snapshots",
+      parent_snap / "frameworks",
+      repo_parent / "ml-ecosystem-snapshots" / "snapshots",
+    )
+    if candidate.exists()
+  ]
 
 
 def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path]:
@@ -951,17 +975,7 @@ def _resolve_snapshot_search_dirs(snapshot_dirs: list[Path] | None) -> list[Path
     pass
 
   if not dirs_to_search:
-    repo_parent = Path(__file__).resolve().parents[3]
-    parent_snap = repo_parent / "ml-ecosystem-snapshots" / "src" / "ml_ecosystem_snapshots"
-    dirs_to_search.extend(
-      candidate
-      for candidate in (
-        parent_snap / "snapshots",
-        parent_snap / "frameworks",
-        repo_parent / "ml-ecosystem-snapshots" / "snapshots",
-      )
-      if candidate.exists()
-    )
+    dirs_to_search.extend(_sibling_snapshot_dirs())
   return dirs_to_search
 
 
@@ -987,6 +1001,10 @@ def load_snapshots_multi(
   for snapshot_dir in dirs_to_search:
     if snapshot_dir.exists():
       _load_directory_into_snapshots(snapshot_dir, flat_snapshots, alias_praxis=True)
+
+  if snapshot_dirs is None and flat_snapshots:
+    for sib_dir in _sibling_snapshot_dirs():
+      _load_directory_into_snapshots(sib_dir, flat_snapshots, alias_praxis=True, only_missing=True)
 
   if flat_snapshots or any("ml-switcheroo-ir" in str(d) for d in dirs_to_search):
     _hydrate_ir_snapshot(flat_snapshots)

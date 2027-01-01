@@ -63,15 +63,19 @@ _SHAPE_BIN_OPS: dict[
 
 
 def _is_shape_seq(val: LiveRuntimeValue) -> typing.TypeGuard[typing.Sequence[int | float]]:
-  """Check if a value is an indexable sequence of shape dimensions.
+  """Check if a value is an indexable sequence of numeric shape dimensions.
 
   Args:
       val: Value evaluated during shape calculation.
 
   Returns:
-      True if ``val`` is a sequence of numeric dimensions.
+      True if ``val`` is a non-string sequence of numeric dimensions.
   """
-  return isinstance(val, typing.Sequence)
+  return (
+    not isinstance(val, (str, bytes))
+    and isinstance(val, typing.Sequence)
+    and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in val)
+  )
 
 
 def _eval_shape_attribute(node: ast.Attribute, param_name: str, x_val: LiveRuntimeValue) -> LiveRuntimeValue:

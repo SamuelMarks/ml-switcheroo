@@ -124,12 +124,12 @@ class GfxArchProfileSpec:
       max_sgprs: Physical SGPR limit (`106`).
       vgpr_alloc_granule: Hardware `COMPUTE_PGM_RSRC1` VGPR allocation step (`8` on Wave32 RDNA2/3/4).
       sgpr_alloc_granule: Hardware SGPR allocation step (`8` / `16`).
-      use_b32_mem_mnemonics: `False` on `gfx1030` (`*_dword*`), `True` on `gfx1100`+ (`*_b32` / `*_b64`).
-      use_split_waitcnt: `False` on `gfx1030`..`gfx1150` (`s_waitcnt`), `True` on `gfx1200` (`s_wait_*cnt`).
-      supports_s_delay_alu: `True` on `gfx1100`+.
-      supports_vopd: `True` on `gfx1100`+.
+      use_b32_mem_mnemonics: `False` on `gfx1030` (`*_dword*`), `True` on ``gfx1100+`` (`*_b32` / `*_b64`).
+      use_split_waitcnt: `False` on ``gfx1030..gfx1150`` (`s_waitcnt`), `True` on `gfx1200` (`s_wait_*cnt`).
+      supports_s_delay_alu: `True` on ``gfx1100+``.
+      supports_vopd: `True` on ``gfx1100+``.
       wmma_generation: `0` on `gfx1030`, `1` (8-VGPR `A`/`B`) on `gfx1100`/`gfx1150`, `2` (4-VGPR `A`/`B`) on `gfx1200`.
-      vglobal_96bit: `True` on `gfx1200` (96-bit `0xee` VGLOBAL encoding), `False` on `gfx1030`..`gfx1150` (64-bit `0xdc`).
+      vglobal_96bit: `True` on `gfx1200` (96-bit `0xee` VGLOBAL encoding), `False` on ``gfx1030..gfx1150`` (64-bit `0xdc`).
   """
 
   gfx_arch: GfxArchName
@@ -161,7 +161,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 32-bit scalar memory load mnemonic.
 
     Returns:
-        `'s_load_b32'` on `gfx1100`+ or `'s_load_dword'` on `gfx1030`.
+        `'s_load_b32'` on ``gfx1100+`` or `'s_load_dword'` on `gfx1030`.
     """
     return "s_load_b32" if self.use_b32_mem_mnemonics else "s_load_dword"
 
@@ -170,7 +170,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 64-bit scalar memory load mnemonic.
 
     Returns:
-        `'s_load_b64'` on `gfx1100`+ or `'s_load_dwordx2'` on `gfx1030`.
+        `'s_load_b64'` on ``gfx1100+`` or `'s_load_dwordx2'` on `gfx1030`.
     """
     return "s_load_b64" if self.use_b32_mem_mnemonics else "s_load_dwordx2"
 
@@ -179,7 +179,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 128-bit scalar memory load mnemonic.
 
     Returns:
-        `'s_load_b128'` on `gfx1100`+ or `'s_load_dwordx4'` on `gfx1030`.
+        `'s_load_b128'` on ``gfx1100+`` or `'s_load_dwordx4'` on `gfx1030`.
     """
     return "s_load_b128" if self.use_b32_mem_mnemonics else "s_load_dwordx4"
 
@@ -188,7 +188,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 32-bit global VRAM load mnemonic.
 
     Returns:
-        `'global_load_b32'` on `gfx1100`+ or `'global_load_dword'` on `gfx1030`.
+        `'global_load_b32'` on ``gfx1100+`` or `'global_load_dword'` on `gfx1030`.
     """
     return "global_load_b32" if self.use_b32_mem_mnemonics else "global_load_dword"
 
@@ -197,7 +197,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 128-bit global VRAM load mnemonic.
 
     Returns:
-        `'global_load_b128'` on `gfx1100`+ or `'global_load_dwordx4'` on `gfx1030`.
+        `'global_load_b128'` on ``gfx1100+`` or `'global_load_dwordx4'` on `gfx1030`.
     """
     return "global_load_b128" if self.use_b32_mem_mnemonics else "global_load_dwordx4"
 
@@ -206,7 +206,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 32-bit global VRAM store mnemonic.
 
     Returns:
-        `'global_store_b32'` on `gfx1100`+ or `'global_store_dword'` on `gfx1030`.
+        `'global_store_b32'` on ``gfx1100+`` or `'global_store_dword'` on `gfx1030`.
     """
     return "global_store_b32" if self.use_b32_mem_mnemonics else "global_store_dword"
 
@@ -215,7 +215,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 32-bit LDS load mnemonic.
 
     Returns:
-        `'ds_load_b32'` on `gfx1100`+ or `'ds_read_b32'` on `gfx1030`.
+        `'ds_load_b32'` on ``gfx1100+`` or `'ds_read_b32'` on `gfx1030`.
     """
     return "ds_load_b32" if self.use_b32_mem_mnemonics else "ds_read_b32"
 
@@ -224,7 +224,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 32-bit LDS store mnemonic.
 
     Returns:
-        `'ds_store_b32'` on `gfx1100`+ or `'ds_write_b32'` on `gfx1030`.
+        `'ds_store_b32'` on ``gfx1100+`` or `'ds_write_b32'` on `gfx1030`.
     """
     return "ds_store_b32" if self.use_b32_mem_mnemonics else "ds_write_b32"
 
@@ -233,7 +233,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 128-bit LDS load mnemonic.
 
     Returns:
-        `'ds_load_b128'` on `gfx1100`+ or `'ds_read_b128'` on `gfx1030`.
+        `'ds_load_b128'` on ``gfx1100+`` or `'ds_read_b128'` on `gfx1030`.
     """
     return "ds_load_b128" if self.use_b32_mem_mnemonics else "ds_read_b128"
 
@@ -242,7 +242,7 @@ class GfxArchProfileSpec:
     """Return the generation-legal 128-bit LDS store mnemonic.
 
     Returns:
-        `'ds_store_b128'` on `gfx1100`+ or `'ds_write_b128'` on `gfx1030`.
+        `'ds_store_b128'` on ``gfx1100+`` or `'ds_write_b128'` on `gfx1030`.
     """
     return "ds_store_b128" if self.use_b32_mem_mnemonics else "ds_write_b128"
 
@@ -251,7 +251,7 @@ class GfxArchProfileSpec:
     """Return the generation-preferred IEEE float32 maximum mnemonic.
 
     Returns:
-        `'v_max_num_f32'` on `gfx1200` or `'v_max_f32'` on `gfx1030`..`gfx1150`.
+        `'v_max_num_f32'` on `gfx1200` or `'v_max_f32'` on ``gfx1030..gfx1150``.
     """
     return "v_max_num_f32" if self.gfx_arch == "gfx1200" else "v_max_f32"
 
@@ -260,7 +260,7 @@ class GfxArchProfileSpec:
     """Return the generation-preferred IEEE float32 minimum mnemonic.
 
     Returns:
-        `'v_min_num_f32'` on `gfx1200` or `'v_min_f32'` on `gfx1030`..`gfx1150`.
+        `'v_min_num_f32'` on `gfx1200` or `'v_min_f32'` on ``gfx1030..gfx1150``.
     """
     return "v_min_num_f32" if self.gfx_arch == "gfx1200" else "v_min_f32"
 

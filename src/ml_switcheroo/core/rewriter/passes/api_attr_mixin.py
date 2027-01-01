@@ -212,11 +212,12 @@ class AttributeRewriteHandler:
 
     return updated_node
 
-  def _should_skip_attribute_rewrite(self, name: str) -> bool:
-    """Return ``True`` when ``name`` is a plugin-claimed attribute or multi-arg function reference.
+  def _should_skip_attribute_rewrite(self, name: str, *, is_standalone: bool = False) -> bool:
+    """Return ``True`` when ``name`` is a plugin-claimed attribute or called multi-arg function reference.
 
     Args:
         name: Qualified attribute path string.
+        is_standalone: Whether the attribute is a standalone value rather than ``Call.func`` or ``Attribute.value``.
 
     Returns:
         ``True`` if attribute-level rewriting must be skipped.
@@ -225,14 +226,22 @@ class AttributeRewriteHandler:
     if typed_op is not None:
       abs_id, op_def = typed_op
       target_var = op_def.variants.get(self.host.target_framework)
-      if target_var is None:
-        sem_cand: SemanticsManager | PartialProtocol = self.host.semantics
-        origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsSemanticsProtocol) else {}
-        if origins.get(abs_id) == SemanticTier.NEURAL.value:
-          self.host._get_mapping(name, silent=False)
-          return True
+      sem_cand: SemanticsManager | PartialProtocol = self.host.semantics
+      origins = sem_cand._key_origins if isinstance(sem_cand, _KeyOriginsSemanticsProtocol) else {}
+      is_neural_or_class = op_def.op_type == OpType.CLASS or origins.get(abs_id) == SemanticTier.NEURAL.value
+      if target_var is None and origins.get(abs_id) == SemanticTier.NEURAL.value:
+        self.host._get_mapping(name, silent=False)
+        return True
       if target_var is not None and isinstance(target_var.rewrite, PluginHookRewrite):
         return True
+      if (
+        is_standalone
+        and is_neural_or_class
+        and target_var is not None
+        and bool(target_var.api)
+        and not isinstance(target_var.rewrite, MacroTemplateRewrite)
+      ):
+        return False
       return bool(op_def.op_type == OpType.FUNCTION and op_def.std_args)
 
     lookup = self.host.semantics.get_definition(name)
@@ -246,18 +255,25 @@ class AttributeRewriteHandler:
     op_type = details.get("op_type", "function")
     return bool(op_type == "function" and "std_args" in details and details["std_args"])
 
-  def rewrite_attribute(self, original_node: cst.Attribute, updated_node: cst.Attribute) -> cst.BaseExpression:
-    """Rewrite constant, dtype, enum, and macro-templated ``cst.Attribute`` expressions.
+  def rewrite_attribute(
+    self,
+    original_node: cst.Attribute,
+    updated_node: cst.Attribute,
+    *,
+    is_standalone: bool = False,
+  ) -> cst.BaseExpression:
+    """Rewrite constant, dtype, enum, first-class callable, and macro-templated ``cst.Attribute`` expressions.
 
     Args:
         original_node: Original ``cst.Attribute`` node before child traversal.
         updated_node: Updated ``cst.Attribute`` node after child traversal.
+        is_standalone: Whether ``original_node`` is a standalone reference rather than ``Call.func``.
 
     Returns:
         Rewritten ``cst.BaseExpression`` or unchanged ``updated_node``.
     """
     name = self.host._get_qualified_name(original_node)
-    if not name or self._should_skip_attribute_rewrite(name):
+    if not name or self._should_skip_attribute_rewrite(name, is_standalone=is_standalone):
       return updated_node
 
     if isinstance(self.host, TypedMappingLookupHost) and isinstance(self.host._get_mapping, types.MethodType):

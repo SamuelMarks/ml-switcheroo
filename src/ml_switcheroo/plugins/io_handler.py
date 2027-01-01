@@ -33,19 +33,20 @@ def _get_func_name(node: cst.Call) -> str | None:
   return None
 
 
-def _get_arg(args: list[cst.Arg], index: int, name: str) -> cst.Arg | None:
-  """Retrieve argument by position or keyword.
+def _get_arg(args: list[cst.Arg], index: int, names: str | tuple[str, ...]) -> cst.Arg | None:
+  """Retrieve argument by keyword name(s) or positional index.
 
   Args:
       args: The list of arguments from the function call.
       index: The expected positional index of the argument.
-      name: The keyword name of the argument.
+      names: Accepted keyword name or tuple of alias keyword names.
 
   Returns:
       The matching Arg node, or None if the argument is not found.
   """
+  accepted = (names,) if isinstance(names, str) else names
   for arg in args:
-    if arg.keyword and arg.keyword.value == name:
+    if arg.keyword and arg.keyword.value in accepted:
       return arg
   if index < len(args):
     candidate = args[index]
@@ -94,15 +95,15 @@ def transform_io_calls(node: cst.Call, ctx: HookContext) -> cst.BaseExpression:
   file_arg = None
 
   if op == "save":
-    obj_arg = _get_arg(args, 0, "obj")  # Arg 0: obj
-    file_arg = _get_arg(args, 1, "f")  # Arg 1: f
+    obj_arg = _get_arg(args, 0, ("obj", "arr"))
+    file_arg = _get_arg(args, 1, ("f", "file"))
 
     # Must have both
     if not obj_arg or not file_arg:
       return node
 
   else:  # op == "load"
-    file_arg = _get_arg(args, 0, "f")  # Arg 0: f
+    file_arg = _get_arg(args, 0, ("f", "file"))
     if not file_arg:
       return node
 

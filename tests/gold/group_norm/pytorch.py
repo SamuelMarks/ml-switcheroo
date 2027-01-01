@@ -7,7 +7,7 @@ import torch.nn as nn
 class GNModel(nn.Module):
   """Stub `nn.Module` subclass implementing `forward` for pytorch tests."""
 
-  def __init__(self, num_groups: int, num_channels: int):
+  def __init__(self, num_groups: int, num_channels: int) -> None:
     """Initializes the GNModel instance.
 
     Args:

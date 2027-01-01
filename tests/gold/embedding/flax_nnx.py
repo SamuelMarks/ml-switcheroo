@@ -7,7 +7,7 @@ from flax import nnx
 class EmbeddingModel(nnx.Module):
   """Minimal `nnx.Module` test double used in flax NNX tests."""
 
-  def __init__(self, num_embeddings: int, embedding_dim: int, rngs: nnx.Rngs):
+  def __init__(self, num_embeddings: int, embedding_dim: int, rngs: nnx.Rngs) -> None:
     """Initializes the EmbeddingModel instance.
 
     Args:

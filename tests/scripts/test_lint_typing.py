@@ -41,8 +41,8 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "u = ([1][0]).numerator.real",
       "p = path.sep.upper()",
       "class S:",
-      "  def __init__(self) -> None:",
-      "    super().__setattr__('a', 1)",
+      "  def __init__(self, a: int, *args: int, k: str = '', **kwargs: float) -> None:",
+      "    super().__setattr__('a', a)",
       "  async def compute(self) -> int:",
       "    return 1",
       "import contextlib",
@@ -116,8 +116,14 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "    super().__init__()",
       "  def __getattr__(self, name: str) -> int:",
       "    return 0",
+      "  def __setattr__(self, name: str, val: int) -> None:",
+      "    pass",
       "  async def __getattribute__(self, name: str) -> int:",
       "    return 0",
+      "def untyped_fn(a, *, kw, **rest):",
+      "  return a",
+      "g_code = untyped_fn.__code__",
+      "g_glob = untyped_fn.__globals__",
       "try:",
       "  pass",
       "except AttributeError:",
@@ -132,13 +138,20 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "  pass",
       "with clib.suppress(b.AttributeError):",
       "  pass",
-      "w = hasattr(x, 'real')  # type: ignore",
+      "w = hasattr(x, 'real')  # type:ignore",
     ]
   )
   bad_file = tmp_path / "bad.py"
   bad_file.write_text(bad_code, encoding="utf-8")
   violations = check_source(bad_code, bad_file)
   assert any("async def __getattribute__" in v for v in violations)
+  assert any("def __setattr__" in v for v in violations)
+  assert any("Missing explicit return type annotation on 'untyped_fn'" in v for v in violations)
+  assert any("Missing type annotation for parameter 'a' in 'untyped_fn'" in v for v in violations)
+  assert any("Missing type annotation for parameter 'kw' in 'untyped_fn'" in v for v in violations)
+  assert any("Missing type annotation for parameter 'rest' in 'untyped_fn'" in v for v in violations)
+  assert any(".__code__" in v for v in violations)
+  assert any(".__globals__" in v for v in violations)
   assert any("collections.abc.Hashable" in v for v in violations)
   assert any("Forbidden reference 'typing.Any'" in v for v in violations)
   assert any("Forbidden import 'typing.assert_never'" in v for v in violations)
@@ -159,6 +172,7 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
   prod_mock_code = nl.join(
     [
       '"""Prod module."""',
+      "import builtins",
       "import inspect as insp",
       "import unittest.mock",
       "from pathlib import Path",
@@ -166,15 +180,21 @@ def test_lint_typing_clean_and_violations(tmp_path: Path, capsys: pytest.Capture
       "from unittest import TestCase, mock",
       "from unittest.mock import MagicMock",
       "x = insp.getattr_static",
-      "y = gs(TestCase, '__doc__')  # pragma: no cover",
+      "dyn1 = type('Dyn1', (), {})",
+      "dyn2 = builtins.type('Dyn2', (), {})",
+      "t_ok = type(1)",
+      "t_ok2 = builtins.type(1)",
+      "y = gs(TestCase, '__doc__')  # pragma: no branch",
       "# ordinary comment",
     ]
   )
   prod_mock_file.write_text(prod_mock_code, encoding="utf-8")
   prod_violations = check_source(prod_mock_code, prod_mock_file)
-  assert len(prod_violations) == 8
+  assert len(prod_violations) == 10
   assert any("inspect.getattr_static" in v for v in prod_violations)
   assert any("Forbidden mock import" in v for v in prod_violations)
+  assert any("Forbidden dynamic 3-argument 'type()'" in v for v in prod_violations)
+  assert any("Forbidden dynamic 3-argument 'builtins.type()'" in v for v in prod_violations)
   assert any("pragma: no cover" in v for v in prod_violations)
 
   bad_stub = tmp_path / "typings" / "bad_stub.pyi"

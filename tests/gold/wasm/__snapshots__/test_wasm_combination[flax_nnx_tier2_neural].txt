@@ -14,7 +14,6 @@ class Net(keras.Layer):
 
 --- Backward ---
 import flax.nnx as nnx
-import jax.numpy as jnp
 
 class Net(nnx.Module):
     def __init__(self, rngs: nnx.Rngs):

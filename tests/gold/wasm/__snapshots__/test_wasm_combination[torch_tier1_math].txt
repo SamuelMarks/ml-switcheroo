@@ -1,11 +1,10 @@
 --- Forward ---
-import jax
 import jax.numpy as jnp
 
 def math_ops(x, y):
     # Tier 1: Core Tensor Operations
     a = jnp.abs(x)
-    b = jax.lax.add(a, y)
+    b = jnp.add(a, y)
 
     # Reduction
     return jnp.mean(b)
